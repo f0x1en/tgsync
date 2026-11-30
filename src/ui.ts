@@ -221,7 +221,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps")));
         keyFields();
       }
-      new Setting(el).setName(s.needsApiKey() ? "2. Log in to Telegram" : "Log in to Telegram")
+      new Setting(el).setName(s.needsApiKey() ? "2. Log in to Telegram (starting your own vault)" : "Log in to Telegram")
         .setDesc("tgsync keeps this vault, encrypted, in a private Telegram group of your own: free storage, only members can read it. " +
                  "Log in with your phone number; Telegram sends you a code.")
         .addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
