@@ -62,7 +62,11 @@ export class VaultSetup {
   }
 
   /** Run `fn` with a Telegram connection (null in the sandbox), under the folder's lock. */
-  private async online<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
+  private online<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
+    return this.host.exclusive(() => this.onlineNow(fn));
+  }
+
+  private async onlineNow<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
     const release = await platform().lock(this.dir);
     let tg: TelegramClient | null = null;
     try {

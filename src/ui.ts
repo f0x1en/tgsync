@@ -255,7 +255,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     el.createEl("h3", { text: "Advanced" });
     if (!p.host?.cfg()) {
       new Setting(el).setName("Account")
-        .setDesc("Which tgsync account this vault uses on this computer. Leave empty for the usual one; " +
+        .setDesc("Which tgsync account this vault uses on this device. Leave empty for the usual one; " +
                  "give another name (for example b) to use a second Telegram account. Set it before you log in and start or join.")
         .addText((t) => {
           t.setPlaceholder(s.profile()).setValue(p.settings.account).onChange(async (v) => { p.settings.account = v.trim(); await p.save(); });

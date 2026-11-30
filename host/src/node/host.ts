@@ -15,6 +15,7 @@ export class VaultHost {
   private tg: TelegramClient | null = null;
   private tr: Transport | null = null;
   private conf: Cfg | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
   readonly files: Files;
 
   constructor(readonly dir: string) { this.files = platform().files(dir); }
@@ -44,9 +45,21 @@ export class VaultHost {
     return (this.tr = t);
   }
 
-  /** Run `fn` on the vault, under the folder lock (LockBusy if another tgsync holds it). A lost
+  /** One job at a time from this program (sync, the settings page, setup): the others wait their turn
+   *  instead of finding the folder locked. */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  /** Run `fn` on the vault, under the folder lock (LockBusy if another program holds it). A lost
    *  connection is dropped, so the next call connects again. */
-  async use<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+  use<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+    return this.exclusive(() => this.useNow(fn));
+  }
+
+  private async useNow<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
     const cfg = this.cfg();
     if (!cfg) throw new TransportError("this folder is not a tgsync vault");
     const release = await platform().lock(this.dir);

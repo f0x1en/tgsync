@@ -600,3 +600,26 @@ test("history: a folder, then the whole vault, back to a point; compare an old v
   assert.ok((await a.vault.versions("sub/c.txt")).length >= 2, "removed files stay in the history");
   await cleanup();
 });
+
+test("ignored files: the tgsync plugin is never synced; a file synced before and ignored now is neither deleted nor overwritten", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  await a.write(".obsidian/plugins/tgsync/main.js", "desktop build");
+  await b.write(".obsidian/plugins/tgsync/main.js", "phone build");
+  await a.write("keep/x.txt", "one\n");
+  await sync(a);
+  await sync(b);
+  assert.deepEqual([await a.read(".obsidian/plugins/tgsync/main.js"), await b.read(".obsidian/plugins/tgsync/main.js")], ["desktop build", "phone build"]);
+  assert.equal(await b.read("keep/x.txt"), "one\n");
+
+  await a.write(".tgsyncignore", "keep/\n"); // alice now ignores keep/ (bob's rules still the old ones)
+  const again = await Vault.open(new NodeFiles(a.root), a.vault.me, ch.transport());
+  a.vault.engine.free(); a.vault = again;
+  await sync(a);
+  await b.write("keep/x.txt", "two\n");
+  await sync(b);
+  await sync(a);
+  assert.equal(await b.read("keep/x.txt"), "two\n", "not deleted for bob");
+  assert.equal(await a.read("keep/x.txt"), "one\n", "alice's ignored copy is left alone");
+  assert.deepEqual((await a.vault.pendingChanges()).filter((c) => c.path.startsWith("keep/")), []);
+  await cleanup();
+});

@@ -266,6 +266,8 @@ export class Vault {
   }
 
   // ------------------------------------------------------------- local scan
+  private ignores(p: string): boolean { return this.ignored(p) || this.ignored(p + "/"); }
+
   /** Non-ignored files and empty folders under the vault. */
   private async *walk(dir = ""): AsyncGenerator<[string, "file" | "emptydir"]> {
     const { files, dirs } = await this.files.list(dir);
@@ -309,6 +311,8 @@ export class Vault {
       if (!st || st.type !== "file") { rep.skipped.push(`${rel}: not a regular file`); unreadable.add(rel); continue; }
       try { files.set(rel, { sha: await this.shaOf(rel, raw, st), st, raw }); } catch (e) { rep.skipped.push(`${rel}: ${e}`); unreadable.add(rel); }
     }
+    // Synced once, ignored now (the rules changed): left as it is, like an unreadable file; never sent as a delete.
+    for (const p of Object.keys(JSON.parse(this.engine.synced()))) if (!files.has(p) && this.ignores(p)) unreadable.add(p);
     return { files, unreadable };
   }
 
@@ -492,6 +496,7 @@ export class Vault {
     let offline: OfflineError | null = null;
     for (const op of plan.ops) {
       if (offline) { undo(op.path); continue; } // not done: stays as it was, for the next pull
+      if (this.ignores(op.path)) { undo(op.path); continue; } // ignored here: this device keeps its own (say the tgsync plugin)
       if (unreadable.has(op.path)) { // never write over (or delete) a file we could not read
         rep.skipped.push(`${op.path}: could not read your copy; left alone`);
         undo(op.path);

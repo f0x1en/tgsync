@@ -206,6 +206,17 @@ test("a refused request is not asked about again", async () => {
   });
 });
 
+test("the settings page and a sync at the same moment: both finish (no 'another tgsync is running')", async () => {
+  await both(async (a) => {
+    writeFileSync(join(A, "at-once.md"), "uploaded while the settings page loads\n");
+    const slow = a.host.use(async (v: any) => { await new Promise((ok) => setTimeout(ok, 500)); return v.members; }); // as slow as Telegram
+    const [m] = await Promise.all([slow, a.sync(false)]);
+    assert.ok(m.length >= 1);
+    assert.equal(a.state, "synced", a.lastError);
+    assert.deepEqual(await a.host.use((v: any) => v.pendingChanges()), [], "the sync did run (it was not skipped as busy)");
+  });
+});
+
 test("owners make admins and owners; an admin cannot touch the owner", async () => {
   await both(async (a, b) => {
     const list = await a.setup.members();
