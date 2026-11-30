@@ -8,7 +8,8 @@ import { VaultHost } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
-import type { Report } from "../host/src/vault.ts";
+import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
+import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { AcceptModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
@@ -17,9 +18,11 @@ interface Settings extends Advanced {
   auto: boolean; // sync automatically
   every: number; // seconds between looks for others' changes, as set; Telegram's Pace may stretch it
   refused: string[]; // join requests refused (their keys): not asked again
+  skip: string[]; // kinds this device does not sync (choices.ts)
+  skipFolders: string; // folders this device does not sync, one per line or comma
 }
 
-const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [] };
+const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: [], skipFolders: "" };
 
 /** What the status bar shows. */
 type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error";
@@ -174,6 +177,14 @@ export default class TgsyncPlugin extends Plugin {
     const n = this.pending.length;
     this.bar.setText(text[state] + (n ? ` · ${n} waiting to join` : ""));
     this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError : "tgsync: click to sync now");
+  }
+
+  /** What syncs changed (settings): save it, write this device's ignore file, sync with the new rules. */
+  async saveChoices(): Promise<void> {
+    await this.save();
+    const host = this.host!;
+    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders)), Date.now()));
+    void this.sync(false);
   }
 
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */

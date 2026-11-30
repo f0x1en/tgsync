@@ -4,6 +4,7 @@ import { diffLines } from "diff";
 import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
+import { CHOICES } from "./choices.ts";
 import { named, type Ask } from "./setup.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
@@ -343,6 +344,21 @@ export class TgsyncSettingTab extends PluginSettingTab {
         await p.save();
         p.schedule();
       }));
+
+    heading(el, "What syncs on this device");
+    el.createEl("p", { cls: "setting-item-description", text: "Turning something off keeps what is already here and does not touch it for others. " +
+      "Turning it back on brings it down." });
+    for (const [k, c] of Object.entries(CHOICES)) {
+      new Setting(el).setName(c.name).setDesc(c.desc).addToggle((t) => t.setValue(!p.settings.skip.includes(k)).onChange(async (on) => {
+        p.settings.skip = on ? p.settings.skip.filter((x) => x !== k) : [...p.settings.skip, k];
+        await p.saveChoices();
+      }));
+    }
+    new Setting(el).setName("Folders not to sync").setDesc("From the vault's top, one per line, for example Archive or Work/Private.")
+      .addTextArea((t) => {
+        t.setPlaceholder("Archive").setValue(p.settings.skipFolders).onChange((v) => { p.settings.skipFolders = v; });
+        t.inputEl.addEventListener("change", () => void p.saveChoices());
+      });
 
     if (s.loggedIn()) this.members(el);
     this.advanced(el);

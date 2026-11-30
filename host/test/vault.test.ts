@@ -11,7 +11,8 @@ import { newIdentity } from "../src/crypto.ts";
 import { makeIgnore, DEFAULT_IGNORE } from "../src/paths.ts";
 import { NodeFiles } from "../src/node/files.ts";
 import { FakeChannel, OfflineError } from "../src/transport.ts";
-import { Vault } from "../src/vault.ts";
+import { DEVICE_IGNORE_FILE, Vault } from "../src/vault.ts";
+import { deviceIgnore } from "../../src/choices.ts";
 import { w } from "../src/core.ts";
 import { KIND } from "../src/protocol.ts";
 
@@ -621,6 +622,30 @@ test("ignored files: the tgsync plugin is never synced; a file synced before and
   assert.equal(await b.read("keep/x.txt"), "two\n", "not deleted for bob");
   assert.equal(await a.read("keep/x.txt"), "one\n", "alice's ignored copy is left alone");
   assert.deepEqual((await a.vault.pendingChanges()).filter((c) => c.path.startsWith("keep/")), []);
+  await cleanup();
+});
+
+test("what this device syncs: kinds left out are not downloaded (nor deleted for others); turned back on, they come down", async () => {
+  const ig = makeIgnore(deviceIgnore(["images", "settings"], "Archive, /Old/"));
+  assert.deepEqual(["a/b.PNG", ".obsidian/app.json", ".obsidian/hotkeys.json", "Archive/x.md", "Old/y.md", "Notes/Archive/z.md", "n.md"].map(ig),
+    [true, true, false, true, true, false, false]);
+
+  const { a, b, ch, cleanup } = await pair();
+  const reopen = async (p: Peer) => { const v = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport()); p.vault.engine.free(); p.vault = v; };
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["images"], ""));
+  await reopen(b);
+  await a.write("pic.png", "img");
+  await a.write("n.md", "note\n");
+  await sync(a);
+  await sync(b);
+  assert.deepEqual([await b.exists("pic.png"), await b.read("n.md")], [false, "note\n"]);
+  await sync(a);
+  assert.equal(await a.read("pic.png"), "img", "not deleted for alice");
+
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], ""));
+  await reopen(b);
+  await sync(b);
+  assert.equal(await b.read("pic.png"), "img");
   await cleanup();
 });
 

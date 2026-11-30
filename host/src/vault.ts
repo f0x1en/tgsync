@@ -15,6 +15,8 @@ const HASH_PIECE = 4 * 1024 * 1024;
 const RACY_MS = 2000; // a file modified this close to when we hashed it is hashed again
 export const ENGINE_FILE = ".tgsync/engine.json";
 export const LOCAL_FILE = ".tgsync/local.json";
+/** This device's own extra ignore rules (what it chose not to sync); never synced. */
+export const DEVICE_IGNORE_FILE = ".tgsync/ignore";
 
 export class VaultError extends Error {}
 
@@ -137,7 +139,8 @@ export class Vault {
   static async open(files: Files, me: Identity, transport: Transport): Promise<Vault> {
     const signing = Vault.signing(me);
     const state = await LocalState.load(files);
-    const ig = await files.stat(".tgsyncignore") ? dec.decode(await files.read(".tgsyncignore")) : "";
+    const text = async (p: string) => await files.stat(p) ? dec.decode(await files.read(p)) : "";
+    const ig = `${await text(".tgsyncignore")}\n${await text(DEVICE_IGNORE_FILE)}`;
     let engine: w.Engine;
     if (await files.stat(ENGINE_FILE)) {
       engine = w.Engine.load(me.secret, me.recipient, signing, await files.read(ENGINE_FILE));
