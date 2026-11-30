@@ -219,6 +219,7 @@ export class AcceptModal extends Modal {
 export class TgsyncSettingTab extends PluginSettingTab {
   /** Not set up yet: the path picked on the first screen (null: not picked). */
   private path: "join" | "start" | null = null;
+  private renders = 0;
   constructor(app: App, private plugin: TgsyncPlugin) { super(app, plugin); }
 
   display(): void {
@@ -228,9 +229,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private async render(): Promise<void> {
     const { containerEl: el } = this;
     const p = this.plugin, s = p.setup;
+    const turn = ++this.renders;
+    const waiting = p.host?.cfg() ? null : await s.waiting();
+    if (turn !== this.renders) return; // a newer display() is drawing: drawing too would show everything twice
     el.empty();
     if (p.host?.cfg()) { this.path = null; this.synced(el); return; }
-    const waiting = await s.waiting();
     if (waiting) {
       heading(el, "Waiting to be let in");
       new Setting(el).setName(`Your code: ${waiting.code}`)
@@ -262,7 +265,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** "I have an invite": paste it, log in if needed (the invite brings the Telegram API key), ask to join. */
   private joinSteps(el: HTMLElement): void {
     const p = this.plugin, s = p.setup;
-    heading(el, "Join a vault");
+    this.back(heading(el, "Join a vault"));
     let line = "";
     new Setting(el).setName("Paste the invite")
       .setDesc(s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
@@ -275,13 +278,12 @@ export class TgsyncSettingTab extends PluginSettingTab {
         else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
         this.display();
       })));
-    this.back(el);
   }
 
   /** "Start a new vault": (API key), log in, start. Steps already done are not shown. */
   private startSteps(el: HTMLElement): void {
     const p = this.plugin, s = p.setup;
-    heading(el, "Start a new vault");
+    this.back(heading(el, "Start a new vault"));
     let n = 0;
     if (!s.loggedIn()) {
       if (s.needsApiKey()) {
@@ -300,19 +302,19 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }
     const start = new Setting(el).setName(`${++n}. Start syncing`)
       .setDesc("Makes a private Telegram group for this vault and uploads its files there, encrypted.");
-    if (s.loggedIn()) {
-      start.addButton((b) => b.setButtonText("Start").setCta().onClick(() => busy(b, async () => {
+    start.addButton((b) => {
+      b.setButtonText("Start").onClick(() => busy(b, async () => {
         await s.create();
         new Notice("tgsync: this vault now syncs. Invite others from the tgsync settings.");
         await p.sync(true);
         this.display();
-      })));
-    }
-    this.back(el);
+      }));
+      if (s.loggedIn()) b.setCta(); else b.setDisabled(true).setTooltip("Log in first");
+    });
   }
 
-  private back(el: HTMLElement): void {
-    new Setting(el).addButton((b) => b.setButtonText("Back").onClick(() => { this.path = null; this.display(); }));
+  private back(row: Setting): void {
+    row.addButton((b) => b.setButtonText("Back").onClick(() => { this.path = null; this.display(); }));
   }
 
   private keyFields(el: HTMLElement): void {
@@ -470,8 +472,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
   }
 }
 
-function heading(el: HTMLElement, name: string): void {
-  new Setting(el).setName(name).setHeading();
+function heading(el: HTMLElement, name: string): Setting {
+  return new Setting(el).setName(name).setHeading();
 }
 
 function field(el: HTMLElement, p: TgsyncPlugin, name: string, desc: string, key: "apiId" | "apiHash" | "proxy", hint: string): void {
