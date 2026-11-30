@@ -12,7 +12,7 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
-import { AcceptModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, DeletedModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 
 interface Settings extends Advanced {
   auto: boolean; // sync automatically
@@ -79,6 +79,14 @@ export default class TgsyncPlugin extends Plugin {
       checkCallback: (checking) => {
         if (!this.host?.cfg()) return false;
         if (!checking) new HistoryModal(this.app, this).open();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "deleted", name: "Deleted files (bring one back)",
+      checkCallback: (checking) => {
+        if (!this.host?.cfg()) return false;
+        if (!checking) new DeletedModal(this.app, this).open();
         return true;
       },
     });

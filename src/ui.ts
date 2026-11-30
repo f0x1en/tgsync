@@ -88,6 +88,30 @@ export class VersionsModal extends Modal {
   }
 }
 
+/** Files deleted from the vault: bring one back as it was last uploaded. */
+export class DeletedModal extends Modal {
+  constructor(app: App, private plugin: TgsyncPlugin) { super(app); }
+
+  onOpen(): void {
+    this.titleEl.setText("Deleted files");
+    const el = this.contentEl;
+    el.createEl("p", { text: "Loading…" });
+    this.plugin.setup.deleted().then((rows) => {
+      el.empty();
+      if (!rows.length) { el.createEl("p", { text: "No deleted files." }); return; }
+      for (const r of rows) {
+        new Setting(el).setName(r.path).setDesc(`Deleted ${new Date(r.ts * 1000).toLocaleString()} · ${r.who}`)
+          .addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
+            await this.plugin.setup.restore(r.path, r.rev);
+            new Notice(`tgsync: ${r.path} is back.`);
+            b.buttonEl.closest(".setting-item")?.remove();
+            void this.plugin.sync(false);
+          })));
+      }
+    }).catch((e) => { el.empty(); el.createEl("p", { text: `Could not load deleted files: ${(e as Error).message}` }); });
+  }
+}
+
 /** What changed between two texts, line by line: removed lines red, added lines green. */
 export class DiffModal extends Modal {
   constructor(app: App, private title: string, private before: string, private after: string) { super(app); }
@@ -321,6 +345,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
         this.display();
       })));
     }
+
+    new Setting(el).setName("History").setDesc("Bring back a deleted file, or put the vault (or a folder) back as it was.")
+      .addButton((b) => b.setButtonText("Deleted files").onClick(() => new DeletedModal(this.app, p).open()))
+      .addButton((b) => b.setButtonText("Vault history").onClick(() => new HistoryModal(this.app, p).open()));
 
     heading(el, "Sync");
     new Setting(el)

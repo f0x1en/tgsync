@@ -213,6 +213,11 @@ export class VaultSetup {
     return this.host.use(async (v) => { await v.fetchChanges(); return v.versions(path); });
   }
 
+  /** Files deleted from the vault (newest first) that can come back with restore(). */
+  deleted() {
+    return this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(); });
+  }
+
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
   restore(path: string, rev: string): Promise<void> {
     return this.host.use(async (v) => { await v.pushChanges(); await v.restoreVersion(path, rev); });

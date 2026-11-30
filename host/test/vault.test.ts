@@ -665,6 +665,24 @@ test("progress: each file uploaded or downloaded is counted against the total", 
   await cleanup();
 });
 
+test("deleted files: listed with their last version, which brings them back; gone from the list once back", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("gone.md", "v1\n");
+  await sync(a);
+  await a.write("gone.md", "v2\n");
+  await sync(a);
+  await unlink(join(a.root, "gone.md"));
+  await sync(a);
+  await sync(b);
+  const [d] = await b.vault.deleted();
+  assert.equal(d.path, "gone.md");
+  await b.vault.restoreVersion(d.path, d.rev);
+  assert.equal(await b.read("gone.md"), "v2\n");
+  await sync(b);
+  assert.deepEqual(await b.vault.deleted(), []);
+  await cleanup();
+});
+
 test("joining: the vault's Obsidian settings replace the device's own (no conflict copies); phone UI state is not synced", async () => {
   const tmp = await mkdtemp(join(tmpdir(), "tgsync-ts-"));
   const ch = new FakeChannel();

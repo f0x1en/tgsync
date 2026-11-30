@@ -651,6 +651,21 @@ export class Vault {
       .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
   }
 
+  /** Files deleted and not back since, newest first, each with its last uploaded version
+   *  (`rev`, for restoreVersion()). A renamed file shows here under its old name. */
+  async deleted(limit = 200) {
+    const names = this.memberNames();
+    const tree: { [p: string]: unknown } = JSON.parse(this.engine.tree());
+    const del = new Map<string, LogRow>(), put = new Map<string, LogRow>();
+    for (const r of [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      if (r[4] === "delete") del.set(r[5], r);
+      else if (r[4] === "put") put.set(r[5], r);
+    }
+    return [...del].filter(([p]) => !tree[p] && put.has(p))
+      .sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
+      .map(([p, [, , ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), rev: `${v[0]}.${v[1]}` }; });
+  }
+
   /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */
   async versions(path: string, limit = 20) {
     const names = this.memberNames();
