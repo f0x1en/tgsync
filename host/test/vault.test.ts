@@ -566,3 +566,37 @@ test("pushing with nothing changed reads no file; nor do files the last pull wro
   assert.equal(nb.reads, 0, "files the pull wrote were read again");
   await cleanup();
 });
+
+test("history: a folder, then the whole vault, back to a point; compare an old version; the other side gets it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("a.md", "one\n");
+  await a.write("sub/b.txt", "bee\n");
+  await sync(a);
+  const point = (await a.vault.log())[0].rev; // newest entry: right after this upload
+  await a.write("a.md", "two\n");
+  await a.write("sub/c.txt", "sea\n");
+  await unlink(join(a.root, "sub", "b.txt"));
+  await sync(a);
+  await sync(b);
+
+  const old = (await a.vault.versions("a.md")).at(-1)!;
+  assert.equal(await a.vault.versionText("a.md", old.rev), "one\n");
+
+  assert.deepEqual(await a.vault.restoreTo("sub", point, true), { restored: ["sub/b.txt"], removed: ["sub/c.txt"], failed: [] });
+  assert.equal(await a.read("sub/c.txt"), "sea\n", "a dry run changes nothing");
+  await a.write("sub/c.txt", "sea, edited\n");
+  await assert.rejects(a.vault.restoreTo("sub", point), /not uploaded yet/);
+  await sync(a);
+
+  await a.vault.restoreTo("sub", point);
+  assert.deepEqual([await a.read("sub/b.txt"), await a.exists("sub/c.txt"), await a.read("a.md")], ["bee\n", false, "two\n"], "only the folder");
+  await sync(a);
+  await a.vault.restoreTo("", point);
+  assert.equal(await a.read("a.md"), "one\n", "the whole vault");
+  await sync(a);
+  await sync(b);
+  assert.deepEqual(await b.files(), ["a.md", "sub/b.txt"]);
+  assert.equal(await b.read("a.md"), "one\n");
+  assert.ok((await a.vault.versions("sub/c.txt")).length >= 2, "removed files stay in the history");
+  await cleanup();
+});

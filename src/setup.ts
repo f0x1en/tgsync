@@ -171,6 +171,27 @@ export class VaultSetup {
     return this.host.use(async (v) => { await v.pushChanges(); await v.restoreVersion(path, rev); });
   }
 
+  /** Version `rev` of `path` and the file as it is now, as text (null: not a text file, or gone). */
+  compare(path: string, rev: string): Promise<{ old: string | null; now: string | null }> {
+    return this.host.use(async (v) => {
+      const st = await this.host.files.stat(path);
+      let now: string | null = null;
+      if (st?.type === "file") try { now = new TextDecoder("utf-8", { fatal: true }).decode(await this.host.files.read(path)); } catch { /* binary */ }
+      return { old: await v.versionText(path, rev), now };
+    });
+  }
+
+  /** Who changed what in `prefix` ("" = everywhere), newest first. */
+  history(prefix: string) {
+    return this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200); });
+  }
+
+  /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.
+   *  What is there now is uploaded first, so it stays in the history. */
+  restoreTo(prefix: string, rev: string, dry: boolean) {
+    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.restoreTo(prefix.trim(), rev, dry); });
+  }
+
   /** Let `req` in (read again first: it may be gone, or found to be posted with two signing keys). */
   async accept(req: JoinRequest): Promise<void> {
     await this.host.use(async (v) => {

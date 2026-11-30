@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
+import { diffLines } from "diff";
 import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
@@ -70,6 +71,11 @@ export class VersionsModal extends Modal {
       el.createEl("p", { text: "Restoring puts that version in place of the current one. The current one stays in the history." });
       for (const r of rows) {
         new Setting(el).setName(new Date(r.ts * 1000).toLocaleString()).setDesc(r.who)
+          .addButton((b) => b.setButtonText("Compare").onClick(() => busy(b, async () => {
+            const { old, now } = await this.plugin.setup.compare(this.path, r.rev);
+            if (old === null) throw new Error("only text files can be compared");
+            new DiffModal(this.app, `${this.path}: ${new Date(r.ts * 1000).toLocaleString()} → now`, old, now ?? "").open();
+          })))
           .addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
             await this.plugin.setup.restore(this.path, r.rev);
             new Notice(`tgsync: ${this.path} is back as of ${new Date(r.ts * 1000).toLocaleString()}.`);
@@ -78,6 +84,73 @@ export class VersionsModal extends Modal {
           })));
       }
     }).catch((e) => { el.empty(); el.createEl("p", { text: `Could not load the history: ${(e as Error).message}` }); });
+  }
+}
+
+/** What changed between two texts, line by line: removed lines red, added lines green. */
+export class DiffModal extends Modal {
+  constructor(app: App, private title: string, private before: string, private after: string) { super(app); }
+
+  onOpen(): void {
+    this.titleEl.setText(this.title);
+    const pre = this.contentEl.createEl("pre", { attr: { style: "white-space: pre-wrap; font-size: var(--font-ui-small);" } });
+    const parts = diffLines(this.before, this.after);
+    if (parts.every((p) => !p.added && !p.removed)) { this.contentEl.createEl("p", { text: "No difference." }); return; }
+    for (const p of parts) {
+      const [sign, color] = p.added ? ["+ ", "var(--text-success)"] : p.removed ? ["- ", "var(--text-error)"] : ["  ", "var(--text-muted)"];
+      const lines = p.value.replace(/\n$/, "").split("\n");
+      pre.createEl("div", { text: lines.map((l) => sign + l).join("\n"), attr: { style: `color: ${color};` } });
+    }
+  }
+}
+
+/** The vault's history (who changed what, newest first), optionally of one folder; any entry can be
+ *  the point to go back to. */
+export class HistoryModal extends Modal {
+  private prefix = "";
+  private list!: HTMLElement;
+  constructor(app: App, private plugin: TgsyncPlugin) { super(app); }
+
+  onOpen(): void {
+    this.titleEl.setText("Vault history");
+    const el = this.contentEl;
+    el.createEl("p", { text: "Back to here puts the folder (empty: the whole vault) as it was right after that change. " +
+      "Nothing leaves the history: you can go forward again the same way." });
+    new Setting(el).setName("Folder").setDesc("Only this folder (or file). Empty: the whole vault.")
+      .addText((t) => t.setPlaceholder("for example Projects/2026").onChange((v) => { this.prefix = v; }))
+      .addButton((b) => b.setButtonText("Show").onClick(() => busy(b, () => this.load())));
+    this.list = el.createDiv();
+    void this.load().catch((e) => { this.list.empty(); this.list.createEl("p", { text: `Could not load the history: ${(e as Error).message}` }); });
+  }
+
+  private async load(): Promise<void> {
+    this.list.empty();
+    this.list.createEl("p", { text: "Loading…" });
+    const rows = await this.plugin.setup.history(this.prefix);
+    this.list.empty();
+    if (!rows.length) { this.list.createEl("p", { text: "No changes here yet." }); return; }
+    const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
+    for (const r of rows) {
+      const when = new Date(r.ts * 1000).toLocaleString();
+      new Setting(this.list).setName(`${verb[r.op] ?? r.op} ${r.path}`).setDesc(`${when} · ${r.who}${r.copy ? ` · other version: ${r.copy}` : ""}`)
+        .addButton((b) => b.setButtonText("Back to here").onClick(() => busy(b, () => this.back(r.rev, when))));
+    }
+  }
+
+  private async back(rev: string, when: string): Promise<void> {
+    const where = this.prefix.trim() || "the whole vault";
+    const plan = await this.plugin.setup.restoreTo(this.prefix, rev, true);
+    if (!plan.restored.length && !plan.removed.length) { new Notice(`tgsync: ${where} is already as it was then.`); return; }
+    const list = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
+    const desc = [`${where} goes back to ${when}.`,
+      plan.restored.length && `Older version for ${plan.restored.length}: ${list(plan.restored)}.`,
+      plan.removed.length && `Removed (made later; they stay in the history) ${plan.removed.length}: ${list(plan.removed)}.`].filter(Boolean).join(" ");
+    if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
+    const done = await this.plugin.setup.restoreTo(this.prefix, rev, false);
+    for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
+    new Notice(`tgsync: ${where} is back as of ${when}.`);
+    this.close();
+    void this.plugin.sync(false);
   }
 }
 

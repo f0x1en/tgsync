@@ -11,7 +11,7 @@ import { OfflineError } from "../host/src/transport.ts";
 import type { Report } from "../host/src/vault.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
-import { AcceptModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 
 interface Settings extends Advanced {
   auto: boolean; // sync automatically
@@ -64,6 +64,14 @@ export default class TgsyncPlugin extends Plugin {
         const f = this.app.workspace.getActiveFile();
         if (!f || !this.host?.cfg()) return false;
         if (!checking) new VersionsModal(this.app, this, f.path).open();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "history", name: "Vault history (go back to an earlier point)",
+      checkCallback: (checking) => {
+        if (!this.host?.cfg()) return false;
+        if (!checking) new HistoryModal(this.app, this).open();
         return true;
       },
     });

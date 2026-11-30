@@ -628,7 +628,7 @@ export class Vault {
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
     }
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([, , ts, a, op, p, other]) => ({ ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
+      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
   }
 
   /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */
@@ -639,30 +639,93 @@ export class Vault {
       .map(([msg, i, ts, a]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8) }));
   }
 
+  /** Where version `rev` of `path` is: a note's text, or the uploaded file to download. */
+  private async findVersion(path: string, rev: string): Promise<{ text: string } | { sha: string; blob: any }> {
+    const m = /^(\d+)\.(\d+)$/.exec(rev);
+    const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[5] === path && r[4] === "put");
+    if (!row) throw new VaultError(`${rev} is not a version of ${path}`);
+    const ver = this.state.d.versions[rev];
+    if (ver) {
+      const text = this.engine.textAt(ver[0], ver[1]);
+      if (text === undefined || text === null) throw new VaultError(`${rev}: that version of the note is not available`);
+      return { text };
+    }
+    const entry = JSON.parse(this.engine.openRecord(await this.transport.fetch(row[0]))).entries[row[1]];
+    if (entry.op === "text") { // a note edit carries Loro operations, not the file: needs its saved version
+      throw new VaultError(`${rev}: that version of the note is not available here (it was merged before this folder kept versions)`);
+    }
+    return { sha: entry.sha, blob: { payload_msg: row[0], ...entry.blob } };
+  }
+
+  private async putVersion(path: string, v: { text: string } | { sha: string; blob: any }): Promise<void> {
+    if ("text" in v) await this.files.write(path, enc.encode(v.text), Date.now());
+    else await this.writeFile(path, v.sha, Date.now() / 1000, null, v.blob);
+  }
+
+  /** Version `rev` of `path` as text, to compare with the current one; null if it is not a small text file. */
+  versionText(path: string, rev: string): Promise<string | null> {
+    return this.exclusive(async () => {
+      const v = await this.findVersion(path, rev);
+      if ("text" in v) return v.text;
+      if (!v.blob.inline) return null;
+      const [off, len] = v.blob.inline;
+      const data = (await this.payloadOf(v.blob.payload_msg)).slice(off, off + len);
+      if (hexOf(nobleSha256(data)) !== v.sha) throw new Error("content hash mismatch after decryption");
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(data); } catch { return null; }
+    });
+  }
+
   /** Put an older version of `path` into the folder (the next push shares it). */
   restoreVersion(path: string, rev: string): Promise<void> {
     return this.exclusive(async () => {
       this.checkMember();
-      const m = /^(\d+)\.(\d+)$/.exec(rev);
-      const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[5] === path && r[4] === "put");
-      if (!row) throw new VaultError(`${rev} is not a version of ${path}`);
       const st = await this.files.stat(path);
       const synced: { [p: string]: string } = JSON.parse(this.engine.synced());
       if (st?.type === "file" && await this.hashFile(path) !== synced[path]) {
         throw new VaultError(`${path} has changes not uploaded yet; sync first so they stay in the history`);
       }
-      const ver = this.state.d.versions[rev];
-      if (ver) {
-        const text = this.engine.textAt(ver[0], ver[1]);
-        if (text === undefined || text === null) throw new VaultError(`${rev}: that version of the note is not available`);
-        await this.files.write(path, enc.encode(text), Date.now());
-        return;
+      await this.putVersion(path, await this.findVersion(path, rev));
+    });
+  }
+
+  /** Put `prefix` (a folder or file; "" = the whole vault) back as it was right after log entry `rev`
+   *  (see log()): files changed since get that version back, files made since are removed. Nothing
+   *  leaves the history; the next push shares it. `dry`: only say what would change. */
+  restoreTo(prefix: string, rev: string, dry = false) {
+    return this.exclusive(async () => {
+      this.checkMember();
+      const m = /^(\d+)\.(\d+)$/.exec(rev);
+      if (!m) throw new VaultError(`${rev} is not a point in the history`);
+      const dir = prefix.replace(/\/+$/, "");
+      const under = (p: string) => !dir || p === dir || p.startsWith(dir + "/");
+      if (!dry && (await this.pendingChanges()).some((c) => under(c.path))) {
+        throw new VaultError("there are changes not uploaded yet; sync first so they stay in the history");
       }
-      const entry = JSON.parse(this.engine.openRecord(await this.transport.fetch(row[0]))).entries[row[1]];
-      if (entry.op === "text") { // a note edit carries Loro operations, not the file: needs its saved version
-        throw new VaultError(`${rev}: that version of the note is not available here (it was merged before this folder kept versions)`);
+      // per path: the version it had then and has now (null: no file); conflict copies count as made at their entry
+      const then = new Map<string, string | null>(), now = new Map<string, string | null>();
+      const rows = [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const [msg, i, , , op, path, copy] of rows) {
+        const early = msg < +m[1] || (msg === +m[1] && i <= +m[2]);
+        const [p, has] = op === "conflict" ? [copy, "copy"] : op === "put" ? [path, `${msg}.${i}`] : op === "delete" ? [path, null] : [null, null];
+        if (!p || !under(p)) continue;
+        now.set(p, has);
+        if (early) then.set(p, has);
+        else if (!then.has(p)) then.set(p, null);
       }
-      await this.writeFile(path, entry.sha, Date.now() / 1000, null, { payload_msg: row[0], ...entry.blob });
+      const changes = [...then].filter(([p, r]) => r !== "copy" && now.get(p) !== r);
+      const out = { restored: changes.filter(([, r]) => r).map(([p]) => p), removed: changes.filter(([, r]) => !r).map(([p]) => p), failed: [] as string[] };
+      if (dry) return out;
+      const tree = JSON.parse(this.engine.tree());
+      for (const [p, r] of changes) {
+        try {
+          if (r) await this.putVersion(p, await this.findVersion(p, r));
+          else if (await this.files.stat(p)) { await this.files.remove(p); await this.pruneEmpty(parentOf(p), tree); }
+        } catch (e) {
+          if (!(e instanceof VaultError)) throw e;
+          out.failed.push(`${p}: ${e.message}`);
+        }
+      }
+      return out;
     });
   }
 
