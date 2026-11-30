@@ -220,16 +220,19 @@ test("the settings page and a sync at the same moment: both finish (no 'another 
   });
 });
 
-test("Obsidian's own Sync, not set up: turned off in a synced vault (its version history cannot work); set up: left alone", async () => {
+test("Obsidian's own Sync is never changed; in use in a synced vault: one warning", async () => {
   await both(async (a) => {
-    const sync = (vaultId: string | null) => ({ enabled: true, instance: { vaultId }, disable(save: boolean) { this.enabled = false; (this as any).saved = save; } });
+    const sync = (vaultId: string | null) => ({ enabled: true, instance: { vaultId }, disable() { this.enabled = false; } });
     a.app.internalPlugins = { plugins: { sync: sync(null) } };
+    notices.length = 0;
     await a.sync(false);
-    assert.equal(a.app.internalPlugins.plugins.sync.enabled, false);
-    assert.equal(a.app.internalPlugins.plugins.sync.saved, true, "stays off after a restart");
+    assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "not set up: left alone");
+    assert.deepEqual(notices, []);
     a.app.internalPlugins = { plugins: { sync: sync("abc") } };
     await a.sync(false);
-    assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "an Obsidian Sync in use is not touched");
+    await a.sync(false);
+    assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "in use: not touched");
+    assert.equal(notices.filter((n) => n.includes("Obsidian Sync also syncs this vault")).length, 1, notices.join("\n"));
   });
 });
 

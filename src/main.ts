@@ -232,7 +232,7 @@ export default class TgsyncPlugin extends Plugin {
       const [pushed, pulled, asks] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
       this.tell(pushed, pulled, loud);
       this.record(pushed, pulled);
-      this.offObsidianSync();
+      this.warnObsidianSync();
       this.lastSync = Date.now();
       this.show(this.settings.auto ? "synced" : "paused");
       await this.lookForRequests(asks > 0);
@@ -319,14 +319,18 @@ export default class TgsyncPlugin extends Plugin {
     this.decided(r);
   }
 
-  /** Obsidian's own Sync, when it is not set up here: its "Open version history" only says it is unable
-   *  (that needs an Obsidian Sync account). In a vault tgsync syncs it is turned off, once, with a word why. */
-  offObsidianSync(): void {
-    const s = (this.app as any).internalPlugins?.plugins?.sync;
-    if (!s?.enabled || s.instance?.vaultId) return; // off already, or really in use
-    try { s.disable(true); } catch { return; } // Obsidian's internals changed: leave it
-    new Notice("tgsync: Obsidian Sync is not set up in this vault, so its version history cannot work; it is turned off here. " +
-      "Older versions: file menu → Older versions (tgsync), or the command Vault history.", 15_000);
+  private warnedSync = false;
+
+  /** Obsidian's own Sync also syncing this vault: the two would fight over every file. Say so, once
+   *  per start; change nothing (only reads Obsidian's internals, and not at all if they changed). */
+  warnObsidianSync(): void {
+    if (this.warnedSync) return;
+    let inUse = false;
+    try { const s = (this.app as any).internalPlugins?.plugins?.sync; inUse = !!(s?.enabled && s.instance?.vaultId); } catch { /* changed: say nothing */ }
+    if (!inUse) return;
+    this.warnedSync = true;
+    new Notice("tgsync: Obsidian Sync also syncs this vault. Two sync tools on one vault fight over every file: " +
+      "turn one of them off (Settings → Core plugins → Sync, or tgsync's Stop syncing).", 0);
   }
 
   /** Only what needs the user's attention; quiet otherwise (like Obsidian Sync). */

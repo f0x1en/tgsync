@@ -106,8 +106,8 @@ then speeds back up by itself. Details: [PROTOCOL.md](PROTOCOL.md), [HACKING.md]
   (my.telegram.org); joining one does not (the invite brings it).
 * **Outside the vault:** your keys and Telegram login are kept in your user config folder (computers)
   or the app's local storage (phones), never in the vault.
-* **Obsidian Sync:** in a vault tgsync syncs, Obsidian's own Sync is switched off if it is not set up
-  (both syncing one vault would fight).
+* **Obsidian Sync:** tgsync never changes it. If it also syncs a vault tgsync syncs, tgsync warns once
+  per start (two sync tools on one vault fight over every file).
 * No ads, no payments.
 
 ## Build it yourself
