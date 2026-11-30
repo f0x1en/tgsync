@@ -32,6 +32,8 @@ export default class TgsyncPlugin extends Plugin {
   lastError = "";
   /** When the last sync finished without a problem (ms; 0: not yet since Obsidian started). */
   lastSync = 0;
+  /** Phones: the problem already shown in a notice (not repeated at every try). */
+  private told: State | null = null;
   /** ms to wait after the last edit before uploading. */
   editDelay = 5_000;
   /** This account's Pace: how much Telegram wants us to slow down now (1 = not at all). */
@@ -154,6 +156,16 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   show(state: State): void {
+    // phones have no status bar: say it once when sync stops working, and once when it works again
+    if (Platform.isMobile) {
+      if ((state === "offline" || state === "error") && this.told !== state) {
+        new Notice(state === "offline" ? "tgsync: offline. Your changes upload when you are back online." : `tgsync: ${this.lastError}`, 10_000);
+        this.told = state;
+      } else if (state === "synced" && this.told) {
+        new Notice("tgsync: back in sync.");
+        this.told = null;
+      }
+    }
     this.state = state;
     const text: Record<State, string> = {
       synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused",
