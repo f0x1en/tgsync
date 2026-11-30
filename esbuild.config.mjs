@@ -1,5 +1,6 @@
 // Bundle src/main.ts into main.js (what Obsidian loads). `node esbuild.config.mjs --watch` rebuilds on change.
 import esbuild from "esbuild";
+import { builtinModules } from "node:module";
 
 // The shared Telegram API key, so people only type their phone number. Taken from the environment at
 // build time and never committed: builds without TGSYNC_API_ID/TGSYNC_API_HASH carry none.
@@ -11,8 +12,9 @@ const ctx = await esbuild.context({
   bundle: true,
   format: "cjs",
   target: "node20", // no newer JavaScript than the desktop app's Node runs (e.g. Uint8Array.fromBase64)
-  platform: "node", // the desktop app gives plugins Node's modules (files, network)
-  external: ["obsidian", "electron"],
+  // browser: phones have no Node (no Buffer either); desktop still gets Node's modules through require
+  platform: "browser",
+  external: ["obsidian", "electron", ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
   loader: { ".wasm": "binary" }, // the Rust core and mtcute's crypto are inside main.js
   outfile: "main.js",
   define: { TGSYNC_API: api },

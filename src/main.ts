@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// tgsync for Obsidian (desktop): keeps this vault in sync through its private Telegram group, like
+// tgsync for Obsidian (desktop and phones): keeps this vault in sync through its private Telegram group, like
 // Obsidian Sync. The sync engine runs inside the plugin (no separate program). It uploads your
 // changes a few seconds after you stop typing, and downloads others' changes every few seconds (as set; slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
-import { FileSystemAdapter, MarkdownView, Notice, Plugin } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin } from "obsidian";
 import { VaultHost } from "../host/src/node/host.ts";
-import { LockBusy } from "../host/src/node/lock.ts";
 import { Pace } from "../host/src/node/pace.ts";
+import { LockBusy, usePlatform } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
 import type { Report } from "../host/src/vault.ts";
+import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { AcceptModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 
@@ -67,7 +68,10 @@ export default class TgsyncPlugin extends Plugin {
       },
     });
     this.addSettingTab(new TgsyncSettingTab(this.app, this));
+    // Node modules only on desktop: a phone has none, and loading them would stop the plugin there
+    usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
     this.host = new VaultHost(this.folder());
+    await this.host.load();
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
       this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
@@ -96,8 +100,7 @@ export default class TgsyncPlugin extends Plugin {
 
   private folder(): string {
     const a = this.app.vault.adapter;
-    if (!(a instanceof FileSystemAdapter)) throw new Error("tgsync needs the desktop app for now");
-    return a.getBasePath();
+    return a instanceof FileSystemAdapter ? a.getBasePath() : this.app.vault.getName(); // phones: files go through the adapter
   }
 
   private stopTimers(): void {

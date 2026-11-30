@@ -5,8 +5,9 @@ import { randomBytes } from "node:crypto";
 import { link, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TransportError, type Message, type Transport } from "../transport.ts";
+import { PREFIX } from "./home.ts";
 
-export const PREFIX = "sandbox:";
+export { PREFIX };
 
 export class DirTransport implements Transport {
   dir: string;

@@ -5,10 +5,9 @@
 import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INTERNAL_DIR } from "../paths.ts";
+import { LockBusy } from "../platform.ts";
 
-export class LockBusy extends Error {
-  constructor(public pid: number) { super(`another tgsync is running in this folder (process ${pid})`); }
-}
+export { LockBusy };
 
 /** Take the folder's lock, waiting up to `waitMs` for a live holder (`onWait` is told once).
  *  Returns the function that releases it. */

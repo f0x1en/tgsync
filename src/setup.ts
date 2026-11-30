@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Setting this vault up from inside Obsidian: log in to Telegram, start a vault or join one, invite,
 // let people in. No questions or windows here (ui.ts does those), so the tests can drive it.
-import { resolve } from "node:path";
 import { w } from "../host/src/core.ts";
-import { NodeFiles } from "../host/src/node/files.ts";
 import { checkProfileName, currentProfile, mem, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
-import { takeLock } from "../host/src/node/lock.ts";
 import {
   SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
-  connect, createGroup, hasLogin, interactiveLogin, loadCreds, parseProxy, saveCreds, type LoginPrompts,
+  connect, createGroup, hasLogin, interactiveLogin, loadCreds, saveCreds, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
+import { platform } from "../host/src/platform.ts";
 import { decodeInvite, type JoinRequest } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -57,7 +55,7 @@ export class VaultSetup {
     const api = own ?? SHARED_API ?? (saved ? [saved.api_id, saved.api_hash] as [number, string] : null);
     if (!api) throw new SetupError("First fill in your Telegram API id and hash (step 1: my.telegram.org → API development tools).");
     const proxy = adv.proxy.trim() || saved?.proxy || null;
-    try { parseProxy(proxy); } catch (e) { throw new SetupError(`Proxy: ${(e as Error).message}`); }
+    try { platform().mtcute(proxy); } catch (e) { throw new SetupError(`Proxy: ${(e as Error).message}`); }
     const creds = { api_id: api[0], api_hash: api[1], proxy };
     saveCreds(profile, creds);
     return interactiveLogin(profile, creds, ask);
@@ -65,7 +63,7 @@ export class VaultSetup {
 
   /** Run `fn` with a Telegram connection (null in the sandbox), under the folder's lock. */
   private async online<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
-    const release = await takeLock(this.dir, 0);
+    const release = await platform().lock(this.dir);
     let tg: TelegramClient | null = null;
     try {
       if (!this.sandbox) tg = await connect(this.profile());
@@ -90,7 +88,7 @@ export class VaultSetup {
       const link = tg ? (await createGroup(tg, title))[1] : newSandboxGroup();
       const tr = await openGroup(link, tg);
       try {
-        const v = await createVault({ folder: this.dir, files: new NodeFiles(this.dir), ident, tr, profile, chat: link, link, name: await this.name(tg) });
+        const v = await createVault({ files: this.host.files, save: (c) => this.host.saveCfg(c), ident, tr, profile, chat: link, link, name: await this.name(tg) });
         v.engine.free(); // syncing opens the vault afresh each time
       } finally { if (!tg) await tr.close(); }
     });
@@ -98,8 +96,7 @@ export class VaultSetup {
 
   /** The join this vault waits on (asked, not let in yet), if any. */
   private joinEntry() {
-    const here = resolve(this.dir);
-    return Object.values(mem().joins ?? {}).find((j) => j.folder === here) ?? null;
+    return Object.values(mem().joins ?? {}).find((j) => j.folder === this.dir) ?? null;
   }
 
   /** Waiting to be let in? null if not. */
@@ -118,13 +115,13 @@ export class VaultSetup {
     let inv;
     try { inv = decodeInvite(code); } catch (e) { throw new SetupError((e as Error).message); }
     const profile = this.profile();
-    const same = await checkJoinFolder(this.dir, inv.vaultId);
+    const same = await checkJoinFolder(this.host.files, this.host.cfg(), inv.vaultId);
     return this.online(async (tg) => {
       const [ident] = await ensureIdentity(profile);
       const tr = await openGroup(inv.link, tg);
       try {
         const r = await joinStep({
-          folder: this.dir, files: async () => new NodeFiles(this.dir), ident, tr, profile, inv, code, same,
+          folder: this.dir, files: this.host.files, save: (c) => this.host.saveCfg(c), ident, tr, profile, inv, code, same,
           who: () => this.name(tg),
         });
         if (r.state === "joined") { r.v.engine.free(); return null; }
@@ -135,7 +132,7 @@ export class VaultSetup {
 
   /** The invite line to send a friend (copied by the settings tab). */
   invite(): Promise<string> {
-    return this.host.use((v) => inviteLine(v, this.dir, this.host.cfg()! as any));
+    return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c)));
   }
 
   /** Members (as the group says now), and people waiting to be let in (only admins can let them in). */

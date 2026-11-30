@@ -3,12 +3,19 @@
 // use Obsidian with the plugin, each with their own tgsync account (the Account setting).
 // `npm test` bundles this file with `obsidian` aliased to ./obsidian-stub.ts.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
+import { w } from "../host/src/core.ts";
+import { newIdentity } from "../host/src/crypto.ts";
+import { NodeFiles } from "../host/src/node/files.ts";
+import { LockBusy } from "../host/src/platform.ts";
+import { FakeChannel } from "../host/src/transport.ts";
+import { Vault } from "../host/src/vault.ts";
+import { AdapterFiles, localStore, memoryLock } from "../src/mobile.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
@@ -221,4 +228,94 @@ test("owners make admins and owners; an admin cannot touch the owner", async () 
     assert.equal(b.state, "error");
     assert.match(b.lastError, /removed/);
   });
+});
+
+// ---------------------------------------------------------------------------------- phones
+/** Obsidian's DataAdapter as the phone app behaves: full vault paths in list(), stat() null when
+ *  missing, rename() refuses to replace a file. On a real folder, so the test can look at it. */
+class PhoneAdapter {
+  constructor(private root: string) {}
+  private abs = (p: string) => join(this.root, p === "/" ? "" : p);
+  async list(p: string) {
+    const files: string[] = [], folders: string[] = [];
+    for (const e of readdirSync(this.abs(p), { withFileTypes: true })) {
+      const rel = p === "/" ? e.name : `${p}/${e.name}`;
+      (e.isDirectory() ? folders : files).push(rel);
+    }
+    return { files, folders };
+  }
+  async stat(p: string) {
+    try { const s = statSync(this.abs(p)); return { type: s.isDirectory() ? "folder" : "file", size: s.size, mtime: s.mtimeMs, ctime: s.ctimeMs }; } catch { return null; }
+  }
+  async exists(p: string) { return existsSync(this.abs(p)); }
+  async readBinary(p: string) { const b = readFileSync(this.abs(p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); }
+  async writeBinary(p: string, d: ArrayBuffer, o?: { mtime?: number }) {
+    writeFileSync(this.abs(p), new Uint8Array(d));
+    if (o?.mtime) utimesSync(this.abs(p), o.mtime / 1000, o.mtime / 1000);
+  }
+  async appendBinary(p: string, d: ArrayBuffer) { appendFileSync(this.abs(p), new Uint8Array(d)); }
+  async rename(a: string, b: string) {
+    if (existsSync(this.abs(b))) throw new Error("Destination file already exists!");
+    renameSync(this.abs(a), this.abs(b));
+  }
+  async remove(p: string) { unlinkSync(this.abs(p)); }
+  async mkdir(p: string) { mkdirSync(this.abs(p), { recursive: true }); }
+  async rmdir(p: string, _recursive: boolean) { rmdirSync(this.abs(p)); }
+}
+
+test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, folders, big files, deletes, merges)", async () => {
+  const ch = new FakeChannel();
+  const D = join(tmp, "desk"), P = join(tmp, "phone");
+  mkdirSync(D); mkdirSync(P);
+  const id = await newIdentity(), ip = await newIdentity();
+  const desk = await Vault.create(new NodeFiles(D), id, ch.transport(), "desk");
+  await desk.addMember(ip.recipient, "phone", w.signerOf(ip.signing));
+  const phone = await Vault.join(new AdapterFiles(new PhoneAdapter(P) as any), ip, ch.transport(), desk.vaultId!);
+  const sync = async (v: Vault, chunk?: number) => { await v.pushChanges(chunk); return v.pullChanges(); };
+
+  mkdirSync(join(D, "sub"));
+  writeFileSync(join(D, "sub", "a.md"), "line one\n");
+  const big = new Uint8Array(300_000).map((_, i) => (i * 7) % 253); // 3 chunks of 100 KB: the writer path
+  writeFileSync(join(D, "big.bin"), big);
+  await sync(desk, 100_000);
+  await sync(phone);
+  assert.equal(readFileSync(join(P, "sub", "a.md"), "utf8"), "line one\n");
+  assert.ok(Buffer.from(big).equals(readFileSync(join(P, "big.bin"))), "big file arrives whole");
+  assert.ok(!existsSync(join(P, "big.bin.tgsync-tmp")));
+
+  writeFileSync(join(P, "sub", "a.md"), "line one\nfrom the phone\n"); // the phone edits, both edit one note
+  writeFileSync(join(D, "sub", "a.md"), "from the desk\nline one\n");
+  mkdirSync(join(P, "pics"));
+  writeFileSync(join(P, "pics", "p.bin"), new Uint8Array([1, 2, 3]));
+  await sync(phone);
+  const r = await sync(desk);
+  await sync(phone);
+  assert.deepEqual(r.conflicts, [], "notes merge");
+  const merged = "from the desk\nline one\nfrom the phone\n";
+  assert.equal(readFileSync(join(D, "sub", "a.md"), "utf8"), merged);
+  assert.equal(readFileSync(join(P, "sub", "a.md"), "utf8"), merged, "the phone file is replaced in place");
+  assert.deepEqual([...readFileSync(join(D, "pics", "p.bin"))], [1, 2, 3]);
+
+  unlinkSync(join(D, "big.bin"));
+  unlinkSync(join(D, "sub", "a.md"));
+  await sync(desk);
+  await sync(phone);
+  assert.ok(!existsSync(join(P, "big.bin")) && !existsSync(join(P, "sub", "a.md")), "deletes reach the phone");
+  assert.ok(existsSync(join(P, "sub")), "the desk still has the empty folder: so does the phone");
+  assert.deepEqual((await phone.status()).pending, [], "nothing left to upload");
+  desk.engine.free(); phone.engine.free();
+});
+
+test("phones: keys in localStorage, a lock in memory", async () => {
+  const m = new Map<string, string>();
+  const s = localStore({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } });
+  assert.equal(s.add("p/signing.key", "x"), true);
+  assert.equal(s.add("p/signing.key", "y"), false, "never replaces a key");
+  assert.equal(s.get("p/signing.key"), "x");
+  assert.deepEqual([...m.keys()], ["tgsync/p/signing.key"]);
+  const lock = memoryLock();
+  const release = await lock("v");
+  await assert.rejects(lock("v"), LockBusy);
+  release();
+  (await lock("v"))();
 });

@@ -5,27 +5,26 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appDir, seqStore } from "../src/node/home.ts";
+import { seqStore } from "../src/node/home.ts";
+import { usePlatform, type Store } from "../src/platform.ts";
 
-test("record numbers: one file per vault, never go down, older seqs.json still counts", () => {
-  const home = mkdtempSync(join(tmpdir(), "tgsync-home-"));
-  process.env.TGSYNC_HOME = home;
-  try {
-    const s = seqStore("p");
-    assert.equal(s.get("aa11"), 0);
-    s.set("aa11", 5);
-    s.set("aa11", 3); // never lower
-    s.set("bb22", 9);
-    assert.deepEqual([s.get("aa11"), s.get("bb22")], [5, 9]);
-    writeFileSync(join(appDir("p"), "seqs.json"), JSON.stringify({ cc33: 7, aa11: 2 }));
-    assert.deepEqual([seqStore("p").get("cc33"), seqStore("p").get("aa11")], [7, 5]);
-    writeFileSync(join(appDir("p"), "seqs", "bb22"), "garbage");
-    assert.throws(() => s.get("bb22"), /damaged/);
-    assert.throws(() => s.get("../x"), /unexpected vault id/);
-  } finally {
-    delete process.env.TGSYNC_HOME;
-    rmSync(home, { recursive: true, force: true });
-  }
+const data = new Map<string, string>();
+const store: Store = { get: (k) => data.get(k) ?? null, set: (k, t) => { data.set(k, t); }, add: () => false };
+usePlatform({ store } as any);
+
+test("record numbers: one entry per vault, never go down, older seqs.json still counts", () => {
+  const s = seqStore("p");
+  assert.equal(s.get("aa11"), 0);
+  s.set("aa11", 5);
+  s.set("aa11", 3); // never lower
+  s.set("bb22", 9);
+  assert.deepEqual([s.get("aa11"), s.get("bb22")], [5, 9]);
+  assert.equal(data.get("p/seqs/aa11"), "5", "same layout as the files of older versions");
+  store.set("p/seqs.json", JSON.stringify({ cc33: 7, aa11: 2 }));
+  assert.deepEqual([seqStore("p").get("cc33"), seqStore("p").get("aa11")], [7, 5]);
+  store.set("p/seqs/bb22", "garbage");
+  assert.throws(() => s.get("bb22"), /damaged/);
+  assert.throws(() => s.get("../x"), /unexpected vault id/);
 });
 
 test("reading a small file in chunks does not allocate a whole chunk (hashing 20 000 notes stays fast)", async () => {

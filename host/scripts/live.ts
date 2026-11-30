@@ -7,16 +7,21 @@
 //
 //   npm run -s live                                  # accounts: default (owner) and b (friend)
 //   npm run -s live -- --owner me --friend you [--keep]
+//   npm run -s live -- --web                         # Telegram over WebSocket, as on phones
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { VaultHost } from "../src/node/host.ts";
+import { nodePlatform } from "../src/node/platform.ts";
+import { usePlatform } from "../src/platform.ts";
+import { webMtcute } from "../../src/mobile.ts";
 import { connect, resolveChat } from "../src/node/telegram.ts";
 import { VaultSetup } from "../../src/setup.ts";
 
-const { values: a } = parseArgs({ options: { owner: { type: "string", default: "default" }, friend: { type: "string", default: "b" }, keep: { type: "boolean" } } });
+const { values: a } = parseArgs({ options: { owner: { type: "string", default: "default" }, friend: { type: "string", default: "b" }, keep: { type: "boolean" }, web: { type: "boolean" } } });
+usePlatform(a.web ? { ...nodePlatform, mtcute: () => webMtcute(null) } : nodePlatform); // --web: the saved proxy is for TCP
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-live-"));
 const A = join(tmp, "owner"), B = join(tmp, "friend");
 const hostA = new VaultHost(A), hostB = new VaultHost(B);

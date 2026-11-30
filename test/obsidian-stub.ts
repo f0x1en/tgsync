@@ -2,6 +2,7 @@
 // Just enough of the `obsidian` module to load the plugin in Node and watch what it does.
 export const notices: string[] = [];
 export class Notice { constructor(msg: string) { notices.push(msg); } }
+export const Platform = { isMobile: false };
 export class FileSystemAdapter { constructor(private base: string) {} getBasePath() { return this.base; } }
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }

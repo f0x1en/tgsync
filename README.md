@@ -9,7 +9,7 @@ same note, the edits merge.
 - Syncs by itself, a few seconds after you type
 - Notes merge (CRDT); other files keep both versions, nothing is lost
 - Older versions of any file, one click back
-- Desktop (Windows, macOS, Linux). Phones: not yet.
+- Desktop (Windows, macOS, Linux) and phones (Android, iOS; new, not yet tried on many phones)
 
 > Alpha. Try it on a copy of your vault first.
 
@@ -42,7 +42,12 @@ Then just write. The status bar shows ✓ Synced; click it to sync now. Command 
 are in the settings. Removing someone changes the key: they can't read anything new.
 
 **Two accounts on one computer** (say two vault windows): Settings → tgsync → Advanced →
-Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy.
+Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy (desktop);
+on a phone, use a VPN app.
+
+**Phones:** install the same way (BRAT works on phones), then log in and join from an invite, like a
+second computer. Keys and the Telegram login stay in the app on that phone: reinstalling Obsidian there
+means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
 
 ## How it works
 

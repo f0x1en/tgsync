@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // How fast one Telegram account may go now: learned from Telegram's flood waits, kept between runs.
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { appDir } from "./home.ts";
+import { platform } from "../platform.ts";
+import { checkProfileName } from "./home.ts";
 
 const CALM_MS = 10 * 60_000; // this long without a flood wait halves the slow-down
 const MAX_FACTOR = 64;
@@ -18,13 +17,13 @@ export class Pace {
   /** No calls before this (end of Telegram's last flood wait). */
   until = 0;
 
-  private constructor(private file: string | null) {
-    try { Object.assign(this, JSON.parse(readFileSync(file!, "utf8"))); } catch { /* none yet */ }
+  private constructor(private key: string | null) {
+    try { Object.assign(this, JSON.parse(platform().store.get(key!)!)); } catch { /* none yet */ }
   }
 
   static of(profile: string): Pace {
     let p = Pace.all.get(profile);
-    if (!p) Pace.all.set(profile, (p = new Pace(join(appDir(profile), "pace.json"))));
+    if (!p) Pace.all.set(profile, (p = new Pace(`${checkProfileName(profile)}/pace.json`)));
     return p;
   }
 
@@ -49,7 +48,7 @@ export class Pace {
   }
 
   private save(): void {
-    if (!this.file) return;
-    try { writeFileSync(this.file, JSON.stringify({ factor: this.factor, since: this.since, until: this.until })); } catch { /* best effort */ }
+    if (!this.key) return;
+    try { platform().store.set(this.key, JSON.stringify({ factor: this.factor, since: this.since, until: this.until })); } catch { /* best effort */ }
   }
 }

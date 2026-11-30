@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
-import { App, ButtonComponent, Modal, Notice, PluginSettingTab, Setting } from "obsidian";
+import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { named, type Ask } from "./setup.ts";
@@ -190,7 +190,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
         });
     }
     if (s.loggedIn() || !s.needsApiKey()) keyFields();
-    field("Proxy", "If Telegram is blocked where you are. Used at the next log in.", "proxy", "socks5://127.0.0.1:1080");
+    // phones: no proxy here; a VPN app on the phone does the same
+    if (!Platform.isMobile) field("Proxy", "If Telegram is blocked where you are. Used at the next log in.", "proxy", "socks5://127.0.0.1:1080");
   }
 
   private vaultSettings(el: HTMLElement): void {
