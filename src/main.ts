@@ -180,6 +180,7 @@ export default class TgsyncPlugin extends Plugin {
       await this.saveEditors();
       const [pushed, pulled, asks] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
       this.tell(pushed, pulled, loud);
+      this.offObsidianSync();
       this.show(this.settings.auto ? "synced" : "paused");
       await this.lookForRequests(asks > 0);
     } catch (e) {
@@ -248,6 +249,16 @@ export default class TgsyncPlugin extends Plugin {
     this.settings.refused.push(r.recipient);
     await this.save();
     this.decided(r);
+  }
+
+  /** Obsidian's own Sync, when it is not set up here: its "Open version history" only says it is unable
+   *  (that needs an Obsidian Sync account). In a vault tgsync syncs it is turned off, once, with a word why. */
+  offObsidianSync(): void {
+    const s = (this.app as any).internalPlugins?.plugins?.sync;
+    if (!s?.enabled || s.instance?.vaultId) return; // off already, or really in use
+    try { s.disable(true); } catch { return; } // Obsidian's internals changed: leave it
+    new Notice("tgsync: Obsidian Sync is not set up in this vault, so its version history cannot work; it is turned off here. " +
+      "Older versions: file menu → Older versions (tgsync), or the command Vault history.", 15_000);
   }
 
   /** Only what needs the user's attention; quiet otherwise (like Obsidian Sync). */

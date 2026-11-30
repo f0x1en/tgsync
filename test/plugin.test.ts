@@ -217,6 +217,19 @@ test("the settings page and a sync at the same moment: both finish (no 'another 
   });
 });
 
+test("Obsidian's own Sync, not set up: turned off in a synced vault (its version history cannot work); set up: left alone", async () => {
+  await both(async (a) => {
+    const sync = (vaultId: string | null) => ({ enabled: true, instance: { vaultId }, disable(save: boolean) { this.enabled = false; (this as any).saved = save; } });
+    a.app.internalPlugins = { plugins: { sync: sync(null) } };
+    await a.sync(false);
+    assert.equal(a.app.internalPlugins.plugins.sync.enabled, false);
+    assert.equal(a.app.internalPlugins.plugins.sync.saved, true, "stays off after a restart");
+    a.app.internalPlugins = { plugins: { sync: sync("abc") } };
+    await a.sync(false);
+    assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "an Obsidian Sync in use is not touched");
+  });
+});
+
 test("owners make admins and owners; an admin cannot touch the owner", async () => {
   await both(async (a, b) => {
     const list = await a.setup.members();
