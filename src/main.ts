@@ -3,7 +3,7 @@
 // Obsidian Sync. The sync engine runs inside the plugin (no separate program). It uploads your
 // changes a few seconds after you stop typing, and downloads others' changes every few seconds (as set; slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
-import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
 import { VaultHost } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../host/src/platform.ts";
@@ -75,6 +75,11 @@ export default class TgsyncPlugin extends Plugin {
         return true;
       },
     });
+    // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!this.host?.cfg() || !(file instanceof TFile)) return;
+      menu.addItem((i) => i.setTitle("Older versions (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
+    }));
     this.addSettingTab(new TgsyncSettingTab(this.app, this));
     // Node modules only on desktop: a phone has none, and loading them would stop the plugin there
     usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);

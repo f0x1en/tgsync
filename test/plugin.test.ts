@@ -29,7 +29,7 @@ async function start(folder: string, settings: object = {}) {
   const edits: (() => void)[] = []; // what Obsidian calls when a file changes
   const app: any = {
     vault: { adapter: new FileSystemAdapter(folder), on: (_ev: string, f: () => void) => { edits.push(f); return {}; } },
-    workspace: { onLayoutReady: () => {}, getLeavesOfType: () => [{ view: editor }], getActiveFile: () => null },
+    workspace: { onLayoutReady: () => {}, getLeavesOfType: () => [{ view: editor }], getActiveFile: () => null, on: () => ({}) },
   };
   const p: any = new TgsyncPlugin(app);
   await p.saveData(settings);
