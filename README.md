@@ -9,17 +9,20 @@ same note, the edits merge.
 - Syncs by itself, a few seconds after you type
 - Notes merge (CRDT); other files keep both versions, nothing is lost
 - Older versions of any file, one click back
-- Desktop (Windows, macOS, Linux) and phones (Android, iOS; new, not yet tried on many phones)
+- Computers (Windows, macOS, Linux) and phones (Android, iPhone, iPad)
 
 > Alpha. Try it on a copy of your vault first.
 
-## Install (2 minutes)
+## Install (2 minutes, the same on a computer and a phone)
 
-1. In Obsidian: Settings → Community plugins → Browse → install and enable **BRAT**.
-2. Command palette → **BRAT: Add a beta plugin** → paste `f0x1en/tgsync` → Add.
-3. Settings → Community plugins → enable **tgsync**.
+1. Install **BRAT**: open this link (paste it into your browser's address bar) →
+   `obsidian://show-plugin?id=obsidian42-brat` → **Install** → **Enable**.
+   (Or Settings → Community plugins → Browse → search BRAT.)
+2. Install tgsync: open `obsidian://brat?plugin=f0x1en/tgsync` → **Add plugin**.
+   (Or command palette → **BRAT: Add a beta plugin** → paste `f0x1en/tgsync`.)
+3. Settings → Community plugins → enable **tgsync**. If Obsidian asks, turn off restricted mode first.
 
-BRAT keeps it updated. No BRAT? Download `main.js` and `manifest.json` from the
+BRAT keeps it updated on every device. No BRAT? Download `main.js` and `manifest.json` from the
 [latest release](https://github.com/f0x1en/tgsync/releases/latest) into
 `<vault>/.obsidian/plugins/tgsync/`.
 

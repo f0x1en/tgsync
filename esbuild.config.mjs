@@ -11,7 +11,8 @@ const ctx = await esbuild.context({
   entryPoints: ["src/main.ts"],
   bundle: true,
   format: "cjs",
-  target: "node20", // no newer JavaScript than the desktop app's Node runs (e.g. Uint8Array.fromBase64)
+  // no newer JavaScript than the desktop app's Node runs (e.g. Uint8Array.fromBase64), nor than iPhones' Safari 15
+  target: ["node20", "safari15"],
   // browser: phones have no Node (no Buffer either); desktop still gets Node's modules through require
   platform: "browser",
   external: ["obsidian", "electron", ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
