@@ -219,6 +219,11 @@ export class Vault {
       throw new VaultError(v.removed ? "you were removed from that vault"
         : "you are not a member of that vault (ask a member to approve you)");
     }
+    // Obsidian's settings: the vault's replace this device's own, instead of a conflict copy of each file
+    const tree: { [p: string]: { sha: string } } = JSON.parse(v.engine.tree());
+    for (const [p, n] of Object.entries(tree)) {
+      if (p.startsWith(".obsidian/") && n.sha !== "dir" && !v.ignores(p) && (await files.stat(p))?.type === "file") await files.remove(p);
+    }
     await v.initFiles(false); // the vault's own .tgsyncignore comes down with the files
     return v;
   }
@@ -266,7 +271,7 @@ export class Vault {
   }
 
   // ------------------------------------------------------------- local scan
-  private ignores(p: string): boolean { return this.ignored(p) || this.ignored(p + "/"); }
+  ignores(p: string): boolean { return this.ignored(p) || this.ignored(p + "/"); }
 
   /** Non-ignored files and empty folders under the vault. */
   private async *walk(dir = ""): AsyncGenerator<[string, "file" | "emptydir"]> {

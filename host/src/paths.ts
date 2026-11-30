@@ -29,7 +29,7 @@ export function normalize(rel: string): string {
 }
 
 /** Built-in ignore rules; checked against spec/vectors.json. */
-export const DEFAULT_IGNORE = "\n# tgsync ignore rules (gitignore syntax)\n.tgsync/\n.tgsync.was-*/\n.git/\n*.tgsync-tmp\n.DS_Store\nThumbs.db\ndesktop.ini\n# editor scratch files (vim/nvim swap + backup, emacs locks/autosaves, nvim's write probe)\n*.swp\n*.swo\n*.swx\n*~\n.#*\n\\#*#\n4913\n.netrwhist\n# Obsidian: per-device UI state churns constantly and conflicts for no reason\n.obsidian/workspace.json\n.obsidian/workspaces.json\n.obsidian/cache\n.trash/\n# the tgsync plugin itself: each device has its own (phones need their build; settings are per device)\n.obsidian/plugins/tgsync/\n";
+export const DEFAULT_IGNORE = "\n# tgsync ignore rules (gitignore syntax)\n.tgsync/\n.tgsync.was-*/\n.git/\n*.tgsync-tmp\n.DS_Store\nThumbs.db\ndesktop.ini\n# editor scratch files (vim/nvim swap + backup, emacs locks/autosaves, nvim's write probe)\n*.swp\n*.swo\n*.swx\n*~\n.#*\n\\#*#\n4913\n.netrwhist\n# Obsidian: per-device UI state churns constantly and conflicts for no reason\n.obsidian/workspace.json\n.obsidian/workspace-mobile.json\n.obsidian/workspaces.json\n.obsidian/cache\n.trash/\n# the tgsync plugin itself: each device has its own (phones need their build; settings are per device)\n.obsidian/plugins/tgsync/\n";
 
 /** gitignore matcher for the built-in rules plus a vault's .tgsyncignore text. Folders end with "/". */
 export function makeIgnore(extra = ""): (rel: string) => boolean {

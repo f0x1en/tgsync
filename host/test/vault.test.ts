@@ -623,3 +623,27 @@ test("ignored files: the tgsync plugin is never synced; a file synced before and
   assert.deepEqual((await a.vault.pendingChanges()).filter((c) => c.path.startsWith("keep/")), []);
   await cleanup();
 });
+
+test("joining: the vault's Obsidian settings replace the device's own (no conflict copies); phone UI state is not synced", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "tgsync-ts-"));
+  const ch = new FakeChannel();
+  const a = new Peer(join(tmp, "alice")), b = new Peer(join(tmp, "bob"));
+  const ib = await newIdentity();
+  await mkdir(a.root); await mkdir(b.root);
+  a.vault = await Vault.create(new NodeFiles(a.root), await newIdentity(), ch.transport(), "alice");
+  await a.write(".obsidian/app.json", "vault's");
+  await a.write(".obsidian/workspace-mobile.json", "alice's open tabs");
+  await a.vault.pushChanges();
+  await a.vault.addMember(ib.recipient, "bob", w.signerOf(ib.signing));
+  await b.write(".obsidian/app.json", "bob's own");
+  await b.write(".obsidian/hotkeys.json", "only bob has this");
+  await b.write(".obsidian/workspace-mobile.json", "bob's open tabs");
+  b.vault = await Vault.join(new NodeFiles(b.root), ib, ch.transport(), a.vault.vaultId!);
+  const r = await sync(b);
+  await sync(a);
+  assert.deepEqual(r.conflicts, []);
+  assert.equal(await b.read(".obsidian/app.json"), "vault's");
+  assert.equal(await a.read(".obsidian/hotkeys.json"), "only bob has this", "the device's other settings are shared");
+  assert.deepEqual([await a.read(".obsidian/workspace-mobile.json"), await b.read(".obsidian/workspace-mobile.json")], ["alice's open tabs", "bob's open tabs"]);
+  await rm(tmp, { recursive: true, force: true });
+});
