@@ -252,7 +252,7 @@ export default class TgsyncPlugin extends Plugin {
 
   /** One line per file a sync touched, for the Sync log. */
   private record(pushed: Report, pulled: Report): void {
-    for (const p of pushed.pushed_paths) this.note(`Uploaded ${p}`);
+    for (const p of pushed.pushed_paths) this.note(this.app.vault.getAbstractFileByPath(p) ? `Uploaded ${p}` : `Deleted ${p} (the others get the delete)`);
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);

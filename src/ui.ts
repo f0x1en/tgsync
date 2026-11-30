@@ -120,6 +120,7 @@ export class DeletedModal extends Modal {
             await this.plugin.setup.restore(r.path, r.rev);
             new Notice(`tgsync: ${r.path} is back.`);
             b.buttonEl.closest(".setting-item")?.remove();
+            if (!el.querySelector(".setting-item")) el.createEl("p", { text: "No deleted files." });
             void this.plugin.sync(false);
           })));
       }
@@ -314,6 +315,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   }
 
   private back(row: Setting): void {
+    row.settingEl.addClass("tgsync-back");
     row.addButton((b) => b.setButtonText("Back").onClick(() => { this.path = null; this.display(); }));
   }
 
@@ -345,10 +347,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private synced(el: HTMLElement): void {
     const p = this.plugin, s = p.setup;
     const status: Record<string, string> = {
-      synced: "In sync", syncing: "Syncing…", paused: "Paused: automatic sync is off",
-      offline: `Offline: ${p.lastError}`, error: `Problem: ${p.lastError}`,
+      synced: "✓ In sync", syncing: "↻ Syncing…", paused: "Paused: automatic sync is off",
+      offline: `Offline: ${p.lastError}`, error: `⚠ Problem: ${p.lastError}`,
     };
-    const card = new Setting(el).setName(`${status[p.state] ?? "In sync"}${p.lastSync ? ` · last sync ${ago(p.lastSync)}` : ""}`)
+    const card = new Setting(el).setName(`${status[p.state] ?? "✓ In sync"}${p.lastSync ? ` · last sync ${ago(p.lastSync)}` : ""}`)
       .setDesc(`Telegram account '${s.profile()}'.` + (s.loggedIn() ? "" : " Logged out on this device: log in again to sync."));
     if (s.loggedIn()) {
       card.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.display(); })))
@@ -380,8 +382,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const f = p.pace().now();
     new Setting(el)
       .setName("Also look for changes every")
-      .setDesc("Others' changes usually arrive within seconds by themselves; this look catches anything missed. " +
-        `${p.settings.every} seconds. ` + (f > 1
+      .setDesc(`Every ${p.settings.every} seconds. Others' changes usually arrive within seconds by themselves; this catches anything missed. ` + (f > 1
         ? `Telegram asked tgsync to slow down, so for now it is every ${Math.round(p.settings.every * f)} seconds; ` +
           "it goes back by itself once Telegram is calm."
         : "If Telegram asks tgsync to slow down, it waits longer by itself, then goes back to this."))
@@ -466,6 +467,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         new Setting(list).setName(`${named(r.name, r.code)} asks to join`)
           .addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open()));
       }
+      if (members.length === 1) list.createEl("p", { cls: "setting-item-description", text: "Only you so far. To add your phone, another computer or a person: Copy invite (at the top) and send it." });
       if (!admin) list.createEl("p", { text: "Only admins can let people in." });
       else if (!owner) list.createEl("p", { text: "Only owners can make admins or remove them." });
     }).catch((e) => { list.empty(); list.createEl("p", { text: `Could not load members: ${(e as Error).message}` }); });
