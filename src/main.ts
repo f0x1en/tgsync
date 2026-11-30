@@ -92,7 +92,8 @@ export default class TgsyncPlugin extends Plugin {
     usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
     this.host = new VaultHost(this.folder());
     await this.host.load();
-    this.host.onNews(() => this.autoSync()); // another device changed something: fetch it now, not at the next look
+    this.host.onNews(() => this.autoSync());
+    this.host.progress = (verb, done, total) => this.showProgress(verb, done, total); // another device changed something: fetch it now, not at the next look
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
       this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
@@ -187,6 +188,19 @@ export default class TgsyncPlugin extends Plugin {
     void this.sync(false);
   }
 
+  /** Phones: the notice that shows a long upload or download (no status bar there). */
+  private progressNotice: Notice | null = null;
+
+  /** A big upload or download (the first sync, say): "Uploading 120 / 3400 files". Small ones show nothing extra. */
+  private showProgress(verb: string, done: number, total: number): void {
+    if (total < 20) return;
+    const text = `${verb} ${done} / ${total} files`;
+    this.bar.setText(`↻ ${text}`);
+    if (!Platform.isMobile) return;
+    if (!this.progressNotice) this.progressNotice = new Notice(`tgsync: ${text}`, 0);
+    else this.progressNotice.setMessage(`tgsync: ${text}`);
+  }
+
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
   sync(loud: boolean): Promise<void> {
     if (this.running) { this.again = true; return this.running; }
@@ -195,7 +209,7 @@ export default class TgsyncPlugin extends Plugin {
         this.again = false;
         await this.syncOnce(loud);
       } while (this.again);
-    })().finally(() => { this.running = null; });
+    })().finally(() => { this.running = null; this.progressNotice?.hide(); this.progressNotice = null; });
     return this.running;
   }
 

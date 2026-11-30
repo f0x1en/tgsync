@@ -17,6 +17,8 @@ export class VaultHost {
   private conf: Cfg | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private news: (() => void) | null = null;
+  /** Passed on to every vault opened here (Vault.progress). */
+  progress: Vault["progress"] = () => {};
   readonly files: Files;
 
   constructor(readonly dir: string) { this.files = platform().files(dir); }
@@ -74,6 +76,7 @@ export class VaultHost {
     try {
       const tr = await this.transport(cfg);
       const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
+      v.progress = this.progress;
       return await fn(v);
     } catch (e) {
       if (e instanceof OfflineError || e instanceof TransportError) await this.close();

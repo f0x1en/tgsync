@@ -649,6 +649,22 @@ test("what this device syncs: kinds left out are not downloaded (nor deleted for
   await cleanup();
 });
 
+test("progress: each file uploaded or downloaded is counted against the total", async () => {
+  const { a, b, cleanup } = await pair();
+  for (let i = 0; i < 25; i++) await a.write(`n${i}.md`, `note ${i}\n`);
+  const seen: string[] = [];
+  a.vault.progress = (verb, done, total) => seen.push(`${verb} ${done}/${total}`);
+  b.vault.progress = a.vault.progress;
+  await sync(a);
+  await sync(b);
+  for (const verb of ["Uploading", "Downloading"]) { // each run counts 0..total-1, and covers the 25 notes
+    const runs = seen.filter((x) => x.startsWith(verb)).map((x) => x.split(" ")[1].split("/").map(Number));
+    const big = runs.filter(([, t]) => t >= 25);
+    assert.deepEqual(big.map(([d]) => d), [...Array(big[0][1]).keys()], `${verb}: ${seen.join(", ")}`);
+  }
+  await cleanup();
+});
+
 test("joining: the vault's Obsidian settings replace the device's own (no conflict copies); phone UI state is not synced", async () => {
   const tmp = await mkdtemp(join(tmpdir(), "tgsync-ts-"));
   const ch = new FakeChannel();

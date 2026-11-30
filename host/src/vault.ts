@@ -102,6 +102,8 @@ export class Vault {
   /** Join requests seen by pull() so far (new ones: someone may be waiting to be let in). */
   asks = 0;
   notify: (msg: string) => void = () => {};
+  /** How far an upload or download is (files done of total), for a progress display. */
+  progress: (verb: "Uploading" | "Downloading", done: number, total: number) => void = () => {};
   private busy: Promise<unknown> = Promise.resolve();
   private cache = new Map<number, Uint8Array>();
 
@@ -390,10 +392,13 @@ export class Vault {
       rep.skipped.push(`${rel}: ${why}`);
       if (synced[rel]) disk[rel] = { sha: synced[rel], size: 0, mtime: 0, keep: true };
     };
+    const changed = [...files].filter(([rel, f]) => f.sha !== "dir" && synced[rel] !== f.sha).length;
+    let done = 0;
     for (const [rel, { sha, st, raw }] of files) {
       if (sha === "dir") { disk[rel] = { sha, size: 0, mtime: 0, dir: true }; continue; }
       const base = { sha, size: st!.size, mtime: st!.mtime / 1000 };
       if (synced[rel] === sha) { disk[rel] = { ...base, keep: true }; continue; }
+      this.progress("Uploading", done++, changed);
       try {
         if (st!.size <= INLINE_MAX) {
           const data = await this.files.read(raw);
@@ -502,7 +507,9 @@ export class Vault {
     const onDisk = (p: string) => files.get(p)?.raw ?? p; // the file's own name (Unicode form) if it exists
     const undo = (p: string) => { if (before[p] === undefined) delete synced[p]; else synced[p] = before[p]; };
     let offline: OfflineError | null = null;
+    let done = 0;
     for (const op of plan.ops) {
+      this.progress("Downloading", done++, plan.ops.length);
       if (offline) { undo(op.path); continue; } // not done: stays as it was, for the next pull
       if (this.ignores(op.path)) { undo(op.path); continue; } // ignored here: this device keeps its own (say the tgsync plugin)
       if (unreadable.has(op.path)) { // never write over (or delete) a file we could not read
