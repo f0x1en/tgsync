@@ -16,6 +16,7 @@ export class VaultHost {
   private tr: Transport | null = null;
   private conf: Cfg | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private news: (() => void) | null = null;
   readonly files: Files;
 
   constructor(readonly dir: string) { this.files = platform().files(dir); }
@@ -42,7 +43,14 @@ export class VaultHost {
     const t = new TelegramTransport(this.tg, await resolveChat(this.tg, chat, cfg.chat_peer));
     const peer = savedPeer(t.chat); // find the group without its link next time
     if (peer && cfg.chat_peer !== peer) await this.saveCfg({ ...cfg, chat_peer: peer });
+    if (this.news) t.onNew(this.news);
     return (this.tr = t);
+  }
+
+  /** Call `fn` when another device or member posts to the vault (while connected). */
+  onNews(fn: () => void): void {
+    this.news = fn;
+    this.tr?.onNew?.(fn);
   }
 
   /** One job at a time from this program (sync, the settings page, setup): the others wait their turn

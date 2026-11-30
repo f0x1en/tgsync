@@ -215,12 +215,22 @@ class RateLimiter {
   }
 }
 
+/** Does this push from Telegram say the group `channelId` has a message we did not send ourselves? */
+export function newIn(u: tl.TypeUpdates, channelId: number, mine: Set<number>): boolean {
+  const list = u._ === "updates" || u._ === "updatesCombined" ? u.updates : u._ === "updateShort" ? [u.update] : [];
+  return list.some((x) =>
+    (x._ === "updateNewChannelMessage" && x.message.peerId?._ === "peerChannel" && x.message.peerId.channelId === channelId && !mine.has(x.message.id)) ||
+    (x._ === "updateChannelTooLong" && x.channelId === channelId));
+}
+
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 export class TelegramTransport implements Transport {
   private sendRl: RateLimiter;
   private fetchRl: RateLimiter;
   private seen = new Map<number, TgMessage>();
+  /** Ids this program sent: Telegram also pushes those back, and they are no news. */
+  private mine = new Set<number>();
   log: (s: string) => void = () => {};
 
   constructor(public tg: TelegramClient, public chat: Chat) {
@@ -253,7 +263,16 @@ export class TelegramTransport implements Transport {
     await this.sendRl.wait();
     const msg = await this.retry(() => this.tg.sendMedia(this.chat.id,
       InputMedia.document(data, { fileName: "x.bin", caption: caption(kind) })));
+    this.mine.add(msg.id);
     return msg.id;
+  }
+
+  onNew(fn: () => void): () => void {
+    const p = this.chat.inputPeer;
+    if (p._ !== "inputPeerChannel") return () => {};
+    const h = (u: tl.TypeUpdates) => { if (newIn(u, p.channelId, this.mine)) fn(); };
+    this.tg.onServerUpdate.add(h);
+    return () => this.tg.onServerUpdate.remove(h);
   }
 
   async *iterAfter(afterId: number): AsyncIterable<Message> {

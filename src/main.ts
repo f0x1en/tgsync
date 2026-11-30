@@ -19,7 +19,7 @@ interface Settings extends Advanced {
   refused: string[]; // join requests refused (their keys): not asked again
 }
 
-const DEFAULTS: Settings = { auto: true, every: 10, apiId: "", apiHash: "", proxy: "", account: "", refused: [] };
+const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [] };
 
 /** What the status bar shows. */
 type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error";
@@ -87,6 +87,7 @@ export default class TgsyncPlugin extends Plugin {
     usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
     this.host = new VaultHost(this.folder());
     await this.host.load();
+    this.host.onNews(() => this.autoSync()); // another device changed something: fetch it now, not at the next look
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
       this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));

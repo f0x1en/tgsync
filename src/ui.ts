@@ -332,8 +332,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
       }));
     const f = p.pace().now();
     new Setting(el)
-      .setName("Look for changes every")
-      .setDesc(`${p.settings.every} seconds. ` + (f > 1
+      .setName("Also look for changes every")
+      .setDesc("Others' changes usually arrive within seconds by themselves; this look catches anything missed. " +
+        `${p.settings.every} seconds. ` + (f > 1
         ? `Telegram asked tgsync to slow down, so for now it is every ${Math.round(p.settings.every * f)} seconds; ` +
           "it goes back by itself once Telegram is calm."
         : "If Telegram asks tgsync to slow down, it waits longer by itself, then goes back to this."))

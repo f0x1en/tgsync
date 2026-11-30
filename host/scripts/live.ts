@@ -51,6 +51,14 @@ try {
   await hostA.use((v) => v.pullChanges());
   assert.equal(readFileSync(join(A, "from-friend.md"), "utf8"), "hi\n");
 
+  step("owner hears the friend's next change at once (Telegram pushes it)");
+  const heard = new Promise<void>((ok) => hostA.onNews(ok));
+  writeFileSync(join(B, "push.md"), "now\n");
+  const t0 = Date.now();
+  await hostB.use((v) => v.pushChanges());
+  await Promise.race([heard, new Promise((_, no) => setTimeout(() => no(new Error("no push from Telegram within 20 s")), 20_000))]);
+  console.log(`   heard ${((Date.now() - t0) / 1000).toFixed(1)} s after the friend started uploading`);
+
   step("owner removes the friend");
   const them = (await owner.members()).members.find((m) => !m.you)!;
   await owner.remove(them.id);
