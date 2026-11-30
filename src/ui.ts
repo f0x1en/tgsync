@@ -96,9 +96,9 @@ export class LogModal extends Modal {
     this.titleEl.setText("Sync log");
     const rows = [...this.plugin.activity].reverse();
     if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet since Obsidian started." }); return; }
-    const pre = this.contentEl.createEl("div", { attr: { style: "font-size: var(--font-ui-small); user-select: text;" } });
+    const pre = this.contentEl.createEl("div", { cls: "tgsync-log" });
     for (const [t, text] of rows) {
-      pre.createEl("div", { text: `${new Date(t).toLocaleTimeString()}  ${text}`, attr: text.startsWith("Problem") ? { style: "color: var(--text-error);" } : {} });
+      pre.createEl("div", { text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
     }
   }
 }
@@ -133,13 +133,13 @@ export class DiffModal extends Modal {
 
   onOpen(): void {
     this.titleEl.setText(this.title);
-    const pre = this.contentEl.createEl("pre", { attr: { style: "white-space: pre-wrap; font-size: var(--font-ui-small);" } });
+    const pre = this.contentEl.createEl("pre", { cls: "tgsync-diff" });
     const parts = diffLines(this.before, this.after);
     if (parts.every((p) => !p.added && !p.removed)) { this.contentEl.createEl("p", { text: "No difference." }); return; }
     for (const p of parts) {
-      const [sign, color] = p.added ? ["+ ", "var(--text-success)"] : p.removed ? ["- ", "var(--text-error)"] : ["  ", "var(--text-muted)"];
+      const [sign, cls] = p.added ? ["+ ", "tgsync-added"] : p.removed ? ["- ", "tgsync-removed"] : ["  ", "tgsync-same"];
       const lines = p.value.replace(/\n$/, "").split("\n");
-      pre.createEl("div", { text: lines.map((l) => sign + l).join("\n"), attr: { style: `color: ${color};` } });
+      pre.createEl("div", { text: lines.map((l) => sign + l).join("\n"), cls });
     }
   }
 }
@@ -246,7 +246,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (this.path === "join") this.joinSteps(el);
     else if (this.path === "start") this.startSteps(el);
     else {
-      heading(el, "Sync this vault with tgsync");
+      heading(el, "Set up syncing");
       el.createEl("p", { text: "tgsync keeps this vault in a private Telegram group, encrypted: free storage that only the vault's members can read. " +
                               "It syncs by itself on your computers and phones." });
       new Setting(el).setName("I have an invite")

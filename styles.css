@@ -1,0 +1,6 @@
+/* tgsync: the Sync log and the compare window */
+.tgsync-log { font-size: var(--font-ui-small); user-select: text; }
+.tgsync-diff { white-space: pre-wrap; font-size: var(--font-ui-small); }
+.tgsync-problem, .tgsync-removed { color: var(--text-error); }
+.tgsync-added { color: var(--text-success); }
+.tgsync-same { color: var(--text-muted); }

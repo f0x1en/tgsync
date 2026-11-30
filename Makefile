@@ -9,7 +9,7 @@ plugin: wasm ## type check, tests (host + plugin), build main.js
 
 install: ## build and copy the plugin into VAULT=~/path/to/vault
 	@test -n "$(VAULT)" || { echo "usage: make install VAULT=~/path/to/vault"; exit 1; }
-	npm run -s build && mkdir -p "$(VAULT)/.obsidian/plugins/tgsync" && cp main.js manifest.json "$(VAULT)/.obsidian/plugins/tgsync/"
+	npm run -s build && mkdir -p "$(VAULT)/.obsidian/plugins/tgsync" && cp main.js manifest.json styles.css "$(VAULT)/.obsidian/plugins/tgsync/"
 
 live:   ## two-person test on REAL Telegram (accounts default + b logged in); KEEP=1 keeps folders
 	npm run -s live -- $(if $(KEEP),--keep)
