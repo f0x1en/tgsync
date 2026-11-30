@@ -70,8 +70,8 @@ export class VersionsModal extends Modal {
       el.empty();
       if (!rows.length) { el.createEl("p", { text: "No versions yet: the file's history starts at its first upload." }); return; }
       el.createEl("p", { text: "Restoring puts that version in place of the current one. The current one stays in the history." });
-      for (const r of rows) {
-        new Setting(el).setName(new Date(r.ts * 1000).toLocaleString()).setDesc(r.who)
+      for (const [i, r] of rows.entries()) {
+        new Setting(el).setName(new Date(r.ts * 1000).toLocaleString() + (i === 0 ? " · latest" : "")).setDesc(r.who)
           .addButton((b) => b.setButtonText("Compare").onClick(() => busy(b, async () => {
             const { old, now } = await this.plugin.setup.compare(this.path, r.rev);
             if (old === null) throw new Error("only text files can be compared");
@@ -343,15 +343,28 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (!Platform.isMobile) field(box, p, "Proxy", "If Telegram is blocked where you are. Used at the next log in.", "proxy", "socks5://127.0.0.1:1080");
   }
 
-  /** Set up: status first, then the sync options, members, and stopping last. */
-  private synced(el: HTMLElement): void {
-    const p = this.plugin, s = p.setup;
+  /** The status card's first line, e.g. "✓ In sync · last sync 2 min ago". */
+  private statusLine(): string {
+    const p = this.plugin;
     const status: Record<string, string> = {
       synced: "✓ In sync", syncing: "↻ Syncing…", paused: "Paused: automatic sync is off",
       offline: `Offline: ${p.lastError}`, error: `⚠ Problem: ${p.lastError}`,
     };
-    const card = new Setting(el).setName(`${status[p.state] ?? "✓ In sync"}${p.lastSync ? ` · last sync ${ago(p.lastSync)}` : ""}`)
+    return `${status[p.state] ?? "✓ In sync"}${p.lastSync ? ` · last sync ${ago(p.lastSync)}` : ""}`;
+  }
+
+  /** Sync's state changed: the open settings page shows it at once (nothing else is redrawn). */
+  refreshStatus(): void {
+    if (this.statusEl?.isConnected) this.statusEl.setText(this.statusLine());
+  }
+  private statusEl: HTMLElement | null = null;
+
+  /** Set up: status first, then the sync options, members, and stopping last. */
+  private synced(el: HTMLElement): void {
+    const p = this.plugin, s = p.setup;
+    const card = new Setting(el).setName(this.statusLine())
       .setDesc(`Telegram account '${s.profile()}'.` + (s.loggedIn() ? "" : " Logged out on this device: log in again to sync."));
+    this.statusEl = card.nameEl;
     if (s.loggedIn()) {
       card.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.display(); })))
         .addButton((b) => b.setButtonText("Copy invite").setCta().onClick(() => busy(b, async () => {

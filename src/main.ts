@@ -54,6 +54,7 @@ export default class TgsyncPlugin extends Plugin {
   private lastAsk = 0;
   /** Admins: people asking to join, until let in or refused (shown in the status bar). */
   pending: Ask[] = [];
+  private tab: TgsyncSettingTab | null = null;
   private bar!: HTMLElement;
   private running: Promise<void> | null = null;
   private again = false;
@@ -98,7 +99,7 @@ export default class TgsyncPlugin extends Plugin {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
       menu.addItem((i) => i.setTitle("Older versions (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
     }));
-    this.addSettingTab(new TgsyncSettingTab(this.app, this));
+    this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this));
     // Node modules only on desktop: a phone has none, and loading them would stop the plugin there
     usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
     this.host = new VaultHost(this.folder());
@@ -188,6 +189,7 @@ export default class TgsyncPlugin extends Plugin {
     };
     const n = this.pending.length;
     this.bar.setText(text[state] + (n ? ` · ${n} waiting to join` : ""));
+    this.tab?.refreshStatus();
     this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError : "tgsync: click to sync now");
   }
 
