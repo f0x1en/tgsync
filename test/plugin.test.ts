@@ -104,6 +104,7 @@ test("sync downloads others' changes and uploads yours; quiet unless asked", asy
     assert.equal(b.bars[0].text, "✓ Synced");
     assert.deepEqual(notices, []); // automatic syncs say nothing
     assert.ok(editor.saved > 0, "open notes are saved before syncing");
+    assert.ok(b.activity.some(([, t]: [number, string]) => t === "Downloaded from-alice.md"), "the sync log says what came down");
 
     writeFileSync(join(B, "from-bob.md"), "hi alice\n");
     await b.sync(true);

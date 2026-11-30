@@ -12,7 +12,7 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
-import { AcceptModal, DeletedModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, DeletedModal, LogModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 
 interface Settings extends Advanced {
   auto: boolean; // sync automatically
@@ -35,6 +35,8 @@ export default class TgsyncPlugin extends Plugin {
   lastError = "";
   /** When the last sync finished without a problem (ms; 0: not yet since Obsidian started). */
   lastSync = 0;
+  /** What sync did since Obsidian started, newest last (the Sync log window): [ms, text]. */
+  activity: [number, string][] = [];
   /** Phones: the problem already shown in a notice (not repeated at every try). */
   private told: State | null = null;
   /** ms to wait after the last edit before uploading. */
@@ -82,6 +84,7 @@ export default class TgsyncPlugin extends Plugin {
         return true;
       },
     });
+    this.addCommand({ id: "log", name: "Sync log (what synced, and problems)", callback: () => new LogModal(this.app, this).open() });
     this.addCommand({
       id: "deleted", name: "Deleted files (bring one back)",
       checkCallback: (checking) => {
@@ -228,6 +231,7 @@ export default class TgsyncPlugin extends Plugin {
       await this.saveEditors();
       const [pushed, pulled, asks] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
       this.tell(pushed, pulled, loud);
+      this.record(pushed, pulled);
       this.offObsidianSync();
       this.lastSync = Date.now();
       this.show(this.settings.auto ? "synced" : "paused");
@@ -236,8 +240,23 @@ export default class TgsyncPlugin extends Plugin {
       if (e instanceof LockBusy) { this.show(this.settings.auto ? "synced" : "paused"); this.again = false; return; } // a terminal run is busy: next time
       this.lastError = (e as Error).message || String(e);
       this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : "error");
+      this.note(`Problem: ${this.lastError}`);
       if (loud) new Notice(`tgsync: ${this.lastError}`, 10_000);
     }
+  }
+
+  private note(text: string): void {
+    this.activity.push([Date.now(), text]);
+    if (this.activity.length > 500) this.activity.splice(0, 100);
+  }
+
+  /** One line per file a sync touched, for the Sync log. */
+  private record(pushed: Report, pulled: Report): void {
+    for (const p of pushed.pushed_paths) this.note(`Uploaded ${p}`);
+    for (const p of pulled.written) this.note(`Downloaded ${p}`);
+    for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
+    for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
+    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
   }
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */

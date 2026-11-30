@@ -88,6 +88,21 @@ export class VersionsModal extends Modal {
   }
 }
 
+/** What sync did since Obsidian started, newest first. */
+export class LogModal extends Modal {
+  constructor(app: App, private plugin: TgsyncPlugin) { super(app); }
+
+  onOpen(): void {
+    this.titleEl.setText("Sync log");
+    const rows = [...this.plugin.activity].reverse();
+    if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet since Obsidian started." }); return; }
+    const pre = this.contentEl.createEl("div", { attr: { style: "font-size: var(--font-ui-small); user-select: text;" } });
+    for (const [t, text] of rows) {
+      pre.createEl("div", { text: `${new Date(t).toLocaleTimeString()}  ${text}`, attr: text.startsWith("Problem") ? { style: "color: var(--text-error);" } : {} });
+    }
+  }
+}
+
 /** Files deleted from the vault: bring one back as it was last uploaded. */
 export class DeletedModal extends Modal {
   constructor(app: App, private plugin: TgsyncPlugin) { super(app); }
@@ -346,9 +361,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
       })));
     }
 
-    new Setting(el).setName("History").setDesc("Bring back a deleted file, or put the vault (or a folder) back as it was.")
+    new Setting(el).setName("History").setDesc("Bring back a deleted file, put the vault (or a folder) back as it was, or see what synced.")
       .addButton((b) => b.setButtonText("Deleted files").onClick(() => new DeletedModal(this.app, p).open()))
-      .addButton((b) => b.setButtonText("Vault history").onClick(() => new HistoryModal(this.app, p).open()));
+      .addButton((b) => b.setButtonText("Vault history").onClick(() => new HistoryModal(this.app, p).open()))
+      .addButton((b) => b.setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open()));
 
     heading(el, "Sync");
     new Setting(el)
