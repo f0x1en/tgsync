@@ -47,11 +47,12 @@ export async function openGroup(ref: string, tg: TelegramClient | null, peer?: s
   return new TelegramTransport(tg, await resolveChat(tg, ref, peer));
 }
 
-/** The invite line for a vault we are a member of (never one without a key fingerprint). */
-function inviteFor(v: Vault, link: string): string {
+/** The invite line for a vault we are a member of (never one without a key fingerprint). `api`: the
+ *  inviter's Telegram API key, so a new device only logs in (the person invited uses it to reach Telegram). */
+function inviteFor(v: Vault, link: string, api: [number, string] | null): string {
   const fp = v.fingerprint();
   if (v.removed || !v.hasKeys || !v.vaultId || !fp) throw new SetupError("This folder has no vault keys (were you removed?), so it cannot invite anyone.");
-  return encodeInvite({ link, vaultId: v.vaultId, fingerprint: fp, api: null });
+  return encodeInvite({ link, vaultId: v.vaultId, fingerprint: fp, api });
 }
 
 // ------------------------------------------------------------------ start, invite
@@ -68,12 +69,12 @@ export async function createVault(a: {
 }
 
 /** The invite line for an open vault: its saved group link, else a new one. */
-export async function inviteLine(v: Vault, cfg: Cfg, save: SaveCfg): Promise<string> {
+export async function inviteLine(v: Vault, cfg: Cfg, save: SaveCfg, api: [number, string] | null = null): Promise<string> {
   await v.pull();
   const tr = v.transport;
   const use = cfg.invite ?? (tr instanceof TelegramTransport ? await exportInvite(tr.tg, tr.chat) : String(cfg.chat));
   if (cfg.invite !== use) await save({ ...cfg, invite: use });
-  return inviteFor(v, use);
+  return inviteFor(v, use, api);
 }
 
 // ------------------------------------------------------------------ join

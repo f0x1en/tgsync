@@ -134,9 +134,26 @@ export class VaultSetup {
     });
   }
 
+  /** A new device with an invite: the invite brings the Telegram API key, so log in (phone number and
+   *  code) and ask to join in one go. -> as join(). */
+  async joinNew(line: string, adv: Advanced, ask: LoginPrompts): Promise<Waiting | null> {
+    let inv;
+    try { inv = decodeInvite(line.trim()); } catch (e) { throw new SetupError((e as Error).message); }
+    if (!this.loggedIn()) {
+      if (this.needsApiKey() && !(adv.apiId.trim() && adv.apiHash.trim())) {
+        if (!inv.api) throw new SetupError("This invite carries no Telegram API key (made by an older tgsync). Ask for a new invite, or fill in your own key below.");
+        saveCreds(this.profile(), { api_id: inv.api[0], api_hash: inv.api[1], proxy: adv.proxy.trim() || null });
+      }
+      await this.login(adv, ask);
+    }
+    return this.join(line);
+  }
+
   /** The invite line to send a friend (copied by the settings tab). */
   invite(): Promise<string> {
-    return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c)));
+    const c = loadCreds(this.profile());
+    const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API;
+    return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
   }
 
   /** Members (as the group says now), and people waiting to be let in (only admins can let them in). */

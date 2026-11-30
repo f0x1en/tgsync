@@ -204,7 +204,18 @@ export class TgsyncSettingTab extends PluginSettingTab {
       new Setting(el).setName("Logged in").setDesc(`Account '${s.profile()}'. Your vault is kept, encrypted, in a private Telegram group only its members can read.`);
     } else {
       if (s.needsApiKey()) {
-        new Setting(el).setName("1. Get your Telegram API key (once)")
+        let line = "";
+        new Setting(el).setName("Got an invite? Paste it here")
+          .setDesc("To join a vault (yours on another device, or a friend's). The invite brings the Telegram API key: " +
+                   "you only log in with your phone number and the code Telegram sends you.")
+          .addText((t) => t.setPlaceholder("tgsync1-…").onChange((v) => { line = v; }))
+          .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
+            const w = await s.joinNew(line, p.settings, loginPrompts(this.app));
+            if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
+            else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
+            again();
+          })));
+        new Setting(el).setName("Starting your own vault? 1. Get your Telegram API key (once)")
           .setDesc("Open my.telegram.org, log in with your phone number, go to “API development tools” and create an app " +
                    "(any name, for example tgsync). Copy its api_id and api_hash into the two fields below.")
           .addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps")));

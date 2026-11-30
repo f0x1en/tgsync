@@ -96,7 +96,7 @@ export default class TgsyncPlugin extends Plugin {
   /** Not set up yet: say how, once per start. */
   private async firstRun(): Promise<void> {
     if (this.host?.cfg() || await this.setup.waiting()) return;
-    const n: any = new Notice("tgsync: click here to set up syncing for this vault.", 15_000);
+    const n: any = new Notice(`tgsync: ${Platform.isMobile ? "tap" : "click"} here to set up syncing for this vault.`, 15_000);
     n.noticeEl?.addEventListener("click", () => this.openSettings());
   }
 

@@ -16,6 +16,8 @@ import { LockBusy } from "../host/src/platform.ts";
 import { FakeChannel } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, localStore, memoryLock } from "../src/mobile.ts";
+import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
+import { decodeInvite } from "../host/src/protocol.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
@@ -227,6 +229,25 @@ test("Obsidian's own Sync, not set up: turned off in a synced vault (its version
     a.app.internalPlugins = { plugins: { sync: sync("abc") } };
     await a.sync(false);
     assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "an Obsidian Sync in use is not touched");
+  });
+});
+
+test("a new device joins with only the invite: it brings the inviter's API key; the device logs in and asks to join", async () => {
+  await both(async (a) => {
+    const b = await start(join(tmp, "carol"), { account: "carol" });
+    saveCreds("alice", { api_id: 4242, api_hash: "0123456789abcdef0123456789abcdef", proxy: null });
+    const line = await a.setup.invite();
+    assert.deepEqual(decodeInvite(line).api, [4242, "0123456789abcdef0123456789abcdef"], "the invite carries the key");
+    let logins = 0;
+    b.setup.loggedIn = () => logins > 0; // a fresh device: no key, no login (the sandbox needs none)
+    b.setup.login = async () => { logins++; return "Bob"; };
+    const adv = { apiId: "", apiHash: "", proxy: "", account: "carol" };
+    assert.ok(b.setup.needsApiKey());
+    const w = await b.setup.joinNew(line, adv, {} as any);
+    assert.equal(logins, 1, "logged in once");
+    assert.deepEqual(loadCreds("carol"), { api_id: 4242, api_hash: "0123456789abcdef0123456789abcdef", proxy: null }, "key saved from the invite");
+    assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asked to join");
+    await b.onunload();
   });
 });
 

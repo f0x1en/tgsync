@@ -30,12 +30,13 @@ BRAT keeps it updated on every device. No BRAT? Download `main.js` and `manifest
 
 Settings → tgsync:
 
-1. **Get your Telegram API key** (once, 1 minute): my.telegram.org → API development tools →
-   create an app (any name) → paste its api_id and api_hash into tgsync. Everyone uses their own.
+1. **Get your Telegram API key** (once, 1 minute; only to start a vault): my.telegram.org → API
+   development tools → create an app (any name) → paste its api_id and api_hash into tgsync.
+   Joining with an invite needs none: paste the invite under **Got an invite?**, it brings the key.
 2. **Log in to Telegram**: phone number, then the code Telegram sends you.
 3. **Start** (you, the owner): makes the private group and uploads the vault.
-4. **Copy invite** and send it to a friend (or to yourself, for another computer).
-5. Friend (after steps 1-2): paste it under **Join a vault** → Join.
+4. **Copy invite** and send it to a friend (or to yourself, for your phone or another computer).
+5. On the new device: paste it under **Got an invite?** → Join → phone number → code. No API key.
 6. You get a window: *"Sam (f17d-13fd) asks to join"* → **Let in**. Their vault fills up by itself.
 
 The code next to a name tells two Sams apart: ask your friend which code they see.
