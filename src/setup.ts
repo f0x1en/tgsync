@@ -5,12 +5,13 @@ import { w } from "../host/src/core.ts";
 import { checkProfileName, currentProfile, mem, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
 import {
-  SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
+  CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
   connect, createGroup, hasLogin, interactiveLogin, loadCreds, saveCreds, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
+import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
 import { decodeInvite, type JoinRequest } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -148,6 +149,23 @@ export class VaultSetup {
       await this.login(adv, ask);
     }
     return this.join(line);
+  }
+
+  /** This device stops syncing this vault, to start or join another one here. The files stay; the group
+   *  and the other members are not touched. tgsync's state for it moves to `.tgsync.was-<time>/` (never synced). */
+  leave(): Promise<void> {
+    return this.host.exclusive(async () => {
+      const release = await platform().lock(this.dir);
+      try {
+        const f = this.host.files, stamp = Math.floor(Date.now() / 1000);
+        for (const src of [CFG_FILE, ENGINE_FILE, LOCAL_FILE]) {
+          if (!(await f.stat(src))) continue;
+          await f.write(`.tgsync.was-${stamp}/${src.slice(src.lastIndexOf("/") + 1)}`, await f.read(src), Date.now());
+          await f.remove(src);
+        }
+      } finally { release(); }
+      await this.host.forget();
+    });
   }
 
   /** The invite line to send a friend (copied by the settings tab). */

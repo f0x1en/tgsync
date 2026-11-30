@@ -75,6 +75,12 @@ export class VaultHost {
     }
   }
 
+  /** Not a vault any more (leave): forget the config and the connection. */
+  async forget(): Promise<void> {
+    this.conf = null;
+    await this.close();
+  }
+
   async close(): Promise<void> {
     const tg = this.tg;
     this.tg = null;

@@ -251,6 +251,25 @@ test("a new device joins with only the invite: it brings the inviter's API key; 
   });
 });
 
+test("stop syncing a vault: files stay, its state moves aside (never synced), and the vault can join another", async () => {
+  await both(async (a) => {
+    const D = join(tmp, "dora");
+    mkdirSync(D, { recursive: true });
+    writeFileSync(join(D, "mine.md"), "dora's note\n");
+    const d = await start(D, { account: "dora" });
+    try {
+      await d.setup.create();
+      assert.ok(d.host.cfg());
+      await d.setup.leave();
+      assert.equal(d.host.cfg(), null, "not a vault any more");
+      assert.equal(readFileSync(join(D, "mine.md"), "utf8"), "dora's note\n", "files stay");
+      assert.ok(readdirSync(D).some((n) => n.startsWith(".tgsync.was-")), "old state kept aside");
+      const w = await d.setup.join(await a.setup.invite());
+      assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asks to join another vault");
+    } finally { await d.onunload(); }
+  });
+});
+
 test("owners make admins and owners; an admin cannot touch the owner", async () => {
   await both(async (a, b) => {
     const list = await a.setup.members();

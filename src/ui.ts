@@ -306,6 +306,15 @@ export class TgsyncSettingTab extends PluginSettingTab {
         await navigator.clipboard.writeText(await p.setup.invite());
         new Notice("tgsync: invite copied. When they paste it, you are asked to let them in.");
       })));
+    new Setting(el).setName("Stop syncing this vault")
+      .setDesc("To start or join another vault here. This device stops syncing this one; your files stay, the group and the other members are not touched.")
+      .addButton((b) => b.setButtonText("Stop syncing…").setWarning().onClick(() => busy(b, async () => {
+        if (!await confirm(this.app, "Stop syncing this vault?", "This device stops syncing it. Your files stay here; the group and the other " +
+          "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
+        await p.setup.leave();
+        new Notice("tgsync: this vault no longer syncs. You can now join a vault or start one in tgsync's settings.");
+        this.display();
+      })));
     const list = el.createDiv();
     list.createEl("p", { text: "Loading members…" });
     p.setup.members().then(({ admin, owner, members, waiting }) => {
