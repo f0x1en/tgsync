@@ -177,6 +177,8 @@ export class AcceptModal extends Modal {
 }
 
 export class TgsyncSettingTab extends PluginSettingTab {
+  /** Not set up yet: the path picked on the first screen (null: not picked). */
+  private path: "join" | "start" | null = null;
   constructor(app: App, private plugin: TgsyncPlugin) { super(app, plugin); }
 
   display(): void {
@@ -187,123 +189,142 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const { containerEl: el } = this;
     const p = this.plugin, s = p.setup;
     el.empty();
-    const again = () => this.display();
-    const field = (name: string, desc: string, key: "apiId" | "apiHash" | "proxy", hint: string) =>
-      new Setting(el).setName(name).setDesc(desc).addText((t) => t.setPlaceholder(hint).setValue(p.settings[key]).onChange(async (v) => {
-        p.settings[key] = v.trim();
-        await p.save();
-      }));
-    const keyFields = () => {
-      field("Telegram API id", "From my.telegram.org → API development tools. Used at the next log in.", "apiId", "1234567");
-      field("Telegram API hash", "Goes with the API id.", "apiHash", "0123456789abcdef…");
-    };
-
-    // ---------------------------------------------------------------- Telegram account
-    el.createEl("h3", { text: "Telegram account" });
-    if (s.loggedIn()) {
-      new Setting(el).setName("Logged in").setDesc(`Account '${s.profile()}'. Your vault is kept, encrypted, in a private Telegram group only its members can read.`);
-    } else {
-      if (s.needsApiKey()) {
-        let line = "";
-        new Setting(el).setName("Got an invite? Paste it here")
-          .setDesc("To join a vault (yours on another device, or a friend's). The invite brings the Telegram API key: " +
-                   "you only log in with your phone number and the code Telegram sends you.")
-          .addText((t) => t.setPlaceholder("tgsync1-…").onChange((v) => { line = v; }))
-          .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
-            const w = await s.joinNew(line, p.settings, loginPrompts(this.app));
-            if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
-            else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
-            again();
-          })));
-        new Setting(el).setName("Starting your own vault? 1. Get your Telegram API key (once)")
-          .setDesc("Open my.telegram.org, log in with your phone number, go to “API development tools” and create an app " +
-                   "(any name, for example tgsync). Copy its api_id and api_hash into the two fields below.")
-          .addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps")));
-        keyFields();
-      }
-      new Setting(el).setName(s.needsApiKey() ? "2. Log in to Telegram (starting your own vault)" : "Log in to Telegram")
-        .setDesc("tgsync keeps this vault, encrypted, in a private Telegram group of your own: free storage, only members can read it. " +
-                 "Log in with your phone number; Telegram sends you a code.")
-        .addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
-          const who = await s.login(p.settings, loginPrompts(this.app));
-          new Notice(`tgsync: logged in as ${who}`);
-          again();
-        })));
+    if (p.host?.cfg()) { this.path = null; this.synced(el); return; }
+    const waiting = await s.waiting();
+    if (waiting) {
+      heading(el, "Waiting to be let in");
+      new Setting(el).setName(`Your code: ${waiting.code}`)
+        .setDesc("The vault's owner sees your name with this code and lets you in. " +
+                 "Joining finishes by itself after that; you can close this window.")
+        .addButton((b) => b.setButtonText("Cancel").onClick(() => {
+          s.cancelJoin();
+          new Notice("tgsync: no longer asking to join.");
+          this.display();
+        }));
+      return;
     }
-
-    // ---------------------------------------------------------------- this vault
-    if (s.loggedIn()) {
-      el.createEl("h3", { text: "This vault" });
-      const waiting = await s.waiting();
-      if (p.host?.cfg()) this.vaultSettings(el);
-      else if (waiting) {
-        new Setting(el).setName("Waiting to be let in")
-          .setDesc(`The vault's owner is asked to let you in; they see your name with the code ${waiting.code}. ` +
-                   "This vault joins by itself as soon as they have; you can close this.")
-          .addButton((b) => b.setButtonText("Cancel").onClick(() => {
-            s.cancelJoin();
-            new Notice("tgsync: no longer asking to join. You can join or start a vault here.");
-            again();
-          }));
-      } else {
-        new Setting(el).setName("Start syncing this vault")
-          .setDesc("Makes a private Telegram group for this vault and uploads its files there, encrypted. Then invite your other devices or friends.")
-          .addButton((b) => b.setButtonText("Start").setCta().onClick(() => busy(b, async () => {
-            await s.create();
-            new Notice("tgsync: this vault now syncs. Invite others from the tgsync settings.");
-            await p.sync(true);
-            again();
-          })));
-        let line = "";
-        new Setting(el).setName("Join a vault")
-          .setDesc("Paste the invite you were sent. Notes already in this vault are added to the shared one.")
-          .addText((t) => t.setPlaceholder("tgsync1-…").onChange((v) => { line = v; }))
-          .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
-            const w = await s.join(line);
-            if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
-            else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
-            again();
-          })));
-      }
-    } else if (p.host?.cfg()) { // set up, but logged out on this device: still let it stop
-      el.createEl("h3", { text: "This vault" });
-      this.stopSyncing(el);
+    if (this.path === "join") this.joinSteps(el);
+    else if (this.path === "start") this.startSteps(el);
+    else {
+      heading(el, "Sync this vault with tgsync");
+      el.createEl("p", { text: "tgsync keeps this vault in a private Telegram group, encrypted: free storage that only the vault's members can read. " +
+                              "It syncs by itself on your computers and phones." });
+      new Setting(el).setName("I have an invite")
+        .setDesc("Someone (or you, on another device) sent you an invite to a vault.")
+        .addButton((b) => b.setButtonText("Join a vault").setCta().onClick(() => { this.path = "join"; this.display(); }));
+      new Setting(el).setName("Start a new vault")
+        .setDesc("Sync this vault for the first time. Then invite your other devices or other people.")
+        .addButton((b) => b.setButtonText("Start a vault").onClick(() => { this.path = "start"; this.display(); }));
     }
-
-    // ---------------------------------------------------------------- advanced
-    el.createEl("h3", { text: "Advanced" });
-    if (!p.host?.cfg()) {
-      new Setting(el).setName("Account")
-        .setDesc("Which tgsync account this vault uses on this device. Leave empty for the usual one; " +
-                 "give another name (for example b) to use a second Telegram account. Set it before you log in and start or join.")
-        .addText((t) => {
-          t.setPlaceholder(s.profile()).setValue(p.settings.account).onChange(async (v) => { p.settings.account = v.trim(); await p.save(); });
-          t.inputEl.addEventListener("change", again); // shows that account's login state
-        });
-    }
-    if (s.loggedIn() || !s.needsApiKey()) keyFields();
-    // phones: no proxy here; a VPN app on the phone does the same
-    if (!Platform.isMobile) field("Proxy", "If Telegram is blocked where you are. Used at the next log in.", "proxy", "socks5://127.0.0.1:1080");
+    this.advanced(el);
   }
 
-  private stopSyncing(el: HTMLElement): void {
-    const p = this.plugin;
-    new Setting(el).setName("Stop syncing this vault")
-      .setDesc("To start or join another vault here. This device stops syncing this one; your files stay, the group and the other members are not touched.")
-      .addButton((b) => b.setButtonText("Stop syncing…").setWarning().onClick(() => busy(b, async () => {
-        if (!await confirm(this.app, "Stop syncing this vault?", "This device stops syncing it. Your files stay here; the group and the other " +
-          "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
-        await p.setup.leave();
-        new Notice("tgsync: this vault no longer syncs. You can now join a vault or start one in tgsync's settings.");
+  /** "I have an invite": paste it, log in if needed (the invite brings the Telegram API key), ask to join. */
+  private joinSteps(el: HTMLElement): void {
+    const p = this.plugin, s = p.setup;
+    heading(el, "Join a vault");
+    let line = "";
+    new Setting(el).setName("Paste the invite")
+      .setDesc(s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
+        : "Then press Join and log in to Telegram: your phone number, then the code Telegram sends you. " +
+          "Notes already in this vault are added to the shared one.")
+      .addText((t) => t.setPlaceholder("tgsync1-…").onChange((v) => { line = v; }))
+      .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
+        const w = await s.joinNew(line, p.settings, loginPrompts(this.app));
+        if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
+        else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
         this.display();
       })));
+    this.back(el);
   }
 
-  private vaultSettings(el: HTMLElement): void {
-    const p = this.plugin;
+  /** "Start a new vault": (API key), log in, start. Steps already done are not shown. */
+  private startSteps(el: HTMLElement): void {
+    const p = this.plugin, s = p.setup;
+    heading(el, "Start a new vault");
+    let n = 0;
+    if (!s.loggedIn()) {
+      if (s.needsApiKey()) {
+        new Setting(el).setName(`${++n}. Get a Telegram API key (once)`)
+          .setDesc("Open my.telegram.org, log in with your phone number, open “API development tools” and create an app " +
+                   "(any name, for example tgsync). Copy its api_id and api_hash into the two boxes below.")
+          .addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps")));
+        this.keyFields(el);
+      }
+      new Setting(el).setName(`${++n}. Log in to Telegram`)
+        .setDesc("With your phone number; Telegram sends you a code.")
+        .addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
+          new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
+          this.display();
+        })));
+    }
+    const start = new Setting(el).setName(`${++n}. Start syncing`)
+      .setDesc("Makes a private Telegram group for this vault and uploads its files there, encrypted.");
+    if (s.loggedIn()) {
+      start.addButton((b) => b.setButtonText("Start").setCta().onClick(() => busy(b, async () => {
+        await s.create();
+        new Notice("tgsync: this vault now syncs. Invite others from the tgsync settings.");
+        await p.sync(true);
+        this.display();
+      })));
+    }
+    this.back(el);
+  }
+
+  private back(el: HTMLElement): void {
+    new Setting(el).addButton((b) => b.setButtonText("Back").onClick(() => { this.path = null; this.display(); }));
+  }
+
+  private keyFields(el: HTMLElement): void {
+    field(el, this.plugin, "Telegram API id", "From my.telegram.org → API development tools.", "apiId", "1234567");
+    field(el, this.plugin, "Telegram API hash", "Goes with the API id.", "apiHash", "0123456789abcdef…");
+  }
+
+  /** Rarely needed: another Telegram account, your own API key, a proxy. Folded away. */
+  private advanced(el: HTMLElement): void {
+    const p = this.plugin, s = p.setup;
+    const set = !!p.host?.cfg();
+    if (set && Platform.isMobile) return; // nothing to show: phones use a VPN app instead of a proxy
+    const box = el.createEl("details");
+    box.createEl("summary", { text: "Advanced" });
+    if (!set) {
+      new Setting(box).setName("Account")
+        .setDesc("To use a second Telegram account on this device, give it a name (for example b). Set it before you log in.")
+        .addText((t) => {
+          t.setPlaceholder(s.profile()).setValue(p.settings.account).onChange(async (v) => { p.settings.account = v.trim(); await p.save(); });
+          t.inputEl.addEventListener("change", () => this.display()); // shows that account's login state
+        });
+      if (!s.needsApiKey()) this.keyFields(box);
+    }
+    if (!Platform.isMobile) field(box, p, "Proxy", "If Telegram is blocked where you are. Used at the next log in.", "proxy", "socks5://127.0.0.1:1080");
+  }
+
+  /** Set up: status first, then the sync options, members, and stopping last. */
+  private synced(el: HTMLElement): void {
+    const p = this.plugin, s = p.setup;
+    const status: Record<string, string> = {
+      synced: "In sync", syncing: "Syncing…", paused: "Paused: automatic sync is off",
+      offline: `Offline: ${p.lastError}`, error: `Problem: ${p.lastError}`,
+    };
+    const card = new Setting(el).setName(`${status[p.state] ?? "In sync"}${p.lastSync ? ` · last sync ${ago(p.lastSync)}` : ""}`)
+      .setDesc(`Telegram account '${s.profile()}'.` + (s.loggedIn() ? "" : " Logged out on this device: log in again to sync."));
+    if (s.loggedIn()) {
+      card.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.display(); })))
+        .addButton((b) => b.setButtonText("Copy invite").setCta().onClick(() => busy(b, async () => {
+          await navigator.clipboard.writeText(await s.invite());
+          new Notice("tgsync: invite copied. Send it to a person or another device; when they use it, you are asked to let them in.");
+        })));
+    } else {
+      card.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
+        new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
+        this.display();
+      })));
+    }
+
+    heading(el, "Sync");
     new Setting(el)
       .setName("Sync automatically")
-      .setDesc("Uploads your changes a few seconds after you stop typing, and downloads others' changes regularly (see below) and when you come back to Obsidian.")
+      .setDesc("Uploads your changes a few seconds after you stop typing. Downloads others' changes regularly and when you come back to Obsidian.")
       .addToggle((t) => t.setValue(p.settings.auto).onChange(async (v) => {
         p.settings.auto = v;
         await p.save();
@@ -321,18 +342,29 @@ export class TgsyncSettingTab extends PluginSettingTab {
         await p.save();
         p.schedule();
       }));
-    new Setting(el).setName("Invite someone")
-      .setDesc("Copies an invite. Send it to them (or to yourself, for another device); they paste it in tgsync's settings under “Join a vault”.")
-      .addButton((b) => b.setButtonText("Copy invite").onClick(() => busy(b, async () => {
-        await navigator.clipboard.writeText(await p.setup.invite());
-        new Notice("tgsync: invite copied. When they paste it, you are asked to let them in.");
+
+    if (s.loggedIn()) this.members(el);
+    this.advanced(el);
+
+    heading(el, "Stop syncing");
+    new Setting(el).setName("Stop syncing this vault on this device")
+      .setDesc("Your files stay here. The Telegram group and the other members are not touched. Afterwards you can join or start another vault here.")
+      .addButton((b) => b.setButtonText("Stop syncing…").setWarning().onClick(() => busy(b, async () => {
+        if (!await confirm(this.app, "Stop syncing this vault?", "This device stops syncing it. Your files stay here; the group and the other " +
+          "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
+        await s.leave();
+        new Notice("tgsync: this vault no longer syncs on this device.");
+        this.display();
       })));
-    this.stopSyncing(el);
+  }
+
+  private members(el: HTMLElement): void {
+    const p = this.plugin;
+    heading(el, "Members");
     const list = el.createDiv();
     list.createEl("p", { text: "Loading members…" });
     p.setup.members().then(({ admin, owner, members, waiting }) => {
       list.empty();
-      list.createEl("h4", { text: "Members" });
       const act = (row: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
         row.addButton((b) => {
           b.setButtonText(text).onClick(() => busy(b, async () => {
@@ -375,4 +407,21 @@ export class TgsyncSettingTab extends PluginSettingTab {
       else if (!owner) list.createEl("p", { text: "Only owners can make admins or remove them." });
     }).catch((e) => { list.empty(); list.createEl("p", { text: `Could not load members: ${(e as Error).message}` }); });
   }
+}
+
+function heading(el: HTMLElement, name: string): void {
+  new Setting(el).setName(name).setHeading();
+}
+
+function field(el: HTMLElement, p: TgsyncPlugin, name: string, desc: string, key: "apiId" | "apiHash" | "proxy", hint: string): void {
+  new Setting(el).setName(name).setDesc(desc).addText((t) => t.setPlaceholder(hint).setValue(p.settings[key]).onChange(async (v) => {
+    p.settings[key] = v.trim();
+    await p.save();
+  }));
+}
+
+/** "just now", "5 min ago", "2 h ago", or the date. */
+function ago(ms: number): string {
+  const min = Math.floor((Date.now() - ms) / 60_000);
+  return min < 1 ? "just now" : min < 60 ? `${min} min ago` : min < 24 * 60 ? `${Math.floor(min / 60)} h ago` : new Date(ms).toLocaleString();
 }

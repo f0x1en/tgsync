@@ -30,6 +30,8 @@ export default class TgsyncPlugin extends Plugin {
   setup!: VaultSetup;
   state: State = "synced";
   lastError = "";
+  /** When the last sync finished without a problem (ms; 0: not yet since Obsidian started). */
+  lastSync = 0;
   /** ms to wait after the last edit before uploading. */
   editDelay = 5_000;
   /** This account's Pace: how much Telegram wants us to slow down now (1 = not at all). */
@@ -181,6 +183,7 @@ export default class TgsyncPlugin extends Plugin {
       const [pushed, pulled, asks] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
       this.tell(pushed, pulled, loud);
       this.offObsidianSync();
+      this.lastSync = Date.now();
       this.show(this.settings.auto ? "synced" : "paused");
       await this.lookForRequests(asks > 0);
     } catch (e) {
