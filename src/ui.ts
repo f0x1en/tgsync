@@ -239,7 +239,12 @@ export class TgsyncSettingTab extends PluginSettingTab {
       else if (waiting) {
         new Setting(el).setName("Waiting to be let in")
           .setDesc(`The vault's owner is asked to let you in; they see your name with the code ${waiting.code}. ` +
-                   "This vault joins by itself as soon as they have; you can close this.");
+                   "This vault joins by itself as soon as they have; you can close this.")
+          .addButton((b) => b.setButtonText("Cancel").onClick(() => {
+            s.cancelJoin();
+            new Notice("tgsync: no longer asking to join. You can join or start a vault here.");
+            again();
+          }));
       } else {
         new Setting(el).setName("Start syncing this vault")
           .setDesc("Makes a private Telegram group for this vault and uploads its files there, encrypted. Then invite your other devices or friends.")
@@ -260,6 +265,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
             again();
           })));
       }
+    } else if (p.host?.cfg()) { // set up, but logged out on this device: still let it stop
+      el.createEl("h3", { text: "This vault" });
+      this.stopSyncing(el);
     }
 
     // ---------------------------------------------------------------- advanced
@@ -276,6 +284,19 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (s.loggedIn() || !s.needsApiKey()) keyFields();
     // phones: no proxy here; a VPN app on the phone does the same
     if (!Platform.isMobile) field("Proxy", "If Telegram is blocked where you are. Used at the next log in.", "proxy", "socks5://127.0.0.1:1080");
+  }
+
+  private stopSyncing(el: HTMLElement): void {
+    const p = this.plugin;
+    new Setting(el).setName("Stop syncing this vault")
+      .setDesc("To start or join another vault here. This device stops syncing this one; your files stay, the group and the other members are not touched.")
+      .addButton((b) => b.setButtonText("Stop syncing…").setWarning().onClick(() => busy(b, async () => {
+        if (!await confirm(this.app, "Stop syncing this vault?", "This device stops syncing it. Your files stay here; the group and the other " +
+          "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
+        await p.setup.leave();
+        new Notice("tgsync: this vault no longer syncs. You can now join a vault or start one in tgsync's settings.");
+        this.display();
+      })));
   }
 
   private vaultSettings(el: HTMLElement): void {
@@ -306,15 +327,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         await navigator.clipboard.writeText(await p.setup.invite());
         new Notice("tgsync: invite copied. When they paste it, you are asked to let them in.");
       })));
-    new Setting(el).setName("Stop syncing this vault")
-      .setDesc("To start or join another vault here. This device stops syncing this one; your files stay, the group and the other members are not touched.")
-      .addButton((b) => b.setButtonText("Stop syncing…").setWarning().onClick(() => busy(b, async () => {
-        if (!await confirm(this.app, "Stop syncing this vault?", "This device stops syncing it. Your files stay here; the group and the other " +
-          "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
-        await p.setup.leave();
-        new Notice("tgsync: this vault no longer syncs. You can now join a vault or start one in tgsync's settings.");
-        this.display();
-      })));
+    this.stopSyncing(el);
     const list = el.createDiv();
     list.createEl("p", { text: "Loading members…" });
     p.setup.members().then(({ admin, owner, members, waiting }) => {

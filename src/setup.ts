@@ -2,7 +2,7 @@
 // Setting this vault up from inside Obsidian: log in to Telegram, start a vault or join one, invite,
 // let people in. No questions or windows here (ui.ts does those), so the tests can drive it.
 import { w } from "../host/src/core.ts";
-import { checkProfileName, currentProfile, mem, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
+import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
 import {
   CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
@@ -111,6 +111,13 @@ export class VaultSetup {
     if (!j || this.host.cfg()) return null;
     const [ident] = await ensureIdentity(j.profile);
     return { code: w.shortCode(ident.recipient), id: ident.id };
+  }
+
+  /** Stop waiting to be let in: this folder no longer asks to join (the owner may still see the old request). */
+  cancelJoin(): void {
+    const m = mem();
+    for (const [id, j] of Object.entries(m.joins ?? {})) if (j.folder === this.dir) delete m.joins![id];
+    memSave(m);
   }
 
   /** Join with an invite line (pasted, or the saved one). -> Waiting until let in; null once joined
