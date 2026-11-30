@@ -14,6 +14,12 @@ same note, the edits merge.
 
 > Alpha. Try it on a copy of your vault first.
 
+<p>
+  <img src="docs/setup.png" alt="First screen: join a vault with an invite, or start a new one" width="560">
+  <img src="docs/phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="220">
+</p>
+<img src="docs/synced.png" alt="Once synced: status, history, what syncs on this device" width="560">
+
 ## Install (2 minutes, the same on a computer and a phone)
 
 1. Install **BRAT**: open this link (paste it into your browser's address bar) →
