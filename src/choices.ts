@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What this device syncs: kinds of files and Obsidian settings it can leave out, as ignore rules.
-// shortcut: assumes the config folder is .obsidian (as DEFAULT_IGNORE does); use app.vault.configDir if people rename it.
+// Rules are written for `.obsidian`; deviceIgnore() moves them to the vault's own config folder (Vault#configDir).
 
 export const CHOICES = {
   images: { name: "Images", desc: "png, jpg, gif, svg, webp, heic…", rules: ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.svg", "*.webp", "*.avif", "*.heic"] },
@@ -15,8 +15,9 @@ export const CHOICES = {
 
 export type Choice = keyof typeof CHOICES;
 
-/** The ignore file for: these kinds left out, and these folders (one per line or comma). */
-export function deviceIgnore(skip: readonly string[], folders: string): string {
+/** The ignore file for: these kinds left out, and these folders (one per line or comma).
+ *  `configDir`: the vault's Obsidian config folder, if renamed. */
+export function deviceIgnore(skip: readonly string[], folders: string, configDir = ".obsidian"): string {
   const out = ["# what this device does not sync (tgsync settings, What syncs)"];
   for (const k of skip) out.push(...(CHOICES[k as Choice]?.rules ?? []));
   // "all other settings" (.obsidian/*.json) left out: still sync the settings files of the kinds kept
@@ -24,5 +25,5 @@ export function deviceIgnore(skip: readonly string[], folders: string): string {
     for (const [k, c] of Object.entries(CHOICES)) if (!skip.includes(k)) out.push(...c.rules.filter((r) => r.endsWith(".json")).map((r) => `!${r}`));
   }
   for (const f of folders.split(/[\n,]/).map((f) => f.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean)) out.push(`/${f}/`);
-  return out.join("\n") + "\n";
+  return out.map((r) => r.replace(/^(!?)\.obsidian\//, `$1${configDir}/`)).join("\n") + "\n";
 }

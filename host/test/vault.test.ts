@@ -627,6 +627,7 @@ test("ignored files: the tgsync plugin is never synced; a file synced before and
 
 test("what this device syncs: kinds left out are not downloaded (nor deleted for others); turned back on, they come down", async () => {
   const ig = makeIgnore(deviceIgnore(["images", "settings"], "Archive, /Old/"));
+  assert.equal(makeIgnore(deviceIgnore(["hotkeys"], "", ".config-x"))(".config-x/hotkeys.json"), true, "a renamed config folder");
   assert.deepEqual(["a/b.PNG", ".obsidian/app.json", ".obsidian/hotkeys.json", "Archive/x.md", "Old/y.md", "Notes/Archive/z.md", "n.md"].map(ig),
     [true, true, false, true, true, false, false]);
 

@@ -127,9 +127,9 @@ export default class TgsyncPlugin extends Plugin {
     s?.openTabById(this.manifest?.id ?? "tgsync");
   }
 
-  async onunload(): Promise<void> {
+  onunload(): void {
     this.stopTimers();
-    await this.host?.close();
+    void this.host?.close();
   }
 
   private folder(): string {
@@ -197,7 +197,7 @@ export default class TgsyncPlugin extends Plugin {
   async saveChoices(): Promise<void> {
     await this.save();
     const host = this.host!;
-    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders)), Date.now()));
+    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir)), Date.now()));
     void this.sync(false);
   }
 

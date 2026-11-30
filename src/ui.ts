@@ -96,9 +96,9 @@ export class LogModal extends Modal {
     this.titleEl.setText("Sync log");
     const rows = [...this.plugin.activity].reverse();
     if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet since Obsidian started." }); return; }
-    const pre = this.contentEl.createEl("div", { cls: "tgsync-log" });
+    const pre = this.contentEl.createDiv({ cls: "tgsync-log" });
     for (const [t, text] of rows) {
-      pre.createEl("div", { text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
+      pre.createDiv({ text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
     }
   }
 }
@@ -140,7 +140,7 @@ export class DiffModal extends Modal {
     for (const p of parts) {
       const [sign, cls] = p.added ? ["+ ", "tgsync-added"] : p.removed ? ["- ", "tgsync-removed"] : ["  ", "tgsync-same"];
       const lines = p.value.replace(/\n$/, "").split("\n");
-      pre.createEl("div", { text: lines.map((l) => sign + l).join("\n"), cls });
+      pre.createDiv({ text: lines.map((l) => sign + l).join("\n"), cls });
     }
   }
 }
