@@ -683,6 +683,73 @@ test("deleted files: listed with their last version, which brings them back; gon
   await cleanup();
 });
 
+// ---------------------------------------------------------------- nothing lost: real-life races
+async function trio() {
+  const { a, b, ch, cleanup } = await pair();
+  const c = new Peer(join(dirname(a.root), "carol"));
+  const ic = await newIdentity();
+  await mkdir(c.root);
+  await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
+  c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport(), a.vault.vaultId!);
+  return { a, b, c, cleanup };
+}
+const allText = async (p: Peer) => (await Promise.all((await p.files()).filter((f) => f.endsWith(".md")).map((f) => p.read(f)))).join("\n");
+
+test("nothing lost: one device renames a note while another edits it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("old.md", "first line\n");
+  await sync(a); await sync(b);
+  await rename(join(a.root, "old.md"), join(a.root, "new.md"));
+  await b.write("old.md", "first line\nbob's edit\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.ok((await allText(p)).includes("bob's edit"), `${p.root}: ${await p.files()}`);
+  assert.deepEqual(await a.files(), await b.files());
+  await cleanup();
+});
+
+test("nothing lost: one device deletes a folder while another adds a note in it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Proj/one.md", "one\n");
+  await sync(a); await sync(b);
+  await rm(join(a.root, "Proj"), { recursive: true });
+  await b.write("Proj/two.md", "two\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.equal(await p.read("Proj/two.md"), "two\n");
+  assert.deepEqual(await a.files(), await b.files());
+  await cleanup();
+});
+
+test("nothing lost: the same new note made on two devices", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Daily/2026-11-30.md", "alice's morning\n");
+  await b.write("Daily/2026-11-30.md", "bob's evening\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) {
+    const t = await allText(p);
+    assert.ok(t.includes("alice's morning") && t.includes("bob's evening"), t);
+  }
+  assert.deepEqual(await a.files(), await b.files());
+  await cleanup();
+});
+
+test("nothing lost: a device offline for a while edits a note the others changed many times", async () => {
+  const { a, b, c, cleanup } = await trio();
+  await a.write("n.md", "top\n\nmiddle\n\nbottom\n");
+  await sync(a); await sync(b); await sync(c);
+  await c.write("n.md", "top\n\nmiddle\n\nbottom\ncarol, offline\n"); // carol is offline: no sync
+  for (let i = 0; i < 5; i++) {
+    await a.write("n.md", (await a.read("n.md")).replace("top", `top ${i}`));
+    await sync(a); await sync(b);
+    await b.write("n.md", (await b.read("n.md")).replace("middle", `middle ${i}`));
+    await sync(b); await sync(a);
+  }
+  await sync(c); await sync(a); await sync(b);
+  const want = await a.read("n.md");
+  assert.ok(want.includes("top 4") && want.includes("middle 4") && want.includes("carol, offline"), want);
+  for (const p of [b, c]) assert.equal(await p.read("n.md"), want);
+  await cleanup();
+});
+
 test("joining: the vault's Obsidian settings replace the device's own (no conflict copies); phone UI state is not synced", async () => {
   const tmp = await mkdtemp(join(tmpdir(), "tgsync-ts-"));
   const ch = new FakeChannel();
