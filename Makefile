@@ -24,6 +24,6 @@ wasm:   ## Rust core -> WebAssembly (core/pkg-web). Without the wasm32 target, f
 	@if rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown && command -v wasm-bindgen >/dev/null; then \
 	  cd core && cargo build --profile wasm -p tgsync-wasm --target wasm32-unknown-unknown && \
 	  wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm && \
-	  sed -i '/^\/\* eslint-disable \*\/$$/d' pkg-web/*.d.ts && \
+	  sed -i '/^\/\* eslint-disable \*\/$$/d' pkg-web/*.d.ts && ../scripts/core-source-hash.sh > pkg-web/source.sha256 && \
 	  wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm; \
 	else scripts/fetch-wasm.sh; fi
