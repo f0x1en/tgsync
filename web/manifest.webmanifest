@@ -1,0 +1,11 @@
+{
+  "name": "tgsync web",
+  "short_name": "tgsync",
+  "description": "Team notes, end-to-end encrypted, synced through a private Telegram group.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1f1f1f",
+  "theme_color": "#1f1f1f",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,940 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// tgsync web: a notes app in the browser whose vault syncs, end-to-end encrypted, through a private
+// Telegram group. No server of its own: the page talks to Telegram over WebSocket, keeps the vault in
+// the browser (OPFS) and uses the same engine and Rust core as the Obsidian plugin, so one vault can be
+// used from both.
+import { Marked, type Tokens } from "marked";
+import { applyPatch, createPatch } from "diff";
+import { unzipSync, zipSync } from "fflate";
+import { VaultHost } from "../host/src/node/host.ts";
+import type { LoginPrompts } from "../host/src/node/telegram.ts";
+import { Pace } from "../host/src/node/pace.ts";
+import { LockBusy, usePlatform } from "../host/src/platform.ts";
+import { INTERNAL_DIR, TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
+import { OfflineError } from "../host/src/transport.ts";
+import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
+import { CHOICES, deviceIgnore } from "../src/choices.ts";
+import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/setup.ts";
+import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
+
+usePlatform(webPlatform);
+setConfigDir(".obsidian"); // the same built-in rules as Obsidian vaults: one vault works from both
+
+// ------------------------------------------------------------------ small DOM helpers
+type Kids = (Node | string | null | false | undefined)[];
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, unknown> = {}, ...kids: Kids): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v as EventListener);
+    else if (k in el && typeof v !== "string") (el as unknown as Record<string, unknown>)[k] = v;
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const c of kids) if (c !== null && c !== false && c !== undefined) el.append(c);
+  return el;
+}
+const $ = (id: string) => document.getElementById(id)!;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const when = (s: number) => new Date(s * 1000).toLocaleString();
+const msg = (e: unknown) => (e as Error)?.message || String(e);
+
+function toast(text: string, ms = 5000): void {
+  const t = h("div", { class: "toast", role: "status" }, text);
+  $("toasts").append(t);
+  setTimeout(() => t.remove(), ms);
+}
+
+/** A dialog; `build` fills it and gets `close(value)`. -> the value (null if dismissed). */
+function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null) => void) => void, wide = false): Promise<T | null> {
+  return new Promise((resolve) => {
+    const d = h("dialog", { class: wide ? "wide" : "" });
+    const body = h("div", { class: "body" });
+    const close = (v: T | null) => { d.close(); d.remove(); resolve(v); };
+    d.append(h("header", {}, h("h2", {}, title), h("button", { class: "ghost", "aria-label": "Close", onclick: () => close(null) }, "✕")), body);
+    d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
+    document.body.append(d);
+    build(body, close);
+    d.showModal();
+  });
+}
+
+function ask(title: string, label: string, opts: { type?: string; value?: string; hint?: string } = {}): Promise<string | null> {
+  return modal<string>(title, (body, close) => {
+    const input = h("input", { type: opts.type ?? "text", value: opts.value ?? "", autocomplete: "off", dir: "auto" });
+    const form = h("form", { onsubmit: (e: Event) => { e.preventDefault(); close(input.value.trim()); } },
+      h("label", {}, label, input), opts.hint ? h("p", { class: "hint" }, opts.hint) : null,
+      h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => close(null) }, "Cancel"), h("button", { type: "submit" }, "OK")));
+    body.append(form);
+    setTimeout(() => input.focus(), 0);
+  });
+}
+
+async function confirmBox(title: string, text: string, ok: string, danger = false): Promise<boolean> {
+  return !!(await modal<boolean>(title, (body, close) => {
+    body.append(h("p", {}, text), h("div", { class: "row end" },
+      h("button", { class: "ghost", onclick: () => close(false) }, "Cancel"),
+      h("button", { class: danger ? "danger" : "", onclick: () => close(true) }, ok)));
+  }));
+}
+
+/** Run `fn` with `b` disabled; a problem becomes a toast. */
+async function busy(b: HTMLButtonElement | null, fn: () => Promise<unknown>): Promise<void> {
+  if (b) b.disabled = true;
+  try { await fn(); } catch (e) { toast(msg(e), 10_000); } finally { if (b) b.disabled = false; }
+}
+
+// ------------------------------------------------------------------ markdown preview
+const TEXT_EXT = /\.(md|markdown|txt|csv|json|css|js|ts|html|xml|yml|yaml|canvas)$/i;
+const IMG_EXT = /\.(png|jpe?g|gif|bmp|svg|webp|avif)$/i;
+const MIME: Record<string, string> = { pdf: "application/pdf", svg: "image/svg+xml", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime" };
+const ext = (p: string) => p.slice(p.lastIndexOf(".") + 1).toLowerCase();
+const isText = (p: string) => TEXT_EXT.test(p);
+const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+const dirOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
+
+const ALLOWED = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "A", "IMG", "CODE", "PRE", "BLOCKQUOTE", "EM", "STRONG", "DEL",
+  "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "HR", "BR", "INPUT", "SPAN", "DIV"]);
+const ATTRS = new Set(["href", "src", "alt", "title", "type", "checked", "disabled", "align", "start", "class", "dir"]);
+const BLOCKS = new Set(["P", "UL", "OL", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "BLOCKQUOTE", "TD", "TH"]);
+
+const md = new Marked({ gfm: true, breaks: true });
+// Notes come from other members: raw HTML in them is shown as text, never run.
+md.use({ renderer: { html: (t: Tokens.HTML | Tokens.Tag) => t.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") } });
+
+/** Notes and files of the open vault, for [[links]]. */
+let allPaths: string[] = [];
+
+/** `[[name]]` -> the vault path it means (exact path, else the file with that name), or null. */
+function resolveLink(name: string): string | null {
+  const n = name.trim();
+  for (const c of [n, `${n}.md`]) if (allPaths.includes(c)) return c;
+  const want = [n, `${n}.md`].map((x) => baseName(x).toLowerCase());
+  return allPaths.find((p) => want.includes(baseName(p).toLowerCase())) ?? null;
+}
+
+/** Markdown -> safe DOM: only an allow-list of tags and attributes stays (CSP blocks scripts as well). */
+function renderMarkdown(text: string): HTMLElement {
+  const pre = text
+    .replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, t: string) => `![${t}](tgsync:${encodeURIComponent(resolveLink(t) ?? t)})`)
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t: string, alias?: string) => `[${alias || t}](tgsync:${encodeURIComponent(resolveLink(t) ?? t)})`);
+  const tpl = document.createElement("template");
+  tpl.innerHTML = md.parse(pre, { async: false });
+  const walk = (el: Element | DocumentFragment) => {
+    for (const c of [...el.children]) {
+      if (!ALLOWED.has(c.tagName)) { c.replaceWith(document.createTextNode(c.textContent ?? "")); continue; }
+      for (const a of [...c.attributes]) if (!ATTRS.has(a.name)) c.removeAttribute(a.name);
+      if (c.tagName === "A") {
+        const href = c.getAttribute("href") ?? "";
+        if (!/^(https?:|mailto:|tgsync:|#)/i.test(href)) c.removeAttribute("href");
+        else if (/^https?:/i.test(href)) { c.setAttribute("target", "_blank"); c.setAttribute("rel", "noopener noreferrer"); }
+      }
+      if (c.tagName === "INPUT" && c.getAttribute("type") !== "checkbox") { c.remove(); continue; }
+      if (BLOCKS.has(c.tagName)) c.setAttribute("dir", "auto");
+      walk(c);
+    }
+  };
+  walk(tpl.content);
+  const out = h("div", { class: "preview" });
+  out.append(tpl.content);
+  return out;
+}
+
+// ------------------------------------------------------------------ settings (this browser)
+interface Settings { auto: boolean; every: number; refused: string[]; skip: string[]; skipFolders: string; account: string }
+const DEFAULTS: Settings = { auto: true, every: 30, refused: [], skip: [], skipFolders: "", account: "" };
+const settingsKey = (v: string) => `tgsync-web/${DEMO ? "demo-" : ""}vault/${v}`;
+const LAST = DEMO ? "tgsync-web/demo-last" : "tgsync-web/last";
+const loadSettings = (v: string): Settings => ({ ...DEFAULTS, ...JSON.parse(localStorage.getItem(settingsKey(v)) ?? "{}") as Partial<Settings> });
+
+function applyTheme(): void {
+  const t = localStorage.getItem("tgsync-web/theme") ?? "auto";
+  if (t === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+
+type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error" | "busy";
+
+// ------------------------------------------------------------------ the app
+class App {
+  vault: string | null = null;
+  host: VaultHost | null = null;
+  setup!: VaultSetup;
+  settings: Settings = { ...DEFAULTS };
+  state: State = "synced";
+  lastError = "";
+  activity: [number, string][] = [];
+  pending: Ask[] = [];
+  /** The open file: its text as last read from or written to the vault (`base`), and unsaved typing. */
+  open: { path: string; base: string; dirty: boolean; mode: "edit" | "preview" } | null = null;
+  editor: HTMLTextAreaElement | null = null;
+  private running: Promise<void> | null = null;
+  private again = false;
+  private editTimer = 0;
+  private saveTimer = 0;
+  private pollTimer = 0;
+  private lastAsk = 0;
+  private lastJoinTry = 0;
+  private blobs: string[] = [];
+  private filter = "";
+
+  async start(): Promise<void> {
+    applyTheme();
+    void navigator.storage.persist?.(); // ask the browser not to clear the vault when space runs low
+    $("status").addEventListener("click", () => this.clickStatus());
+    window.addEventListener("focus", () => this.autoSync());
+    window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
+    const want = new URLSearchParams(location.search).get("vault") ?? localStorage.getItem(LAST);
+    if (want && (await vaultNames()).includes(want)) await this.openVault(want);
+    else await this.home();
+  }
+
+  // ---------------------------------------------------------------- vaults in this browser
+  async home(): Promise<void> {
+    await this.closeVault();
+    document.title = "tgsync web";
+    $("vault-name").textContent = "tgsync web";
+    $("actions").replaceChildren();
+    $("status").textContent = "";
+    $("side").replaceChildren();
+    document.body.classList.add("no-side");
+    const names = await vaultNames();
+    const input = h("input", { placeholder: "for example Team notes", maxlength: 60, dir: "auto" });
+    const make = async () => {
+      const n = input.value.trim();
+      if (!/^[^/\\:*?"<>|.][^/\\:*?"<>|]{0,59}$/.test(n)) { toast("Use a name without / \\ : * ? \" < > | and not starting with a dot."); return; }
+      await this.openVault(n);
+    };
+    $("view").replaceChildren(h("div", { class: "page" },
+      h("h1", {}, "Your vaults"),
+      DEMO ? h("p", { class: "card" }, "Demo mode: groups live in this browser, not on Telegram. Open a second tab to play a second person (Advanced → Account name).") : null,
+      h("p", { class: "hint" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group. Telegram stores only encrypted data."),
+      names.length ? h("ul", { class: "list" }, ...names.map((n) => h("li", {}, h("button", { class: "link", onclick: () => this.openVault(n) }, n)))) : h("p", {}, "No vaults in this browser yet."),
+      h("form", { class: "row", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "New vault")),
+    ));
+  }
+
+  async openVault(name: string): Promise<void> {
+    await this.closeVault();
+    this.vault = name;
+    localStorage.setItem(LAST, name);
+    history.replaceState(null, "", `?${DEMO ? "demo&" : ""}vault=${encodeURIComponent(name)}`);
+    this.settings = loadSettings(name);
+    this.host = new VaultHost(name);
+    await this.host.load();
+    this.host.onNews(() => this.autoSync());
+    this.host.progress = (verb, done, total) => { if (total >= 20) $("status").textContent = `↻ ${verb} ${done} / ${total} files`; };
+    this.setup = new VaultSetup(name, this.host, () => this.settings.account);
+    $("vault-name").textContent = name;
+    document.title = `${name} · tgsync web`;
+    await this.render();
+    this.schedule();
+    this.autoSync();
+  }
+
+  private async closeVault(): Promise<void> {
+    await this.saveNow();
+    this.stopTimers();
+    await this.host?.close();
+    this.host = null;
+    this.vault = null;
+    this.open = null;
+    this.editor = null;
+    this.activity = [];
+    this.pending = [];
+  }
+
+  saveSettings(): void { if (this.vault) localStorage.setItem(settingsKey(this.vault), JSON.stringify(this.settings)); }
+
+  /** Set up: the workspace. Not yet: join or start. */
+  async render(): Promise<void> {
+    if (!this.host) return;
+    document.body.classList.toggle("no-side", !this.host.cfg());
+    this.renderActions();
+    if (!this.host.cfg()) { $("side").replaceChildren(); await this.renderSetup(); return; }
+    await this.refreshTree();
+    if (this.open) await this.openFile(this.open.path, this.open.mode);
+    else this.welcome();
+  }
+
+  private renderActions(): void {
+    const set = !!this.host?.cfg();
+    const b = (text: string, fn: () => void, title = text) => h("button", { class: "ghost", title, onclick: fn }, text);
+    $("actions").replaceChildren(
+      ...[set && b("Sync", () => void this.sync(true), "Sync now"),
+        set && b("Members", () => void this.membersDialog()),
+        set && b("History", () => void this.historyDialog(), "Vault history: go back to an earlier point"),
+        set && b("Deleted", () => void this.deletedDialog(), "Deleted files"),
+        b("Log", () => void this.logDialog(), "Sync log"),
+        b("Settings", () => void this.settingsDialog()),
+        b("Vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x),
+    );
+  }
+
+  // ---------------------------------------------------------------- setup: join or start
+  private prompts(): LoginPrompts {
+    const need = (v: string | null) => { if (v === null || v === "") throw new Error("Login cancelled."); return v; };
+    return {
+      phone: async () => need(await ask("Log in to Telegram", "Phone number, with country code", { hint: "for example +98 912 345 6789", type: "tel" })),
+      code: async (where) => need(await ask("Log in to Telegram", "Login code", { hint: where })),
+      password: async () => need(await ask("Log in to Telegram", "Two-step verification password", { type: "password" })),
+    };
+  }
+
+  private adv(apiId = "", apiHash = ""): Advanced { return { apiId, apiHash, proxy: "", account: this.settings.account }; }
+
+  private async renderSetup(): Promise<void> {
+    const waiting = await this.setup.waiting();
+    if (waiting) {
+      this.show("waiting");
+      $("view").replaceChildren(h("div", { class: "page" },
+        h("h1", {}, "Waiting to be let in"),
+        h("p", {}, "The vault's admins see your request. Ask them to let you in, and to check that your code is:"),
+        h("p", { class: "code" }, waiting.code),
+        h("p", { class: "hint" }, "This page checks by itself every few minutes. The vault fills up once you are in."),
+        h("div", { class: "row" },
+          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.sync(true)) }, "Check now"),
+          h("button", { class: "ghost", onclick: async () => { this.setup.cancelJoin(); await this.render(); } }, "Stop asking")),
+      ));
+      return;
+    }
+    this.show("not set up");
+    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite a member sent you", spellcheck: false });
+    const apiId = h("input", { inputmode: "numeric", placeholder: "api_id" });
+    const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off" });
+    const files = await this.listFiles();
+    $("view").replaceChildren(h("div", { class: "page" },
+      h("h1", {}, this.vault ?? ""),
+      h("p", { class: "hint" }, "This vault does not sync yet. Join a vault with an invite, or start a new one."),
+      h("section", { class: "card" },
+        h("h2", {}, "Join a vault"),
+        h("p", { class: "hint" }, "No API key needed: the invite brings it. You log in with your phone number, then a member lets you in."),
+        invite,
+        h("div", { class: "row end" }, h("button", {
+          onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            const w = await this.setup.joinNew(invite.value, this.adv(), this.prompts());
+            if (w) toast("Asked to join. A member must let you in.");
+            await this.render();
+            if (!w) await this.sync(true);
+          }),
+        }, "Join"))),
+      h("section", { class: "card" },
+        h("h2", {}, "Start a vault"),
+        h("p", { class: "hint" }, "Makes a private Telegram group and uploads this vault. Needs your Telegram API key once: my.telegram.org → API development tools → create an app (any name)."),
+        !DEMO && this.setup.needsApiKey() ? h("div", { class: "row" }, apiId, apiHash) : null,
+        h("p", { class: "hint" }, files.length ? `${files.length} files in this vault will be uploaded.` : "The vault is empty. You can add files first:"),
+        this.importButtons(),
+        h("div", { class: "row end" }, h("button", {
+          onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            if (!this.setup.loggedIn()) await this.setup.login(this.adv(apiId.value, apiHash.value), this.prompts());
+            await this.setup.create();
+            toast("Vault started. Use Members → Copy invite to add people.");
+            await this.render();
+            await this.sync(true);
+          }),
+        }, "Start"))),
+      h("details", {}, h("summary", {}, "Advanced"),
+        h("label", {}, "Account name (to use a second Telegram account in this browser; empty: the usual one)",
+          h("input", { value: this.settings.account, onchange: (e: Event) => { this.settings.account = (e.target as HTMLInputElement).value.trim(); this.saveSettings(); } }))),
+    ));
+  }
+
+  // ---------------------------------------------------------------- files
+  /** All file paths in the vault (not tgsync's own; `hidden`: dot files too). */
+  async listFiles(dir = "", hidden = false): Promise<string[]> {
+    if (!this.host) return [];
+    const out: string[] = [];
+    const { files, dirs } = await this.host.files.list(dir);
+    for (const n of files) if ((hidden || !n.startsWith(".")) && !n.endsWith(TMP_SUFFIX)) out.push(dir ? `${dir}/${n}` : n);
+    for (const d of dirs) {
+      if (d === INTERNAL_DIR || d.startsWith(".tgsync.was-") || (!hidden && d.startsWith("."))) continue;
+      out.push(...await this.listFiles(dir ? `${dir}/${d}` : d, hidden));
+    }
+    return out.sort((a, b) => a.localeCompare(b));
+  }
+
+  private async listDirs(dir = ""): Promise<string[]> {
+    const { dirs } = await this.host!.files.list(dir);
+    const out: string[] = [];
+    for (const d of dirs.filter((d) => !d.startsWith("."))) { const p = dir ? `${dir}/${d}` : d; out.push(p, ...await this.listDirs(p)); }
+    return out;
+  }
+
+  async refreshTree(): Promise<void> {
+    if (!this.host?.cfg()) return;
+    allPaths = await this.listFiles();
+    const dirs = await this.listDirs();
+    const search = h("input", { type: "search", placeholder: "Search (Enter: inside notes too)", value: this.filter, dir: "auto",
+      oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; void this.refreshTree().then(() => ($("side").querySelector("input[type=search]") as HTMLInputElement | null)?.focus()); },
+      onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") void this.searchContents(this.filter); } });
+    const q = this.filter.trim().toLowerCase();
+    const tree = h("nav", { class: "tree" });
+    if (q) {
+      for (const p of allPaths.filter((p) => p.toLowerCase().includes(q))) tree.append(this.fileItem(p, p));
+    } else {
+      const nodes = new Map<string, HTMLElement>([["", tree]]);
+      const holder = (d: string): HTMLElement => {
+        const had = nodes.get(d);
+        if (had) return had;
+        const det = h("details", { open: localStorage.getItem(`tgsync-web/open/${this.vault}/${d}`) === "1" }, h("summary", { title: d, dir: "auto" }, baseName(d)));
+        det.addEventListener("toggle", () => localStorage.setItem(`tgsync-web/open/${this.vault}/${d}`, det.open ? "1" : "0"));
+        nodes.set(d, det);
+        holder(dirOf(d)).append(det);
+        return det;
+      };
+      for (const d of dirs) holder(d);
+      for (const p of allPaths) holder(dirOf(p)).append(this.fileItem(p, baseName(p)));
+    }
+    $("side").replaceChildren(search,
+      h("div", { class: "row tools" },
+        h("button", { class: "ghost", title: "New note", onclick: () => void this.newNote() }, "+ Note"),
+        h("button", { class: "ghost", title: "New folder", onclick: () => void this.newFolder() }, "+ Folder"),
+        h("button", { class: "ghost", title: "Download the whole vault as a zip file", onclick: () => void busy(null, () => this.exportZip()) }, "Export")),
+      tree, this.importButtons());
+  }
+
+  private fileItem(path: string, label: string): HTMLElement {
+    return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", onclick: () => void this.openFile(path) },
+      label.replace(/\.md$/, ""));
+  }
+
+  private importButtons(): HTMLElement {
+    const pick = (folder: boolean) => {
+      const i = h("input", { type: "file", multiple: true });
+      if (folder) i.webkitdirectory = true;
+      i.addEventListener("change", () => void busy(null, () => this.importFiles([...(i.files ?? [])], folder)));
+      i.click();
+    };
+    return h("div", { class: "row tools" },
+      h("button", { class: "ghost", title: "Add files to the vault (a .zip is unpacked)", onclick: () => pick(false) }, "Import files"),
+      h("button", { class: "ghost", title: "Add a folder (an Obsidian vault, say)", onclick: () => pick(true) }, "Import folder"));
+  }
+
+  /** Copy files into the vault; a .zip is unpacked; a folder keeps its inner layout. */
+  async importFiles(list: File[], folder: boolean): Promise<void> {
+    const f = this.host!.files;
+    const bad = (p: string) => p.split("/").some((x) => x === INTERNAL_DIR || x === ".." || x === "");
+    let n = 0;
+    for (const file of list) {
+      const rel = folder ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
+      if (!rel || bad(rel)) continue;
+      if (!folder && /\.zip$/i.test(file.name)) {
+        for (const [p, data] of Object.entries(unzipSync(new Uint8Array(await file.arrayBuffer())))) {
+          if (p.endsWith("/") || bad(p)) continue;
+          await f.write(p, data, Date.now()); n++;
+        }
+        continue;
+      }
+      await f.write(rel, new Uint8Array(await file.arrayBuffer()), Date.now()); n++;
+    }
+    toast(`Imported ${n} files.`);
+    await this.render();
+    this.edited();
+  }
+
+  async exportZip(): Promise<void> {
+    await this.saveNow();
+    const files: Record<string, Uint8Array> = {};
+    for (const p of await this.listFiles("", true)) files[p] = await this.host!.files.read(p);
+    const url = URL.createObjectURL(new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], { type: "application/zip" }));
+    h("a", { href: url, download: `${this.vault}.zip` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  private async searchContents(query: string): Promise<void> {
+    const q = query.trim().toLowerCase();
+    if (!q) return;
+    await this.saveNow();
+    const hits: HTMLElement[] = [];
+    for (const p of allPaths.filter(isText)) {
+      const lines = dec.decode(await this.host!.files.read(p)).split("\n").filter((l) => l.toLowerCase().includes(q));
+      if (lines.length || p.toLowerCase().includes(q)) {
+        hits.push(h("li", {}, h("button", { class: "link", dir: "auto", onclick: () => void this.openFile(p) }, p),
+          ...lines.slice(0, 3).map((l) => h("div", { class: "hint", dir: "auto" }, l.trim().slice(0, 160)))));
+      }
+    }
+    this.open = null;
+    this.editor = null;
+    $("view").replaceChildren(h("div", { class: "page" }, h("h1", { dir: "auto" }, `Search: ${query.trim()}`),
+      hits.length ? h("ul", { class: "list" }, ...hits) : h("p", {}, "Nothing found.")));
+  }
+
+  private welcome(): void {
+    $("view").replaceChildren(h("div", { class: "page" },
+      h("h1", {}, this.vault ?? ""),
+      h("p", { class: "hint" }, allPaths.length ? "Pick a note on the left, or make a new one." : "The vault is empty. Make a note, or import files."),
+      h("button", { onclick: () => void this.newNote() }, "New note")));
+  }
+
+  private freeBlobs(): void { for (const u of this.blobs) URL.revokeObjectURL(u); this.blobs = []; }
+
+  private async blobUrl(path: string): Promise<string> {
+    const type = MIME[ext(path)] ?? (IMG_EXT.test(path) ? `image/${ext(path).replace("jpg", "jpeg")}` : "application/octet-stream");
+    const u = URL.createObjectURL(new Blob([await this.host!.files.read(path) as Uint8Array<ArrayBuffer>], { type }));
+    this.blobs.push(u);
+    return u;
+  }
+
+  async openFile(path: string, mode: "edit" | "preview" = this.open?.mode ?? "edit"): Promise<void> {
+    if (this.open?.path !== path) await this.saveNow();
+    const st = await this.host!.files.stat(path);
+    if (st?.type !== "file") { this.open = null; this.editor = null; this.welcome(); return; }
+    this.freeBlobs();
+    const bar = (extra: Kids) => h("div", { class: "filebar" },
+      h("span", { class: "path", dir: "auto", title: path }, path), ...extra,
+      h("button", { class: "ghost", onclick: () => void this.versionsDialog(path) }, "Versions"),
+      h("button", { class: "ghost", onclick: () => void this.rename(path) }, "Rename"),
+      h("button", { class: "ghost", onclick: () => void this.remove(path) }, "Delete"));
+    if (!isText(path)) {
+      this.open = { path, base: "", dirty: false, mode };
+      this.editor = null;
+      const url = await this.blobUrl(path);
+      const e = ext(path);
+      const body = IMG_EXT.test(path) ? h("img", { src: url, alt: path, class: "media" })
+        : e === "pdf" ? h("iframe", { src: url, class: "media pdf", title: path })
+          : /^(mp3|wav|ogg|m4a)$/.test(e) ? h("audio", { src: url, controls: true })
+            : /^(mp4|webm|mov)$/.test(e) ? h("video", { src: url, controls: true, class: "media" })
+              : h("p", {}, "No preview for this kind of file.");
+      $("view").replaceChildren(bar([]), h("div", { class: "page" }, body, h("p", {}, h("a", { href: url, download: baseName(path) }, "Download"))));
+      void this.refreshTree();
+      return;
+    }
+    const text = dec.decode(await this.host!.files.read(path));
+    this.open = { path, base: text, dirty: false, mode };
+    const ed = h("textarea", { class: "editor", spellcheck: true, dir: "auto", "aria-label": path });
+    ed.value = text;
+    ed.addEventListener("input", () => {
+      if (this.open) this.open.dirty = true;
+      clearTimeout(this.saveTimer);
+      this.saveTimer = window.setTimeout(() => void this.saveNow().then(() => this.edited()), 800);
+    });
+    this.editor = ed;
+    const tabs = (["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "tab on" : "tab", onclick: () => void this.saveNow().then(() => this.openFile(path, m)) }, m === "edit" ? "Edit" : "Preview"));
+    let body: HTMLElement = ed;
+    if (mode === "preview") {
+      body = renderMarkdown(text);
+      body.addEventListener("click", (e) => {
+        const a = (e.target as HTMLElement).closest("a");
+        const href = a?.getAttribute("href") ?? "";
+        if (href.startsWith("tgsync:")) { e.preventDefault(); void this.openOrMake(decodeURIComponent(href.slice(7))); }
+      });
+      for (const img of body.querySelectorAll("img")) {
+        const src = img.getAttribute("src") ?? "";
+        const p = src.startsWith("tgsync:") ? decodeURIComponent(src.slice(7)) : /^[a-z]+:/i.test(src) ? null : resolveLink(decodeURIComponent(src)) ?? decodeURIComponent(src);
+        if (p && allPaths.includes(p)) void this.blobUrl(p).then((u) => { img.src = u; });
+        else img.removeAttribute("src"); // no outside images: loading them would tell their site who reads the note
+      }
+    }
+    $("view").replaceChildren(bar(tabs), body);
+    if (mode === "edit") ed.focus();
+    void this.refreshTree();
+  }
+
+  private async openOrMake(target: string): Promise<void> {
+    const p = allPaths.includes(target) ? target : resolveLink(target);
+    if (p) { await this.openFile(p, "preview"); return; }
+    const path = /\.\w+$/.test(target) ? target : `${target}.md`;
+    if (await confirmBox("New note", `"${path}" does not exist yet. Make it?`, "Make it")) {
+      await this.host!.files.write(path, new Uint8Array(), Date.now());
+      this.edited();
+      await this.openFile(path, "edit");
+    }
+  }
+
+  /** Write what is typed in the open note to the vault. */
+  async saveNow(): Promise<void> {
+    clearTimeout(this.saveTimer);
+    const o = this.open;
+    if (!o?.dirty || !this.editor || !this.host) return;
+    const text = this.editor.value;
+    await this.host.files.write(o.path, enc.encode(text), Date.now());
+    if (this.open === o) { o.base = text; o.dirty = this.editor.value !== text; }
+  }
+
+  /** After a sync: the open note may have changed underneath. Unsaved typing is kept on top of the new
+   *  text (a 3-way patch); if that cannot apply, the typing goes to a copy next to it and nothing is lost. */
+  private async reloadOpen(): Promise<void> {
+    const o = this.open;
+    if (!o || !this.editor || !isText(o.path) || !this.host) return;
+    const st = await this.host.files.stat(o.path);
+    if (!st) { toast(`${o.path} was deleted on another device.`); this.open = null; this.editor = null; await this.render(); return; }
+    const theirs = dec.decode(await this.host.files.read(o.path));
+    if (theirs === o.base) return;
+    const mine = this.editor.value;
+    const pos = [this.editor.selectionStart, this.editor.selectionEnd];
+    if (mine === o.base) {
+      this.editor.value = theirs;
+    } else {
+      const merged = applyPatch(theirs, createPatch(o.path, o.base, mine));
+      if (merged !== false) { this.editor.value = merged; o.dirty = true; } else {
+        const stamp = new Date().toISOString().slice(0, 16).replace(":", "");
+        const copy = /\.\w+$/.test(o.path) ? o.path.replace(/(\.\w+)$/, ` (unsaved ${stamp})$1`) : `${o.path} (unsaved ${stamp})`;
+        await this.host.files.write(copy, enc.encode(mine), Date.now());
+        this.editor.value = theirs;
+        o.dirty = false;
+        toast(`${o.path} changed on another device while you typed. Your text is kept in "${copy}".`, 15_000);
+        this.edited();
+      }
+    }
+    o.base = theirs;
+    this.editor.setSelectionRange(Math.min(pos[0], this.editor.value.length), Math.min(pos[1], this.editor.value.length));
+    if (o.dirty) void this.saveNow().then(() => this.edited());
+  }
+
+  private folderHere(): string { return this.open ? dirOf(this.open.path) : ""; }
+
+  async newNote(): Promise<void> {
+    const name = (await ask("New note", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "", hint: "Use / for folders, for example Projects/Plan" }))?.replace(/^\/+/, "");
+    if (!name) return;
+    const path = /\.\w+$/.test(name) ? name : `${name}.md`;
+    if (await this.host!.files.stat(path)) { toast(`${path} already exists.`); return; }
+    await this.host!.files.write(path, new Uint8Array(), Date.now());
+    this.edited();
+    await this.openFile(path, "edit");
+  }
+
+  async newFolder(): Promise<void> {
+    const name = (await ask("New folder", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "" }))?.replace(/^\/+|\/+$/g, "");
+    if (!name) return;
+    await this.host!.files.mkdir(name);
+    localStorage.setItem(`tgsync-web/open/${this.vault}/${dirOf(name)}`, "1");
+    this.edited();
+    await this.refreshTree();
+  }
+
+  async rename(path: string): Promise<void> {
+    const to = (await ask("Rename or move", "New path", { value: path }))?.replace(/^\/+/, "");
+    if (!to || to === path) return;
+    const f = this.host!.files;
+    if (await f.stat(to)) { toast(`${to} already exists.`); return; }
+    await this.saveNow();
+    await f.write(to, await f.read(path), Date.now());
+    await f.remove(path);
+    this.open = null;
+    this.edited();
+    await this.openFile(to);
+  }
+
+  async remove(path: string): Promise<void> {
+    if (!(await confirmBox("Delete", `Delete ${path}? It stays in Deleted files and can come back.`, "Delete", true))) return;
+    clearTimeout(this.saveTimer);
+    await this.host!.files.remove(path);
+    this.open = null;
+    this.editor = null;
+    this.edited();
+    await this.render();
+  }
+
+  // ---------------------------------------------------------------- sync
+  pace(): Pace { return Pace.of(this.setup.profile()); }
+  pollEvery(): number { return this.settings.every * 1000 * this.pace().now(); }
+
+  private stopTimers(): void { clearTimeout(this.pollTimer); clearTimeout(this.editTimer); clearTimeout(this.saveTimer); }
+
+  schedule(): void {
+    clearTimeout(this.pollTimer);
+    if (!this.settings.auto) { this.show("paused"); return; }
+    const next = () => { this.pollTimer = window.setTimeout(() => { this.autoSync(); next(); }, this.pollEvery()); };
+    next();
+  }
+
+  edited(): void {
+    if (!this.settings.auto) return;
+    clearTimeout(this.editTimer);
+    this.editTimer = window.setTimeout(() => this.autoSync(), 5000);
+  }
+
+  autoSync(): void { if (this.settings.auto && this.host) void this.sync(false); }
+
+  private clickStatus(): void {
+    if (this.pending.length) { void this.membersDialog(); return; }
+    if (this.state === "error" || this.state === "offline") toast(this.lastError, 10_000);
+    if (this.host) void this.sync(true);
+  }
+
+  show(state: State): void {
+    this.state = state;
+    const text: Record<State, string> = {
+      synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused", "not set up": "Not syncing yet",
+      waiting: "Waiting to be let in", error: "⚠ Sync problem", busy: "Syncing in another tab",
+    };
+    const n = this.pending.length;
+    const s = $("status");
+    s.textContent = text[state] + (n ? ` · ${n} waiting to join` : "");
+    s.title = state === "error" || state === "offline" ? this.lastError : "Click to sync now";
+    s.dataset.state = state;
+  }
+
+  /** Upload ours, then download others'. One at a time; a request during a run runs once more after it. */
+  sync(loud: boolean): Promise<void> {
+    if (this.running) { this.again = true; return this.running; }
+    this.running = (async () => {
+      do { this.again = false; await this.syncOnce(loud); } while (this.again);
+    })().finally(() => { this.running = null; });
+    return this.running;
+  }
+
+  private async syncOnce(loud: boolean): Promise<void> {
+    const host = this.host;
+    if (!host) return;
+    if (!host.cfg() && !(await this.finishJoin(loud))) return;
+    this.show("syncing");
+    try {
+      await this.saveNow();
+      const [pushed, pulled, asks] = await host.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
+      if (host !== this.host) return; // switched vaults meanwhile
+      this.record(pushed, pulled);
+      this.tell(pushed, pulled, loud);
+      if (pulled.written.length || pulled.deleted.length || pushed.conflicts.length || pulled.conflicts.length) {
+        await this.refreshTree();
+        await this.reloadOpen();
+      }
+      this.show(this.settings.auto ? "synced" : "paused");
+      await this.lookForRequests(asks > 0);
+    } catch (e) {
+      if (host !== this.host) return;
+      if (e instanceof LockBusy) { this.show("busy"); this.again = false; return; }
+      this.lastError = msg(e);
+      this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : "error");
+      this.note(`Problem: ${this.lastError}`);
+      if (loud) toast(this.lastError, 10_000);
+    }
+  }
+
+  private async finishJoin(loud: boolean): Promise<boolean> {
+    if (!(await this.setup.waiting())) { this.show("not set up"); return false; }
+    if (!loud && Date.now() - this.lastJoinTry < 3 * this.pollEvery()) return false;
+    this.lastJoinTry = Date.now();
+    this.show("syncing");
+    try {
+      if (await this.setup.join()) { this.show("waiting"); if (loud) toast("Not let in yet."); return false; }
+    } catch (e) {
+      if (e instanceof LockBusy) { this.show("busy"); return false; }
+      this.lastError = msg(e);
+      this.show(e instanceof OfflineError ? "offline" : "error");
+      if (loud) toast(this.lastError, 10_000);
+      return false;
+    }
+    toast("You were let in. This vault is now in sync.");
+    await this.render();
+    return true;
+  }
+
+  private async lookForRequests(news: boolean): Promise<void> {
+    if (!news && Date.now() - this.lastAsk < 10 * 60_000 * this.pace().now()) return;
+    this.lastAsk = Date.now();
+    try {
+      const reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode) : []));
+      const known = new Set(this.pending.map((r) => r.recipient));
+      this.pending = reqs.filter((r) => !this.settings.refused.includes(r.recipient));
+      this.show(this.state);
+      const fresh = this.pending.find((r) => !known.has(r.recipient));
+      if (fresh) toast(`${named(fresh.name, fresh.code)} asks to join. Open Members to let them in.`, 15_000);
+    } catch { /* next time */ }
+  }
+
+  private note(text: string): void {
+    this.activity.push([Date.now(), text]);
+    if (this.activity.length > 500) this.activity.splice(0, 100);
+  }
+
+  private record(pushed: Report, pulled: Report): void {
+    for (const p of pushed.pushed_paths) this.note(`Uploaded ${p}`);
+    for (const p of pulled.written) this.note(`Downloaded ${p}`);
+    for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
+    for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
+    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
+  }
+
+  private tell(pushed: Report, pulled: Report, loud: boolean): void {
+    for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) toast(`${p} was changed on two devices at once. Both versions are kept: the other one is "${copy}".`, 15_000);
+    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) toast(s, 15_000);
+    if (loud) {
+      const n = pushed.pushed_paths.length, m = pulled.written.length + pulled.deleted.length;
+      toast(n || m ? [n && `${n} uploaded`, m && `${m} downloaded`].filter(Boolean).join(", ") : "Everything is up to date.");
+    }
+  }
+
+  // ---------------------------------------------------------------- dialogs
+  async membersDialog(): Promise<void> {
+    await modal<void>("Members", (body) => {
+      const fill = async () => {
+        body.replaceChildren(h("p", {}, "Loading…"));
+        const m = await this.setup.members();
+        this.pending = m.waiting.filter((r) => !this.settings.refused.includes(r.recipient));
+        this.show(this.state);
+        const act = (text: string, fn: () => Promise<unknown>, danger = false) => h("button", { class: danger ? "ghost danger" : "ghost",
+          onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => { await fn(); await fill(); }) }, text);
+        const invite = h("div");
+        body.replaceChildren(
+          h("ul", { class: "list" }, ...m.members.map((p) => h("li", { class: "row" },
+            h("span", { dir: "auto", class: "grow" }, p.name, p.you ? " (you)" : "", p.owner ? " · owner" : p.admin ? " · admin" : ""),
+            m.admin && !p.you && act("Remove", async () => {
+              if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new.`, "Remove", true)) await this.setup.remove(p.id);
+            }, true),
+            m.admin && !p.you && !p.admin && act("Make admin", () => this.setup.giveAdmin(p.id)),
+            m.owner && !p.you && p.admin && !p.owner && act("Take admin", () => this.setup.takeAdmin(p.id)),
+          ))),
+          ...(this.pending.length ? [h("h3", {}, "Asking to join")] : []),
+          ...this.pending.map((r) => h("div", { class: "row" },
+            h("span", { class: "grow", dir: "auto" }, named(r.name, r.code)),
+            act("Let in", async () => { await this.setup.accept(r); toast(`${r.name || "They"} can sync now.`); }),
+            act("Refuse", async () => { this.settings.refused.push(r.recipient); this.saveSettings(); }, true))),
+          ...(this.pending.length ? [h("p", { class: "hint" }, "Check the code with the person (in person or on a call) before you let them in.")] : []),
+          h("h3", {}, "Invite someone"),
+          h("p", { class: "hint" }, "Send the invite to a friend, or open it on your phone or another computer. It also works in the Obsidian plugin."),
+          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            const line = await this.setup.invite();
+            await navigator.clipboard.writeText(line).then(() => toast("Invite copied."), () => {});
+            invite.replaceChildren(h("textarea", { readOnly: true, rows: 3, spellcheck: false }, line));
+          }) }, "Copy invite"),
+          invite,
+        );
+      };
+      void fill().catch((e) => body.replaceChildren(h("p", {}, `Could not load the members: ${msg(e)}`)));
+    }, true);
+  }
+
+  async historyDialog(): Promise<void> {
+    await modal<void>("Vault history", (body) => {
+      const prefix = h("input", { placeholder: "Folder or file (empty: the whole vault)", dir: "auto" });
+      const list = h("div");
+      const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
+      const load = async () => {
+        list.replaceChildren(h("p", {}, "Loading…"));
+        const rows = await this.setup.history(prefix.value);
+        list.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
+          h("div", { class: "grow" }, h("div", { dir: "auto" }, `${verb[r.op] ?? r.op} ${r.path}`), h("div", { class: "hint" }, `${when(r.ts)} · ${r.who}${r.copy ? ` · other version: ${r.copy}` : ""}`)),
+          h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.backTo(prefix.value, r.rev, when(r.ts))) }, "Back to here"))) : [h("p", {}, "No changes here yet.")]));
+      };
+      body.append(h("p", { class: "hint" }, "Back to here puts the folder (empty: the whole vault) as it was right after that change. Nothing leaves the history."),
+        h("div", { class: "row" }, prefix, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, load) }, "Show")), list);
+      void load().catch((e) => list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)));
+    }, true);
+  }
+
+  private async backTo(prefix: string, rev: string, at: string): Promise<void> {
+    await this.saveNow();
+    const where = prefix.trim() || "the whole vault";
+    const plan = await this.setup.restoreTo(prefix, rev, true);
+    if (!plan.restored.length && !plan.removed.length) { toast(`${where} is already as it was then.`); return; }
+    const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
+    const text = [`${where} goes back to ${at}.`, plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
+      plan.removed.length && `Removed (made later; they stay in the history) ${plan.removed.length}: ${few(plan.removed)}.`].filter(Boolean).join(" ");
+    if (!(await confirmBox("Go back?", text, "Go back"))) return;
+    await this.setup.restoreTo(prefix, rev, false);
+    await this.sync(false);
+    await this.render();
+    toast(`${where} is back to ${at}.`);
+  }
+
+  async deletedDialog(): Promise<void> {
+    await modal<void>("Deleted files", (body) => {
+      body.append(h("p", {}, "Loading…"));
+      void this.setup.deleted().then((rows) => body.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
+        h("div", { class: "grow" }, h("div", { dir: "auto" }, r.path), h("div", { class: "hint" }, `deleted ${when(r.ts)} · ${r.who}`)),
+        h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          const item = (e.currentTarget as HTMLElement).closest(".item");
+          await this.setup.restore(r.path, r.rev);
+          item?.remove();
+          toast(`${r.path} is back.`);
+          await this.sync(false);
+          await this.refreshTree();
+        }) }, "Bring back"))) : [h("p", {}, "No deleted files.")])),
+      (e) => body.replaceChildren(h("p", {}, `Could not load: ${msg(e)}`)));
+    }, true);
+  }
+
+  async versionsDialog(path: string): Promise<void> {
+    await this.saveNow();
+    await modal<void>(`Versions of ${baseName(path)}`, (body) => {
+      const view = h("div");
+      body.append(h("p", {}, "Loading…"));
+      void this.setup.versions(path).then((rows) => body.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
+        h("div", { class: "grow" }, `${when(r.ts)} · ${r.who}`),
+        isText(path) && h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          const c = await this.setup.compare(path, r.rev);
+          view.replaceChildren(h("h3", {}, `As of ${when(r.ts)}`), h("pre", { class: "old", dir: "auto" }, c.old ?? "(not a text file)"));
+        }) }, "Show"),
+        h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          if (!(await confirmBox("Restore", `Put back the version of ${when(r.ts)}? The current one stays in the history.`, "Restore"))) return;
+          await this.setup.restore(path, r.rev);
+          toast("Restored.");
+          await this.openFile(path);
+          this.edited();
+        }) }, "Restore"))) : [h("p", {}, "No uploaded versions yet.")]), view),
+      (e) => body.replaceChildren(h("p", {}, `Could not load: ${msg(e)}`)));
+    }, true);
+  }
+
+  async logDialog(): Promise<void> {
+    await modal<void>("Sync log", (body) => {
+      body.append(this.activity.length
+        ? h("ul", { class: "list log" }, ...[...this.activity].reverse().map(([t, s]) => h("li", { dir: "auto" }, h("span", { class: "hint" }, new Date(t).toLocaleTimeString()), " ", s)))
+        : h("p", {}, "Nothing synced since this page opened."));
+    }, true);
+  }
+
+  async settingsDialog(): Promise<void> {
+    await modal<void>("Settings", (body, close) => {
+      const s = this.settings;
+      const set = !!this.host?.cfg();
+      const cur = localStorage.getItem("tgsync-web/theme") ?? "auto";
+      const theme = h("select", { onchange: (e: Event) => { localStorage.setItem("tgsync-web/theme", (e.target as HTMLSelectElement).value); applyTheme(); } },
+        ...["auto", "light", "dark"].map((t) => h("option", { value: t, selected: cur === t }, t)));
+      body.append(h("label", { class: "row" }, "Theme", theme));
+      if (!this.host) return;
+      const auto = h("input", { type: "checkbox", checked: s.auto, onchange: (e: Event) => { s.auto = (e.target as HTMLInputElement).checked; this.saveSettings(); this.schedule(); } });
+      const every = h("input", { type: "number", min: 10, max: 3600, value: String(s.every), onchange: (e: Event) => { s.every = Math.max(10, Number((e.target as HTMLInputElement).value) || 30); this.saveSettings(); this.schedule(); } });
+      body.append(h("label", { class: "row" }, auto, "Sync by itself"), h("label", { class: "row" }, "Look for others' changes every (seconds)", every));
+      if (set) {
+        const kinds = Object.entries(CHOICES).map(([k, c]) => h("label", { class: "row" },
+          h("input", { type: "checkbox", checked: !s.skip.includes(k), onchange: (e: Event) => {
+            s.skip = (e.target as HTMLInputElement).checked ? s.skip.filter((x) => x !== k) : [...s.skip, k];
+          } }), c.name));
+        const folders = h("textarea", { rows: 2, placeholder: "Folders not synced here, one per line" });
+        folders.value = s.skipFolders;
+        body.append(h("h3", {}, "What syncs in this browser"), ...kinds, folders,
+          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            s.skipFolders = folders.value;
+            this.saveSettings();
+            await this.host!.exclusive(() => this.host!.files.write(DEVICE_IGNORE_FILE, enc.encode(deviceIgnore(s.skip, s.skipFolders, ".obsidian")), Date.now()));
+            toast("Saved.");
+            void this.sync(false);
+          }) }, "Save what syncs"));
+        const status = h("pre", { class: "old" }, "…");
+        void this.host.use((v) => v.status()).then((st) => {
+          status.textContent = `Fingerprint: ${st.fingerprint}\nFiles tracked: ${st.tracked}\nNot uploaded yet: ${st.pending.length}\nMembers: ${st.members.length}${st.problems.length ? `\nProblems: ${st.problems.join("; ")}` : ""}`;
+        }, (e) => { status.textContent = msg(e); });
+        body.append(h("h3", {}, "Status"), status,
+          h("h3", {}, "Stop syncing"),
+          h("p", { class: "hint" }, "This browser stops syncing this vault. The files stay here; the group and the other members are not touched."),
+          h("button", { class: "danger", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            if (!(await confirmBox("Stop syncing", "Stop syncing this vault in this browser?", "Stop syncing", true))) return;
+            await this.setup.leave();
+            this.open = null;
+            this.editor = null;
+            close(null);
+            await this.render();
+          }) }, "Stop syncing"));
+      }
+      body.append(h("h3", {}, "Remove from this browser"),
+        h("p", { class: "hint" }, "Deletes this vault's files from this browser only. Synced files stay in the Telegram group and on other devices. Export first if unsure."),
+        h("button", { class: "danger", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          const name = this.vault!;
+          if (!(await confirmBox("Remove vault", `Delete "${name}" and its files from this browser? This cannot be undone here.`, "Delete", true))) return;
+          if (set) await this.setup.leave();
+          await this.closeVault();
+          const root = await navigator.storage.getDirectory();
+          await (await root.getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true });
+          localStorage.removeItem(settingsKey(name));
+          localStorage.removeItem(LAST);
+          history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+          close(null);
+          await this.home();
+        }) }, "Remove from this browser"));
+    }, true);
+  }
+}
+
+if ("serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});
+void new App().start().catch((e) => { $("view").replaceChildren(h("div", { class: "page" }, h("h1", {}, "Could not start"), h("p", {}, msg(e)))); });

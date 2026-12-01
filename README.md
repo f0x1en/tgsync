@@ -75,6 +75,23 @@ The group is an append-only log of encrypted messages; every device replays it t
 reaches the same files, no server deciding anything. If Telegram says "slow down", tgsync does,
 then speeds back up by itself. Details: [PROTOCOL.md](PROTOCOL.md), [HACKING.md](HACKING.md).
 
+## tgsync web (no Obsidian)
+
+`web/` is the same vault in a browser: file tree, Markdown editor and preview (Persian and English),
+search, members, history, deleted files, versions, import and export. No server of its own: a static
+site that talks to Telegram over WebSocket and keeps the vault in the browser's private storage (OPFS).
+Its vaults and invites work with the Obsidian plugin too. Installable as an app (PWA).
+
+```bash
+npm run web          # build web/dist/ (host it anywhere static, or: npx serve web/dist)
+npm run web-test     # tests in headless Chromium
+```
+
+Add `?demo` to the address for demo mode: groups live in the browser instead of Telegram, so two tabs
+can play two people without a Telegram account. The web build never carries an API key: the vault's
+owner types theirs once, and invites bring it to new members. Keys are kept in the browser's
+localStorage; a strict Content-Security-Policy and HTML-free note rendering keep scripts out.
+
 ## Security and limits
 
 * Telegram (and anyone in the group without a key) cannot read or forge content. A malicious or

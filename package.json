@@ -10,6 +10,8 @@
     "test": "rm -rf .test-out && esbuild host/test/*.test.ts --bundle --platform=node --format=esm --outdir=.test-out/host --out-extension:.js=.mjs --packages=external --loader:.wasm=binary --target=node20 --log-level=warning && esbuild test/plugin.test.ts --bundle --platform=node --format=cjs --outfile=.test-out/plugin.test.cjs --alias:obsidian=./test/obsidian-stub.ts --target=node20 --loader:.wasm=binary --log-override:empty-import-meta=silent --log-level=warning && node --import ./test/node-window.mjs --test .test-out/host/*.test.mjs .test-out/plugin.test.cjs",
     "live": "esbuild host/scripts/live.ts --bundle --platform=node --format=esm --outfile=.test-out/live.mjs --target=node20 --loader:.wasm=binary --log-override:empty-import-meta=silent --log-level=warning && node --import ./test/node-window.mjs .test-out/live.mjs",
     "bench": "esbuild host/scripts/bench.ts --bundle --platform=node --format=esm --outfile=.test-out/bench.mjs --packages=external --loader:.wasm=binary --target=node20 --log-level=warning && node --import ./test/node-window.mjs .test-out/bench.mjs",
+    "web": "tsc --noEmit -p web/tsconfig.json && node web/build.mjs",
+    "web-test": "tsc --noEmit -p web/tsconfig.json && node web/build.mjs --test && node web/run-test.mjs",
     "bench-notes": "esbuild host/scripts/bench-notes.ts --bundle --platform=node --format=esm --outfile=.test-out/bench-notes.mjs --packages=external --loader:.wasm=binary --target=node20 --log-level=warning && node --import ./test/node-window.mjs .test-out/bench-notes.mjs"
   },
   "dependencies": {
@@ -21,7 +23,8 @@
     "age-encryption": "0.3.1",
     "diff": "9.0.0",
     "fflate": "0.8.3",
-    "ignore": "7.0.14"
+    "ignore": "7.0.14",
+    "marked": "18.4.0"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
