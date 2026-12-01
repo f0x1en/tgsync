@@ -75,7 +75,7 @@ interface Joining { vault_id: string; recipient: string; name: string; signer?: 
 const REMOVED_MSG = "you were removed from this vault; local files are left untouched; to ask to come back, join again with an invite";
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const seed = () => globalThis.crypto.getRandomValues(new Uint8Array(32));
+const seed = () => crypto.getRandomValues(new Uint8Array(32));
 const hexOf = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const now = () => Math.floor(Date.now() / 1000);
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -362,7 +362,7 @@ export class Vault {
     const uploads = (this.state.d.uploads ??= {});
     const prev = uploads[rel];
     const same = prev && prev.size === size && prev.mtime === mtime && prev.chunkSize === chunkSize && prev.epoch === this.epoch;
-    const up: Upload = same ? prev : { size, mtime, chunkSize, epoch: this.epoch, fileId: hexOf(globalThis.crypto.getRandomValues(new Uint8Array(8))), ids: [], parts: [] };
+    const up: Upload = same ? prev : { size, mtime, chunkSize, epoch: this.epoch, fileId: hexOf(crypto.getRandomValues(new Uint8Array(8))), ids: [], parts: [] };
     uploads[rel] = up;
     if (size >= BIG_FILE) {
       this.notify(up.ids.length ? `resuming the upload of ${rel} (${up.ids.length} of ${count} parts were sent before)`
@@ -375,7 +375,7 @@ export class Vault {
       if (i >= count) break;
       h.update(part);
       total += part.length;
-      const digest = hexOf(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", part as Uint8Array<ArrayBuffer>)));
+      const digest = hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", part as Uint8Array<ArrayBuffer>)));
       if (up.parts[i] !== digest) { // not sent yet, or the bytes changed since: send (again) from here
         up.ids.length = up.parts.length = i;
         up.ids.push(await this.transport.send(KIND.chunk, await sealChunk(ring, up.fileId, i, count, part)));

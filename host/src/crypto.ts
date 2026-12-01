@@ -3,7 +3,7 @@
 // faster than in WebAssembly), member ids, new keys. Everything else is the Rust core's. WebCrypto only.
 import { generateX25519Identity, identityToRecipient } from "age-encryption";
 
-const subtle = globalThis.crypto.subtle;
+const subtle = crypto.subtle;
 const enc = new TextEncoder();
 export const utf8 = (s: string): Uint8Array => enc.encode(s);
 export const fromUtf8 = (b: Uint8Array): string => new TextDecoder().decode(b);
@@ -77,7 +77,7 @@ export class KeyRing {
 
   async seal(purpose: string, ctx: Uint8Array, plain: Uint8Array, epoch = this.current, nonce?: Uint8Array): Promise<Uint8Array> {
     const header = concat(MAGIC, u32be(epoch));
-    const n = nonce ?? globalThis.crypto.getRandomValues(new Uint8Array(NONCE));
+    const n = nonce ?? crypto.getRandomValues(new Uint8Array(NONCE));
     const p = utf8(purpose);
     const aad = concat(header, p, new Uint8Array([0]), ctx);
     const ct = await subtle.encrypt({ name: "AES-GCM", iv: n as BufferSource, additionalData: aad as BufferSource },
@@ -110,5 +110,5 @@ export async function memberId(recipient: string): Promise<string> {
 export async function newIdentity(): Promise<{ secret: string; recipient: string; id: string; signing: string }> {
   const secret = await generateX25519Identity();
   const recipient = await identityToRecipient(secret);
-  return { secret, recipient, id: await memberId(recipient), signing: hex(globalThis.crypto.getRandomValues(new Uint8Array(32))) };
+  return { secret, recipient, id: await memberId(recipient), signing: hex(crypto.getRandomValues(new Uint8Array(32))) };
 }

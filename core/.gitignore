@@ -1,3 +1,6 @@
 target/
 pkg/
-pkg-web/
+pkg-web/*
+# its types are kept, so type checks (and the plugin store's review) work without building the core
+!pkg-web/tgsync_wasm.d.ts
+!pkg-web/tgsync_wasm_bg.wasm.d.ts

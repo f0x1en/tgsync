@@ -13,6 +13,7 @@
     "bench-notes": "esbuild host/scripts/bench-notes.ts --bundle --platform=node --format=esm --outfile=.test-out/bench-notes.mjs --packages=external --loader:.wasm=binary --target=node20 --log-level=warning && node .test-out/bench-notes.mjs"
   },
   "dependencies": {
+    "@mtcute/core": "0.32.8",
     "@mtcute/node": "0.32.8",
     "@mtcute/wasm": "0.32.8",
     "@mtcute/web": "0.32.8",

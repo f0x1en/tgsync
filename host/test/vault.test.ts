@@ -626,14 +626,14 @@ test("ignored files: the tgsync plugin is never synced; a file synced before and
 });
 
 test("what this device syncs: kinds left out are not downloaded (nor deleted for others); turned back on, they come down", async () => {
-  const ig = makeIgnore(deviceIgnore(["images", "settings"], "Archive, /Old/"));
+  const ig = makeIgnore(deviceIgnore(["images", "settings"], "Archive, /Old/", ".obsidian"));
   assert.equal(makeIgnore(deviceIgnore(["hotkeys"], "", ".config-x"))(".config-x/hotkeys.json"), true, "a renamed config folder");
   assert.deepEqual(["a/b.PNG", ".obsidian/app.json", ".obsidian/hotkeys.json", "Archive/x.md", "Old/y.md", "Notes/Archive/z.md", "n.md"].map(ig),
     [true, true, false, true, true, false, false]);
 
   const { a, b, ch, cleanup } = await pair();
   const reopen = async (p: Peer) => { const v = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport()); p.vault.engine.free(); p.vault = v; };
-  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["images"], ""));
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["images"], "", ".obsidian"));
   await reopen(b);
   await a.write("pic.png", "img");
   await a.write("n.md", "note\n");
@@ -643,7 +643,7 @@ test("what this device syncs: kinds left out are not downloaded (nor deleted for
   await sync(a);
   assert.equal(await a.read("pic.png"), "img", "not deleted for alice");
 
-  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], ""));
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], "", ".obsidian"));
   await reopen(b);
   await sync(b);
   assert.equal(await b.read("pic.png"), "img");

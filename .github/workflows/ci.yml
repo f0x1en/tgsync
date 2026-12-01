@@ -32,6 +32,8 @@ jobs:
       - run: wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
       - run: wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
       - run: ls -l pkg pkg-web
+      - name: committed core types are current
+        run: git diff --exit-code pkg-web/tgsync_wasm.d.ts pkg-web/tgsync_wasm_bg.wasm.d.ts
       - run: node tgsync-wasm/tests/smoke.mjs "$PWD/pkg/tgsync_wasm.js"
       - uses: actions/upload-artifact@v4
         with:
