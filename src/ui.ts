@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinitionItem } from "obsidian";
+import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
@@ -222,24 +222,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private path: "join" | "start" | null = null;
   private renders = 0;
   constructor(app: App, private plugin: TgsyncPlugin) { super(app, plugin); }
-
-  // For Obsidian's settings search only: display() draws the tab, which changes with the setup state.
-  getSettingDefinitions(): SettingDefinitionItem[] {
-    const telegram = ["telegram", "sync", "tgsync"];
-    return [
-      { name: "Join a vault", aliases: [...telegram, "invite"] },
-      { name: "Start a vault", aliases: [...telegram, "api key", "log in"] },
-      { name: "Sync now", aliases: telegram },
-      { name: "Copy invite", aliases: [...telegram, "share", "add device"] },
-      { name: "What syncs on this device", aliases: [...telegram, "images", "videos", "pdf", "plugins", "themes", "folders", "exclude"] },
-      { name: "Deleted files", aliases: [...telegram, "restore", "trash"] },
-      { name: "Vault history", aliases: [...telegram, "restore", "versions"] },
-      { name: "Sync log", aliases: telegram },
-      { name: "Members", aliases: [...telegram, "share", "remove member"] },
-      { name: "Stop syncing", aliases: [...telegram, "disconnect", "leave"] },
-      { name: "Proxy", aliases: [...telegram, "socks", "blocked"] },
-    ];
-  }
 
   display(): void {
     void this.render();
