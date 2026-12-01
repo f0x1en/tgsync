@@ -26,7 +26,9 @@ start over. The plugin's tests (`test/plugin.test.ts`) do exactly this.
 The Rust core passes them too, plus `spec/vectors_v2.json` (protocol v2), natively and as WebAssembly.
 
 **The host** (`host/src/`): `host/src/vault.ts` lists the folder, moves bytes and talks to the group around the
-WebAssembly `Engine` (`host/src/core.ts` loads `core/pkg-web`, built by `make wasm`). Telegram goes through mtcute
+WebAssembly `Engine` (`host/src/core.ts` loads `core/pkg-web`). `core/pkg-web` is committed, CI's build, so
+`npm run build` works without Rust (the plugin store rebuilds main.js that way). After a change in `core/`: push,
+then `scripts/fetch-wasm.sh` and commit `core/pkg-web` (CI fails until it matches). Telegram goes through mtcute
 (pinned exact version, `host/src/node/telegram.ts`); the login is a session string in `<profile>/mtcute.session`.
 How fast an account may go is its Pace (`host/src/node/pace.ts`, `<profile>/pace.json`): each flood wait doubles a
 slow-down factor, each calm 10 minutes halve it, down to 1; sends, downloads and the plugin's look interval follow it.
