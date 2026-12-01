@@ -208,6 +208,7 @@ class App {
       h("h1", {}, "Your vaults"),
       DEMO ? h("p", { class: "card" }, "Demo mode: groups live in this browser, not on Telegram. Open a second tab to play a second person (Advanced → Account name).") : null,
       h("p", { class: "hint" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group. Telegram stores only encrypted data."),
+      DEMO ? null : h("p", { class: "hint" }, "To log in to Telegram: make a vault below, then choose Start (a new vault) or Join (with an invite). Telegram asks for your phone number there."),
       names.length ? h("ul", { class: "list" }, ...names.map((n) => h("li", {}, h("button", { class: "link", onclick: () => this.openVault(n) }, n)))) : h("p", {}, "No vaults in this browser yet."),
       h("form", { class: "row", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "New vault")),
     ));
@@ -316,7 +317,7 @@ class App {
             await this.render();
             if (!w) await this.sync(true);
           }),
-        }, "Join"))),
+        }, this.setup.loggedIn() ? "Join" : "Log in and join"))),
       h("section", { class: "card" },
         h("h2", {}, "Start a vault"),
         h("p", { class: "hint" }, "Makes a private Telegram group and uploads this vault. Needs your Telegram API key once: my.telegram.org → API development tools → create an app (any name)."),
@@ -331,7 +332,7 @@ class App {
             await this.render();
             await this.sync(true);
           }),
-        }, "Start"))),
+        }, this.setup.loggedIn() ? "Start" : "Log in and start"))),
       h("details", {}, h("summary", {}, "Advanced"),
         h("label", {}, "Account name (to use a second Telegram account in this browser; empty: the usual one)",
           h("input", { value: this.settings.account, onchange: (e: Event) => { this.settings.account = (e.target as HTMLInputElement).value.trim(); this.saveSettings(); } }))),
