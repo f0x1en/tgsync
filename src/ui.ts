@@ -220,8 +220,8 @@ export class AcceptModal extends Modal {
 type Team = Awaited<ReturnType<TgsyncPlugin["setup"]["members"]>>;
 
 /** A row with buttons or inputs, drawn by `render`. */
-const row = (name: string, desc: string, render: (s: Setting) => void, aliases?: string[]): SettingDefinition =>
-  ({ name, desc, render, aliases });
+const row = (name: string, desc: string, draw: (s: Setting) => unknown, aliases?: string[]): SettingDefinition =>
+  ({ name, desc, render: (s) => { draw(s); }, aliases });
 /** A paragraph of text (an item with no name is drawn only through render). */
 const note = (desc: string): SettingDefinition => ({ name: "", searchable: false, render: (s) => { s.setDesc(desc); } });
 
@@ -293,8 +293,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     this.update();
   }
 
-  private back(): (b: ExtraButtonComponent) => void {
-    return (b) => b.setIcon("arrow-left").setTooltip("Back").onClick(() => this.go(null));
+  private back(): (b: ExtraButtonComponent) => unknown {
+    return (b) => { b.setIcon("arrow-left").setTooltip("Back").onClick(() => this.go(null)); };
   }
 
   private waiting(): SettingDefinitionItem {
