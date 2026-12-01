@@ -2,7 +2,7 @@
 import esbuild from "esbuild";
 import { builtinModules } from "node:module";
 import { readFile } from "node:fs/promises";
-import { gzipSync } from "node:zlib";
+import { gzipSync } from "fflate"; // not node:zlib: same bytes on every Node version (the store rebuilds main.js)
 
 // The shared Telegram API key, so people only type their phone number. Taken from the environment at
 // build time and never committed: builds without TGSYNC_API_ID/TGSYNC_API_HASH carry none.
@@ -27,7 +27,7 @@ const ctx = await esbuild.context({
   logOverride: { "empty-import-meta": "silent" }, // the core is given its bytes; it never looks up a URL
   // The Rust core goes in gzipped (3 MB -> 1.1 MB): the plugin store warns above 5 MB. core.ts unzips it.
   plugins: [{ name: "gzip-core", setup(b) {
-    b.onLoad({ filter: /tgsync_wasm_bg\.wasm$/ }, async (a) => ({ contents: gzipSync(await readFile(a.path), { level: 9 }), loader: "binary" }));
+    b.onLoad({ filter: /tgsync_wasm_bg\.wasm$/ }, async (a) => ({ contents: gzipSync(await readFile(a.path), { level: 9, mtime: 0 }), loader: "binary" }));
   } }],
 });
 if (process.argv.includes("--watch")) await ctx.watch();
