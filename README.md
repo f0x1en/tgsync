@@ -61,8 +61,8 @@ Account, give each vault a name before logging in. **Telegram blocked?** Advance
 on a phone, use a VPN app.
 
 **Phones:** install the same way (BRAT works on phones), then log in and join from an invite, like a
-second computer. Keys and the Telegram login stay in the app on that phone: reinstalling Obsidian there
-means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
+second computer. Keys and the Telegram login stay in that vault's Keychain on the phone (Obsidian's encrypted
+secret storage; each vault on a phone logs in once): reinstalling Obsidian there means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
 
 ## How it works
 
@@ -111,7 +111,7 @@ then speeds back up by itself. Details: [PROTOCOL.md](PROTOCOL.md), [HACKING.md]
 * **Account required:** a Telegram account. Starting a vault also needs a free Telegram API key
   (my.telegram.org); joining one does not (the invite brings it).
 * **Outside the vault:** your keys and Telegram login are kept in your user config folder (computers)
-  or the app's local storage (phones), never in the vault.
+  or Obsidian's Keychain (phones), never in the vault files.
 * **Obsidian Sync:** tgsync never changes it. If it also syncs a vault tgsync syncs, tgsync warns once
   per start (two sync tools on one vault fight over every file).
 * No ads, no payments.

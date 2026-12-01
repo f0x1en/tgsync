@@ -4,7 +4,7 @@
 // and moves bytes. No printing, no prompts.
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 import type { Files, Stat } from "./files.ts";
-import { INTERNAL_DIR, PathError, TMP_SUFFIX, makeIgnore, normalize } from "./paths.ts";
+import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, makeIgnore, normalize } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
 import { DEFAULT_CHUNK, INLINE_MAX, KIND, openChunk, sealChunk, type Identity, type JoinRequest, type Member } from "./protocol.ts";
 import { OfflineError, type Transport } from "./transport.ts";
@@ -240,7 +240,7 @@ export class Vault {
     // Obsidian's settings: the vault's replace this device's own, instead of a conflict copy of each file
     const tree = parse<Tree>(v.engine.tree());
     for (const [p, n] of Object.entries(tree)) {
-      if (p.startsWith(".obsidian/") && n.sha !== "dir" && !v.ignores(p) && (await files.stat(p))?.type === "file") await files.remove(p);
+      if (p.startsWith(`${configDir()}/`) && n.sha !== "dir" && !v.ignores(p) && (await files.stat(p))?.type === "file") await files.remove(p);
     }
     await v.initFiles(false); // the vault's own .tgsyncignore comes down with the files
     return v;

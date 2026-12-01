@@ -15,7 +15,7 @@ import { NodeFiles } from "../host/src/node/files.ts";
 import { LockBusy } from "../host/src/platform.ts";
 import { FakeChannel } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
-import { AdapterFiles, localStore, memoryLock } from "../src/mobile.ts";
+import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 
@@ -30,7 +30,7 @@ const editor = new MarkdownView();
 async function start(folder: string, settings: object = {}) {
   const edits: (() => void)[] = []; // what Obsidian calls when a file changes
   const app: any = {
-    vault: { adapter: new FileSystemAdapter(folder), getAbstractFileByPath: (p: string) => (existsSync(join(folder, p)) ? {} : null), on: (_ev: string, f: () => void) => { edits.push(f); return {}; } },
+    vault: { configDir: ".obsidian", adapter: new FileSystemAdapter(folder), getAbstractFileByPath: (p: string) => (existsSync(join(folder, p)) ? {} : null), on: (_ev: string, f: () => void) => { edits.push(f); return {}; } },
     workspace: { onLayoutReady: () => {}, getLeavesOfType: () => [{ view: editor }], getActiveFile: () => null, on: () => ({}) },
   };
   const p: any = new TgsyncPlugin(app);
@@ -374,13 +374,17 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
   desk.engine.free(); phone.engine.free();
 });
 
-test("phones: keys in localStorage, a lock in memory", async () => {
+test("phones: keys in the Keychain (older ones moved over from localStorage), a lock in memory", async () => {
   const m = new Map<string, string>();
-  const s = localStore({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } });
+  const old = new Map([["tgsync/p/telegram.json", "creds"]]);
+  const s = keychainStore({ getSecret: (k) => m.get(k) ?? null, setSecret: (k, v) => { m.set(k, v); } }, { getItem: (k) => old.get(k) ?? null });
   assert.equal(s.add("p/signing.key", "x"), true);
   assert.equal(s.add("p/signing.key", "y"), false, "never replaces a key");
   assert.equal(s.get("p/signing.key"), "x");
-  assert.deepEqual([...m.keys()], ["tgsync/p/signing.key"]);
+  assert.ok([...m.keys()].every((k) => /^[a-z0-9-]{1,64}$/.test(k)), "Keychain ids: lowercase letters, digits, dashes, at most 64");
+  assert.equal(s.get("p/telegram.json"), "creds", "a key from an older version is found");
+  assert.equal(m.size, 2, "and moved into the Keychain");
+  assert.equal(s.get("p/none"), null);
   const lock = memoryLock();
   const release = await lock("v");
   await assert.rejects(lock("v"), LockBusy);

@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { newIdentity } from "../src/crypto.ts";
-import { makeIgnore, DEFAULT_IGNORE } from "../src/paths.ts";
+import { makeIgnore, defaultIgnore, setConfigDir } from "../src/paths.ts";
+setConfigDir(".obsidian");
 import { NodeFiles } from "../src/node/files.ts";
 import { FakeChannel, OfflineError } from "../src/transport.ts";
 import { DEVICE_IGNORE_FILE, Vault } from "../src/vault.ts";
@@ -58,7 +59,7 @@ async function sync(p: Peer) {
 }
 
 test("ignore rules match Python's", () => {
-  assert.equal(DEFAULT_IGNORE, V.ignore.default);
+  assert.equal(defaultIgnore(".obsidian"), V.ignore.default);
   const ig = makeIgnore(V.ignore.extra);
   for (const c of V.ignore.cases) assert.equal(ig(c.path), c.ignored, c.path);
 });

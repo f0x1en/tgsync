@@ -29,11 +29,20 @@ export function normalize(rel: string): string {
   return parts.join("/");
 }
 
-/** Built-in ignore rules; checked against spec/vectors.json. */
-export const DEFAULT_IGNORE = "\n# tgsync ignore rules (gitignore syntax)\n.tgsync/\n.tgsync.was-*/\n.git/\n*.tgsync-tmp\n.DS_Store\nThumbs.db\ndesktop.ini\n# editor scratch files (vim/nvim swap + backup, emacs locks/autosaves, nvim's write probe)\n*.swp\n*.swo\n*.swx\n*~\n.#*\n\\#*#\n4913\n.netrwhist\n# Obsidian: per-device UI state churns constantly and conflicts for no reason\n.obsidian/workspace.json\n.obsidian/workspace-mobile.json\n.obsidian/workspaces.json\n.obsidian/cache\n.trash/\n# the tgsync plugin itself: each device has its own (phones need their build; settings are per device)\n.obsidian/plugins/tgsync/\n";
+/** The vault's Obsidian config folder (Vault#configDir): the plugin sets it at start. */
+let config = "";
+export function setConfigDir(dir: string): void { config = dir.replace(/\/+$/, ""); }
+export function configDir(): string {
+  if (!config) throw new Error("tgsync: setConfigDir() was not called");
+  return config;
+}
+
+/** Built-in ignore rules, `@/` being the config folder (with ".obsidian": checked against spec/vectors.json). */
+const IGNORE_RULES = "\n# tgsync ignore rules (gitignore syntax)\n.tgsync/\n.tgsync.was-*/\n.git/\n*.tgsync-tmp\n.DS_Store\nThumbs.db\ndesktop.ini\n# editor scratch files (vim/nvim swap + backup, emacs locks/autosaves, nvim's write probe)\n*.swp\n*.swo\n*.swx\n*~\n.#*\n\\#*#\n4913\n.netrwhist\n# Obsidian: per-device UI state churns constantly and conflicts for no reason\n@/workspace.json\n@/workspace-mobile.json\n@/workspaces.json\n@/cache\n.trash/\n# the tgsync plugin itself: each device has its own (phones need their build; settings are per device)\n@/plugins/tgsync/\n";
+export const defaultIgnore = (dir = configDir()): string => IGNORE_RULES.replaceAll("@/", `${dir}/`);
 
 /** gitignore matcher for the built-in rules plus a vault's .tgsyncignore text. Folders end with "/". */
 export function makeIgnore(extra = ""): (rel: string) => boolean {
-  const ig = ignore().add(DEFAULT_IGNORE).add(extra);
+  const ig = ignore().add(defaultIgnore()).add(extra);
   return (rel) => ig.ignores(rel);
 }

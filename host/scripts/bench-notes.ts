@@ -9,6 +9,9 @@ import { w } from "../src/core.ts";
 import { NodeFiles } from "../src/node/files.ts";
 import { DirTransport, PREFIX } from "../src/node/sandbox.ts";
 import { Vault } from "../src/vault.ts";
+import { setConfigDir } from "../src/paths.ts";
+
+setConfigDir(".obsidian"); // as in a default Obsidian vault
 
 const n = Number(process.argv[2] ?? 5000);
 const tmp = await mkdtemp(join(tmpdir(), "tgsync-bench-notes-"));

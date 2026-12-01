@@ -19,6 +19,9 @@ import { usePlatform } from "../src/platform.ts";
 import { webMtcute } from "../../src/mobile.ts";
 import { connect, resolveChat } from "../src/node/telegram.ts";
 import { VaultSetup } from "../../src/setup.ts";
+import { setConfigDir } from "../src/paths.ts";
+
+setConfigDir(".obsidian"); // as in a default Obsidian vault
 
 const { values: a } = parseArgs({ options: { owner: { type: "string", default: "default" }, friend: { type: "string", default: "b" }, keep: { type: "boolean" }, web: { type: "boolean" } } });
 usePlatform(a.web ? { ...nodePlatform, mtcute: () => webMtcute(null) } : nodePlatform); // --web: the saved proxy is for TCP

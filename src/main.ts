@@ -13,6 +13,7 @@ import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { AcceptModal, DeletedModal, LogModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
   auto: boolean; // sync automatically
@@ -62,6 +63,7 @@ export default class TgsyncPlugin extends Plugin {
   private pollTimer: number | null = null;
 
   async onload(): Promise<void> {
+    setConfigDir(this.app.vault.configDir); // the built-in rules (per-device UI state, this plugin) live there
     this.settings = { ...DEFAULTS, ...(await this.loadData() as Partial<Settings> | null) };
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");

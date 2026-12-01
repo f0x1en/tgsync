@@ -3,9 +3,10 @@
 // localStorage (this device only, never in the vault), Telegram over WebSocket (as web.telegram.org).
 import { WebCryptoProvider, WebPlatform, WebSocketTransport } from "@mtcute/web";
 import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
+import { sha256 } from "@noble/hashes/sha2.js";
 import wasmSimd from "@mtcute/wasm/mtcute-simd.wasm";
 import wasmPlain from "@mtcute/wasm/mtcute.wasm";
-import type { App, DataAdapter } from "obsidian";
+import type { App, DataAdapter, SecretStorage } from "obsidian";
 import type { Files, Stat, Writer } from "../host/src/files.ts";
 import { TMP_SUFFIX } from "../host/src/paths.ts";
 import { LockBusy, type Platform, type Store } from "../host/src/platform.ts";
@@ -81,11 +82,20 @@ export class AdapterFiles implements Files {
   }
 }
 
-/** Keys and logins in localStorage, shared by this app's vaults (log in once per phone). */
-export function localStore(ls: Pick<Storage, "getItem" | "setItem"> = localStorage): Store {
+/** Keys and logins in Obsidian's Keychain: encrypted, this vault's own. Versions before 0.3.14 kept them in
+ *  localStorage (`old`), shared by the app's vaults: a key found only there is moved over when first read. */
+export function keychainStore(secrets: Pick<SecretStorage, "getSecret" | "setSecret">, old: Pick<Storage, "getItem"> | null): Store {
+  // Keychain ids: lowercase letters, digits and dashes, at most 64 characters
+  const id = (k: string) => "tgsync-" + Array.from(sha256(new TextEncoder().encode(k)).subarray(0, 20), (b) => b.toString(16).padStart(2, "0")).join("");
   const s: Store = {
-    get: (k) => ls.getItem("tgsync/" + k),
-    set: (k, t) => ls.setItem("tgsync/" + k, t),
+    get: (k) => {
+      const v = secrets.getSecret(id(k));
+      if (v !== null) return v;
+      const was = old?.getItem("tgsync/" + k) ?? null;
+      if (was !== null) secrets.setSecret(id(k), was);
+      return was;
+    },
+    set: (k, t) => secrets.setSecret(id(k), t),
     add: (k, t) => { if (s.get(k) !== null) return false; s.set(k, t); return true; },
   };
   return s;
@@ -119,7 +129,7 @@ const noSandbox = (): never => { throw new Error("sandbox vaults work only on de
 export function phonePlatform(app: App): Platform {
   const files = new AdapterFiles(app.vault.adapter);
   return {
-    store: localStore(),
+    store: keychainStore(app.secretStorage, window.localStorage),
     files: () => files,
     lock: memoryLock(),
     mtcute: webMtcute,
