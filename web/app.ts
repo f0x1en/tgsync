@@ -7,7 +7,8 @@ import { Marked, type Tokens } from "marked";
 import { applyPatch, createPatch } from "diff";
 import { unzipSync, zipSync } from "fflate";
 import { VaultHost } from "../host/src/node/host.ts";
-import type { LoginPrompts } from "../host/src/node/telegram.ts";
+import { connect, saveCreds, type LoginPrompts } from "../host/src/node/telegram.ts";
+import { decodeInvite } from "../host/src/protocol.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../host/src/platform.ts";
 import { INTERNAL_DIR, TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
@@ -143,6 +144,8 @@ function renderMarkdown(text: string): HTMLElement {
 interface Settings { auto: boolean; every: number; refused: string[]; skip: string[]; skipFolders: string; account: string }
 const DEFAULTS: Settings = { auto: true, every: 30, refused: [], skip: [], skipFolders: "", account: "" };
 const settingsKey = (v: string) => `tgsync-web/${DEMO ? "demo-" : ""}vault/${v}`;
+/** Where "Logged in as …" is remembered for an account. */
+const meKey = (profile: string) => `tgsync-web/me/${profile}`;
 const LAST = DEMO ? "tgsync-web/demo-last" : "tgsync-web/last";
 const loadSettings = (v: string): Settings => ({ ...DEFAULTS, ...JSON.parse(localStorage.getItem(settingsKey(v)) ?? "{}") as Partial<Settings> });
 
@@ -208,7 +211,6 @@ class App {
       h("h1", {}, "Your vaults"),
       DEMO ? h("p", { class: "card" }, "Demo mode: groups live in this browser, not on Telegram. Open a second tab to play a second person (Advanced → Account name).") : null,
       h("p", { class: "hint" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group. Telegram stores only encrypted data."),
-      DEMO ? null : h("p", { class: "hint" }, "To log in to Telegram: make a vault below, then choose Start (a new vault) or Join (with an invite). Telegram asks for your phone number there."),
       names.length ? h("ul", { class: "list" }, ...names.map((n) => h("li", {}, h("button", { class: "link", onclick: () => this.openVault(n) }, n)))) : h("p", {}, "No vaults in this browser yet."),
       h("form", { class: "row", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "New vault")),
     ));
@@ -299,44 +301,108 @@ class App {
       return;
     }
     this.show("not set up");
+    const loggedIn = this.setup.loggedIn();
     const invite = h("textarea", { rows: 3, placeholder: "Paste the invite a member sent you", spellcheck: false });
-    const apiId = h("input", { inputmode: "numeric", placeholder: "api_id" });
-    const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off" });
+    const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
+    const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
     const files = await this.listFiles();
+    const needLogin = loggedIn ? null : h("p", { class: "hint" }, "Log in to Telegram first (above).");
     $("view").replaceChildren(h("div", { class: "page" },
       h("h1", {}, this.vault ?? ""),
-      h("p", { class: "hint" }, "This vault does not sync yet. Join a vault with an invite, or start a new one."),
-      h("section", { class: "card" },
-        h("h2", {}, "Join a vault"),
-        h("p", { class: "hint" }, "No API key needed: the invite brings it. You log in with your phone number, then a member lets you in."),
-        invite,
-        h("div", { class: "row end" }, h("button", {
-          onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-            const w = await this.setup.joinNew(invite.value, this.adv(), this.prompts());
-            if (w) toast("Asked to join. A member must let you in.");
-            await this.render();
-            if (!w) await this.sync(true);
-          }),
-        }, this.setup.loggedIn() ? "Join" : "Log in and join"))),
-      h("section", { class: "card" },
-        h("h2", {}, "Start a vault"),
-        h("p", { class: "hint" }, "Makes a private Telegram group and uploads this vault. Needs your Telegram API key once: my.telegram.org → API development tools → create an app (any name)."),
-        !DEMO && this.setup.needsApiKey() ? h("div", { class: "row" }, apiId, apiHash) : null,
-        h("p", { class: "hint" }, files.length ? `${files.length} files in this vault will be uploaded.` : "The vault is empty. You can add files first:"),
-        this.importButtons(),
-        h("div", { class: "row end" }, h("button", {
-          onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-            if (!this.setup.loggedIn()) await this.setup.login(this.adv(apiId.value, apiHash.value), this.prompts());
-            await this.setup.create();
-            toast("Vault started. Use Members → Copy invite to add people.");
-            await this.render();
-            await this.sync(true);
-          }),
-        }, this.setup.loggedIn() ? "Start" : "Log in and start"))),
-      h("details", {}, h("summary", {}, "Advanced"),
-        h("label", {}, "Account name (to use a second Telegram account in this browser; empty: the usual one)",
-          h("input", { value: this.settings.account, onchange: (e: Event) => { this.settings.account = (e.target as HTMLInputElement).value.trim(); this.saveSettings(); } }))),
+      h("p", { class: "hint" }, "This vault is not syncing yet. Log in to Telegram, then join a friend's vault or host your own."),
+      this.accountCard(() => ({ invite: invite.value, apiId: apiId.value, apiHash: apiHash.value })),
+      h("div", { class: "choices" },
+        h("section", { class: "card" },
+          h("h2", {}, "Join a vault"),
+          h("p", { class: "hint" }, "A member sends you an invite. After you join, one of the vault's admins lets you in."),
+          invite,
+          needLogin,
+          h("div", { class: "row end" }, h("button", {
+            disabled: !loggedIn,
+            onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+              const w = await this.setup.join(invite.value);
+              if (w) toast("Asked to join. An admin must let you in.");
+              await this.render();
+              if (!w) await this.sync(true);
+            }),
+          }, "Join"))),
+        h("section", { class: "card" },
+          h("h2", {}, "Host a vault"),
+          h("p", { class: "hint" }, "You become the vault's owner: it gets its own private Telegram group, and you decide who joins."),
+          !DEMO && this.setup.needsApiKey() ? h("div", {},
+            h("p", { class: "hint" }, "Hosting needs your own Telegram API key, once: my.telegram.org, API development tools, create an app (any name). Enter it here, then log in above."),
+            h("div", { class: "row" }, apiId, apiHash)) : null,
+          h("p", { class: "hint" }, files.length ? `${files.length} files in this vault will be uploaded.` : "The vault is empty. You can add files first:"),
+          this.importButtons(),
+          needLogin,
+          h("div", { class: "row end" }, h("button", {
+            disabled: !loggedIn,
+            onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+              await this.setup.create();
+              toast("Vault started. Invite people from Members, Copy invite.");
+              await this.render();
+              await this.sync(true);
+            }),
+          }, "Start vault")))),
     ));
+  }
+
+  /** Who is logged in to Telegram here, with Log in / Log out. `keys`: where a first login finds its API
+   *  key (the invite pasted under Join, or the host's own key). */
+  private accountCard(keys: () => { invite: string; apiId: string; apiHash: string } = () => ({ invite: "", apiId: "", apiHash: "" })): HTMLElement {
+    const card = h("section", { class: "card account" }, h("h2", {}, "Telegram account"));
+    const profile = this.setup.profile();
+    const account = h("input", { value: this.settings.account, placeholder: "for example work", onchange: (e: Event) => {
+      this.settings.account = (e.target as HTMLInputElement).value.trim(); this.saveSettings(); void this.render();
+    } });
+    const other = h("details", {}, h("summary", {}, "Use another account"),
+      h("label", {}, "Account name. Each name keeps its own Telegram login in this browser; empty is the usual one.", account));
+    if (DEMO) { card.append(h("p", { class: "hint" }, "Demo mode: no Telegram login. Groups live in this browser; use another account name to play a second person."), other); return card; }
+    if (this.setup.loggedIn()) {
+      card.append(h("div", { class: "row" },
+        h("span", { class: "grow", dir: "auto" }, `Logged in as ${localStorage.getItem(meKey(profile)) ?? "your Telegram account"}`),
+        h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          if (!(await confirmBox("Log out", "Log out of Telegram in this browser? Syncing stops until you log in again.", "Log out"))) return;
+          await this.logOut();
+          await this.render();
+        }) }, "Log out")), other);
+      return card;
+    }
+    card.append(
+      h("p", { class: "hint" }, "You log in with your phone number and the code Telegram sends you. Your login stays in this browser only."),
+      h("div", { class: "row" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        await this.logIn(keys());
+        toast("Logged in.");
+        await this.render();
+      }) }, "Log in")), other);
+    return card;
+  }
+
+  private async logIn(k: { invite: string; apiId: string; apiHash: string }): Promise<void> {
+    const own = k.apiId.trim() && k.apiHash.trim();
+    if (this.setup.needsApiKey() && !own) {
+      let inv;
+      try { inv = decodeInvite(k.invite.trim()); } catch {
+        throw new Error("Logging in needs a Telegram API key. Joining? Paste the invite under Join a vault: it brings the key. Hosting? Enter your API id and hash under Host a vault.");
+      }
+      if (!inv.api) throw new Error("This invite has no API key (made by an older tgsync). Ask for a new invite, or enter your own key under Host a vault.");
+      saveCreds(this.setup.profile(), { api_id: inv.api[0], api_hash: inv.api[1], proxy: null });
+    }
+    const me = await this.setup.login(this.adv(k.apiId, k.apiHash), this.prompts());
+    localStorage.setItem(meKey(this.setup.profile()), me);
+  }
+
+  /** Forget the Telegram login in this browser (and end the session on Telegram's side when reachable). */
+  private async logOut(): Promise<void> {
+    const profile = this.setup.profile();
+    await this.host?.close();
+    try {
+      const tg = await connect(profile);
+      await tg.logOut().catch(() => {});
+      await tg.destroy().catch(() => {});
+    } catch { /* offline or already logged out: forget it here anyway */ }
+    localStorage.removeItem(`tgsync/${profile}/mtcute.session`);
+    localStorage.removeItem(meKey(profile));
   }
 
   // ---------------------------------------------------------------- files
@@ -906,7 +972,7 @@ class App {
         void this.host.use((v) => v.status()).then((st) => {
           status.textContent = `Fingerprint: ${st.fingerprint}\nFiles tracked: ${st.tracked}\nNot uploaded yet: ${st.pending.length}\nMembers: ${st.members.length}${st.problems.length ? `\nProblems: ${st.problems.join("; ")}` : ""}`;
         }, (e) => { status.textContent = msg(e); });
-        body.append(h("h3", {}, "Status"), status,
+        body.append(this.accountCard(), h("h3", {}, "Status"), status,
           h("h3", {}, "Stop syncing"),
           h("p", { class: "hint" }, "This browser stops syncing this vault. The files stay here; the group and the other members are not touched."),
           h("button", { class: "danger", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {

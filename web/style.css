@@ -88,3 +88,11 @@ dialog .body { padding: .6rem 1rem 1rem; max-height: 75vh; overflow: auto; }
   #side { width: auto; max-height: 38vh; border-inline-end: none; border-bottom: 1px solid var(--line); }
   .editor, .preview, .page { padding: .9rem; }
 }
+
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.choices .card { margin: 0; display: flex; flex-direction: column; gap: .3rem; }
+.choices .card .row.end { margin-top: auto; padding-top: .5rem; }
+.account .row { margin: .3rem 0; }
+.page:has(.choices) { max-width: 64rem; }
+@media (max-width: 700px) { .choices { grid-template-columns: 1fr; } }
+.choices .card p, .choices .card h2 { margin: .25rem 0; }
