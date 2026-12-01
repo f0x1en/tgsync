@@ -31,9 +31,11 @@ jobs:
       - run: cargo build --profile wasm -p tgsync-wasm --target wasm32-unknown-unknown
       - run: wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
       - run: wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
+      - run: sed -i '/^\/\* eslint-disable \*\/$/d' pkg-web/*.d.ts # the plugin store rejects blanket eslint-disable
       - run: ls -l pkg pkg-web
-      - name: committed core types are current
-        run: git diff --exit-code pkg-web/tgsync_wasm.d.ts pkg-web/tgsync_wasm_bg.wasm.d.ts
+      # core/pkg-web is committed (the plugin store rebuilds main.js without Rust): it must match this build
+      - name: committed core build is current (else scripts/fetch-wasm.sh, then commit core/pkg-web)
+        run: git diff --exit-code --stat pkg-web
       - run: node tgsync-wasm/tests/smoke.mjs "$PWD/pkg/tgsync_wasm.js"
       - uses: actions/upload-artifact@v4
         with:
@@ -43,7 +45,6 @@ jobs:
             core/pkg-web
 
   plugin:
-    needs: wasm
     strategy:
       fail-fast: false
       matrix:
@@ -54,8 +55,6 @@ jobs:
       - name: npm scripts use a POSIX shell (Git Bash on Windows)
         if: runner.os == 'Windows'
         run: npm config set script-shell "C:\\Program Files\\Git\\bin\\bash.exe"
-      - uses: actions/download-artifact@v4
-        with: { name: tgsync-wasm, path: core }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: npm ci && npm run build && npm test
