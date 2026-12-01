@@ -227,12 +227,17 @@ export class TgsyncSettingTab extends PluginSettingTab {
     void this.render();
   }
 
+  /** Draw again after a change (display() is what Obsidian calls). */
+  private redraw(): void {
+    void this.render();
+  }
+
   private async render(): Promise<void> {
     const { containerEl: el } = this;
     const p = this.plugin, s = p.setup;
     const turn = ++this.renders;
     const waiting = p.host?.cfg() ? null : await s.waiting();
-    if (turn !== this.renders) return; // a newer display() is drawing: drawing too would show everything twice
+    if (turn !== this.renders) return; // a newer render() is drawing: drawing too would show everything twice
     el.empty();
     if (p.host?.cfg()) { this.path = null; this.synced(el); return; }
     if (waiting) {
@@ -243,7 +248,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         .addButton((b) => b.setButtonText("Cancel").onClick(() => {
           s.cancelJoin();
           new Notice("tgsync: no longer asking to join.");
-          this.display();
+          this.redraw();
         }));
       return;
     }
@@ -255,10 +260,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
                               "It syncs by itself on your computers and phones." });
       new Setting(el).setName("I have an invite")
         .setDesc("Someone (or you, on another device) sent you an invite to a vault.")
-        .addButton((b) => b.setButtonText("Join a vault").setCta().onClick(() => { this.path = "join"; this.display(); }));
+        .addButton((b) => b.setButtonText("Join a vault").setCta().onClick(() => { this.path = "join"; this.redraw(); }));
       new Setting(el).setName("Start a new vault")
         .setDesc("Sync this vault for the first time. Then invite your other devices or other people.")
-        .addButton((b) => b.setButtonText("Start a vault").onClick(() => { this.path = "start"; this.display(); }));
+        .addButton((b) => b.setButtonText("Start a vault").onClick(() => { this.path = "start"; this.redraw(); }));
     }
     this.advanced(el);
   }
@@ -277,7 +282,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         const w = await s.joinNew(line, p.settings, loginPrompts(this.app));
         if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
         else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
-        this.display();
+        this.redraw();
       })));
   }
 
@@ -298,7 +303,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         .setDesc("With your phone number; Telegram sends you a code.")
         .addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
           new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
-          this.display();
+          this.redraw();
         })));
     }
     const start = new Setting(el).setName(`${++n}. Start syncing`)
@@ -308,7 +313,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         await s.create();
         new Notice("tgsync: this vault now syncs. Invite others from the tgsync settings.");
         await p.sync(true);
-        this.display();
+        this.redraw();
       }));
       if (s.loggedIn()) b.setCta(); else b.setDisabled(true).setTooltip("Log in first");
     });
@@ -316,7 +321,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
 
   private back(row: Setting): void {
     row.settingEl.addClass("tgsync-back");
-    row.addButton((b) => b.setButtonText("Back").onClick(() => { this.path = null; this.display(); }));
+    row.addButton((b) => b.setButtonText("Back").onClick(() => { this.path = null; this.redraw(); }));
   }
 
   private keyFields(el: HTMLElement): void {
@@ -336,7 +341,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         .setDesc("To use a second Telegram account on this device, give it a name (for example b). Set it before you log in.")
         .addText((t) => {
           t.setPlaceholder(s.profile()).setValue(p.settings.account).onChange(async (v) => { p.settings.account = v.trim(); await p.save(); });
-          t.inputEl.addEventListener("change", () => this.display()); // shows that account's login state
+          t.inputEl.addEventListener("change", () => this.redraw()); // shows that account's login state
         });
       if (!s.needsApiKey()) this.keyFields(box);
     }
@@ -366,7 +371,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       .setDesc(`Telegram account '${s.profile()}'.` + (s.loggedIn() ? "" : " Logged out on this device: log in again to sync."));
     this.statusEl = card.nameEl;
     if (s.loggedIn()) {
-      card.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.display(); })))
+      card.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.redraw(); })))
         .addButton((b) => b.setButtonText("Copy invite").setCta().onClick(() => busy(b, async () => {
           await navigator.clipboard.writeText(await s.invite());
           new Notice("tgsync: invite copied. Send it to a person or another device; when they use it, you are asked to let them in.");
@@ -374,7 +379,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     } else {
       card.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
         new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
-        this.display();
+        this.redraw();
       })));
     }
 
@@ -431,7 +436,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
         await s.leave();
         new Notice("tgsync: this vault no longer syncs on this device.");
-        this.display();
+        this.redraw();
       })));
   }
 
@@ -448,7 +453,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             if (ask && !await confirm(this.app, ask[0], ask[1], ask[2])) return;
             await fn();
             if (done) new Notice(`tgsync: ${done}`);
-            this.display();
+            this.redraw();
           }));
           if (ask) b.setDestructive();
         });
