@@ -4,6 +4,7 @@
 // plugin would not load on a phone.
 import type { Files } from "./files.ts";
 import type { Transport } from "./transport.ts";
+import type { BaseTelegramClient } from "@mtcute/core/client.js";
 
 /** Small texts kept on this device, never in the vault: keys, Telegram login, pace. Keys look like
  *  "<profile>/telegram.json" (the same layout as the files of older versions). */
@@ -15,8 +16,8 @@ export interface Store {
   add(key: string, text: string): boolean;
 }
 
-/** mtcute's parts for one Telegram client (types kept loose: they differ per platform). */
-export interface Mtcute { platform: any; crypto: any; transport: any }
+/** mtcute's parts for one Telegram client (they differ per platform). */
+export type Mtcute = Pick<ConstructorParameters<typeof BaseTelegramClient>[0], "platform" | "crypto" | "transport">;
 
 export interface Platform {
   store: Store;

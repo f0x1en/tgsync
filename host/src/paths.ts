@@ -5,6 +5,7 @@ import ignore from "ignore";
 export const INTERNAL_DIR = ".tgsync";
 export const TMP_SUFFIX = ".tgsync-tmp";
 const MAX_PATH_LEN = 240;
+// eslint-disable-next-line no-control-regex -- control characters are not allowed in file names on Windows
 const BAD_CHARS = /[<>:"|?*\x00-\x1f\\]/;
 const RESERVED = new Set(["CON", "PRN", "AUX", "NUL",
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((i) => [`COM${i}`, `LPT${i}`])]);

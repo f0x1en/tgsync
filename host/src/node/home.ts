@@ -57,7 +57,7 @@ export function seqStore(profile: string): NonNullable<Identity["seqs"]> {
   const readOld = (v: string): number => {
     const t = store.get(old);
     if (t === null) return 0;
-    try { return JSON.parse(t)[v] ?? 0; } catch { throw damaged(old); }
+    try { return (JSON.parse(t) as { [v: string]: number | undefined })[v] ?? 0; } catch { throw damaged(old); }
   };
   const get = (v: string) => Math.max(readNum(keyOf(v)), readOld(v));
   return {
@@ -87,7 +87,7 @@ export async function initIdentity(profile: string): Promise<Identity> {
 export interface Remembered { joins?: { [vaultId: string]: { code: string; profile: string; folder: string } } }
 
 export function mem(): Remembered {
-  try { return JSON.parse(platform().store.get("remembered.json") ?? "{}"); } catch { return {}; }
+  try { return JSON.parse(platform().store.get("remembered.json") ?? "{}") as Remembered; } catch { return {}; }
 }
 
 export function memSave(m: Remembered): void {

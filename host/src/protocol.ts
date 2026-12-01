@@ -37,7 +37,7 @@ export interface Invite { link: string; vaultId: string; fingerprint: string; ap
 export const encodeInvite = (i: Invite): string => w.encodeInvite(i.link, i.vaultId, i.fingerprint, i.api?.[0], i.api?.[1]);
 
 export function decodeInvite(code: string): Invite {
-  const d = JSON.parse(w.decodeInvite(code));
+  const d = JSON.parse(w.decodeInvite(code)) as { link: string; vault_id: string; fingerprint: string; api?: [number, string] | null };
   return { link: d.link, vaultId: d.vault_id, fingerprint: d.fingerprint, api: d.api ?? null };
 }
 

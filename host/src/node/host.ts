@@ -25,7 +25,7 @@ export class VaultHost {
 
   /** Read the folder's config (once at start; saveCfg keeps it current). -> cfg(). */
   async load(): Promise<Cfg | null> {
-    try { this.conf = JSON.parse(new TextDecoder().decode(await this.files.read(CFG_FILE))); } catch { this.conf = null; }
+    try { this.conf = JSON.parse(new TextDecoder().decode(await this.files.read(CFG_FILE))) as Cfg; } catch { this.conf = null; }
     return this.conf;
   }
 

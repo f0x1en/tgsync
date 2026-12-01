@@ -62,7 +62,7 @@ export default class TgsyncPlugin extends Plugin {
   private pollTimer: number | null = null;
 
   async onload(): Promise<void> {
-    this.settings = { ...DEFAULTS, ...(await this.loadData()) };
+    this.settings = { ...DEFAULTS, ...(await this.loadData() as Partial<Settings> | null) };
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
     this.bar.onClickEvent(() => this.clickBar());
@@ -117,12 +117,12 @@ export default class TgsyncPlugin extends Plugin {
   /** Not set up yet: say how, once per start. */
   private async firstRun(): Promise<void> {
     if (this.host?.cfg() || await this.setup.waiting()) return;
-    const n: any = new Notice(`tgsync: ${Platform.isMobile ? "tap" : "click"} here to set up syncing for this vault.`, 15_000);
-    n.noticeEl?.addEventListener("click", () => this.openSettings());
+    const n = new Notice(`tgsync: ${Platform.isMobile ? "tap" : "click"} here to set up syncing for this vault.`, 15_000);
+    n.messageEl.addEventListener("click", () => this.openSettings());
   }
 
   openSettings(): void {
-    const s = (this.app as any).setting;
+    const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
     s?.open();
     s?.openTabById(this.manifest?.id ?? "tgsync");
   }
@@ -328,7 +328,7 @@ export default class TgsyncPlugin extends Plugin {
   warnObsidianSync(): void {
     if (this.warnedSync) return;
     let inUse = false;
-    try { const s = (this.app as any).internalPlugins?.plugins?.sync; inUse = !!(s?.enabled && s.instance?.vaultId); } catch { /* changed: say nothing */ }
+    try { const s = (this.app as unknown as { internalPlugins?: { plugins?: { sync?: { enabled?: boolean; instance?: { vaultId?: string } } } } }).internalPlugins?.plugins?.sync; inUse = !!(s?.enabled && s.instance?.vaultId); } catch { /* changed: say nothing */ }
     if (!inUse) return;
     this.warnedSync = true;
     new Notice("tgsync: Obsidian Sync also syncs this vault. Two sync tools on one vault fight over every file: " +

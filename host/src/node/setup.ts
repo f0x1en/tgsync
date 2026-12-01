@@ -25,7 +25,7 @@ export type SaveCfg = (cfg: Cfg) => Promise<void>;
 /** The vault id of a vault folder; null if none. */
 async function vaultAt(files: Files): Promise<string | null> {
   if (!(await files.stat(ENGINE_FILE))) return null;
-  try { return JSON.parse(new TextDecoder().decode(await files.read(ENGINE_FILE))).replica.vault_id ?? null; } catch {
+  try { return (JSON.parse(new TextDecoder().decode(await files.read(ENGINE_FILE))) as { replica: { vault_id?: string } }).replica.vault_id ?? null; } catch {
     throw new SetupError(`${ENGINE_FILE} in this vault is damaged; move it away and join the vault there again`);
   }
 }

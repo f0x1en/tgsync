@@ -30,7 +30,7 @@ const credsKey = (profile: string) => `${checkProfileName(profile)}/telegram.jso
 export function loadCreds(profile: string): Creds | null {
   const t = platform().store.get(credsKey(profile));
   if (t === null) return null;
-  const d = JSON.parse(t);
+  const d = JSON.parse(t) as { api_id: unknown; api_hash: unknown; proxy?: string | null };
   return { api_id: Number(d.api_id), api_hash: String(d.api_hash), proxy: d.proxy ?? null };
 }
 
@@ -96,7 +96,7 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
   try {
     let where = "";
     const me = await tg.start({
-      phone: ask.phone, code: () => ask.code(where), password: ask.password, invalidCodeCallback: () => {},
+      phone: () => ask.phone(), code: () => ask.code(where), password: () => ask.password(), invalidCodeCallback: () => {},
       codeSentCallback: (sent) => {
         if (sent.type === "email_required") {
           throw new TransportError("Telegram wants this account to have a login email first. Open Telegram on your phone, " +
@@ -115,8 +115,8 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
 /** Network trouble becomes "can't reach Telegram"; anything else keeps its own message. */
 function wrapConnect(profile: string, creds: Creds, e: unknown): Error {
   if (e instanceof TransportError) return e;
-  const net = /^E(CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|HOSTUNREACH|NETUNREACH|AI_AGAIN|PIPE)$/.test((e as any)?.code ?? "") ||
-    /ProxyConnectionError|timed? ?out|socket|connection/i.test(`${(e as any)?.name} ${(e as Error)?.message}`);
+  const net = /^E(CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|HOSTUNREACH|NETUNREACH|AI_AGAIN|PIPE)$/.test((e as { code?: string } | null)?.code ?? "") ||
+    /ProxyConnectionError|timed? ?out|socket|connection/i.test(`${(e as Error | null)?.name} ${(e as Error | null)?.message}`);
   return net && !tl.RpcError.is(e) ? unreachable(profile, creds, e) : new TransportError(`Telegram: ${(e as Error)?.message ?? e}`);
 }
 
