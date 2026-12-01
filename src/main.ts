@@ -99,7 +99,6 @@ export default class TgsyncPlugin extends Plugin {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
       menu.addItem((i) => i.setTitle("Older versions (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
     }));
-    this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this));
     // Node modules only on desktop: a phone has none, and loading them would stop the plugin there
     usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
     this.host = new VaultHost(this.folder());
@@ -107,6 +106,7 @@ export default class TgsyncPlugin extends Plugin {
     this.host.onNews(() => this.autoSync());
     this.host.progress = (verb, done, total) => this.showProgress(verb, done, total); // another device changed something: fetch it now, not at the next look
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
+    this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
       this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
     }

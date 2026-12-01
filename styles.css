@@ -5,6 +5,3 @@
 .tgsync-added { color: var(--text-success); }
 .tgsync-same { color: var(--text-muted); }
 /* "Back" beside a step heading: as wide as its word, also on phones */
-.tgsync-back .setting-item-control { flex: 0 0 auto; width: auto; }
-.tgsync-back .setting-item-control button { width: auto; }
-.tgsync-back .setting-item-info { flex: 1 1 auto; }

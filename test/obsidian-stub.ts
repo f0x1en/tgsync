@@ -30,7 +30,7 @@ export class Plugin {
   async loadData() { return this.data; }
   async saveData(d: unknown) { this.data = d; }
 }
-export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} }
+export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
 export class Setting { constructor(_el: unknown) {} setName() { return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; } addButton() { return this; } }
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
 export type ButtonComponent = any;

@@ -105,6 +105,9 @@ export class VaultSetup {
     return Object.values(mem().joins ?? {}).find((j) => j.folder === this.dir) ?? null;
   }
 
+  /** Asked to join here and not let in yet? (No waiting(): this one is instant.) */
+  isWaiting(): boolean { return !!this.joinEntry() && !this.host.cfg(); }
+
   /** Waiting to be let in? null if not. */
   async waiting(): Promise<Waiting | null> {
     const j = this.joinEntry();
