@@ -241,11 +241,11 @@ impl Engine {
     /// Plan the next record from the folder listing `disk_json`:
     /// `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true}}`.
     /// `keep`: unchanged since the last sync (same sha as `synced()`), so no content is needed.
-    /// Returns JSON `{"seq", "entries", "done"}` or `null` if there is nothing to send.
+    /// Returns JSON `{"seq", "entries", "done"}` or nothing (`undefined` in JS) if there is nothing to send.
     /// `disk_json` null: plan the next record from the same listing (after `pushed`), so a push of
     /// many records parses the listing once.
     #[wasm_bindgen(js_name = planPush)]
-    pub fn plan_push(&mut self, disk_json: Option<String>, seed: &[u8]) -> Result<JsValue, JsError> {
+    pub fn plan_push(&mut self, disk_json: Option<String>, seed: &[u8]) -> Result<Option<String>, JsError> {
         self.plan = None; // a failed plan must not leave an older one behind
         if let Some(j) = disk_json {
             self.listing = Some(self.parse_listing(&j)?);
@@ -257,11 +257,11 @@ impl Engine {
         let mut s = Stream::new(seed, "plan")?;
         let (seq, push) = self.vault.plan_push(listing, &mut || s.hex8()).map_err(js)?;
         if push.is_empty() {
-            return Ok(JsValue::NULL);
+            return Ok(None);
         }
         let out = json!({"seq": seq, "entries": push.entries, "done": push.done}).to_string();
         self.plan = Some((seq, push, false));
-        Ok(JsValue::from_str(&out))
+        Ok(Some(out))
     }
 
     fn parse_listing(&self, disk_json: &str) -> Result<BTreeMap<String, LocalFile>, JsError> {

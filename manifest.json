@@ -2,7 +2,7 @@
   "id": "tgsync",
   "name": "tgsync",
   "version": "0.3.10",
-  "minAppVersion": "1.12.3",
+  "minAppVersion": "1.13.0",
   "description": "Sync your vault, end-to-end encrypted, through a private Telegram group. Free storage; notes edited on two devices merge.",
   "author": "f0x1en",
   "isDesktopOnly": false

@@ -6,16 +6,17 @@ import { NodeCryptoProvider } from "@mtcute/node/utils.js";
 import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
 import wasmSimd from "@mtcute/wasm/mtcute-simd.wasm";
 import wasmPlain from "@mtcute/wasm/mtcute.wasm";
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
 import { PREFIX, checkProfileName, isSandboxLink } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { NodeFiles } from "./files.ts";
 import { DirTransport } from "./sandbox.ts";
 import { TransportError } from "../transport.ts";
 import { env, type Platform, type Store } from "../platform.ts";
+// Node's modules: only Obsidian's desktop window has require() (this file is loaded on desktop only)
+const { randomBytes } = window.require?.("node:crypto") as typeof import("node:crypto");
+const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = window.require?.("node:fs") as typeof import("node:fs");
+const { homedir } = window.require?.("node:os") as typeof import("node:os");
+const { dirname, join, resolve } = window.require?.("node:path") as typeof import("node:path");
 
 const expand = (p: string) => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p);
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
+import { App, ButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinitionItem } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
@@ -51,7 +51,7 @@ export function confirm(app: App, title: string, desc: string, yes: string): Pro
     m.titleEl.setText(title);
     m.contentEl.createEl("p", { text: desc });
     new Setting(m.contentEl)
-      .addButton((b) => b.setButtonText(yes).setWarning().onClick(() => { said = true; m.close(); }))
+      .addButton((b) => b.setButtonText(yes).setDestructive().onClick(() => { said = true; m.close(); }))
       .addButton((b) => b.setButtonText("Cancel").onClick(() => m.close()));
     m.onClose = () => ok(said);
     m.open();
@@ -222,6 +222,24 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private path: "join" | "start" | null = null;
   private renders = 0;
   constructor(app: App, private plugin: TgsyncPlugin) { super(app, plugin); }
+
+  // For Obsidian's settings search only: display() draws the tab, which changes with the setup state.
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const telegram = ["telegram", "sync", "tgsync"];
+    return [
+      { name: "Join a vault", aliases: [...telegram, "invite"] },
+      { name: "Start a vault", aliases: [...telegram, "api key", "log in"] },
+      { name: "Sync now", aliases: telegram },
+      { name: "Copy invite", aliases: [...telegram, "share", "add device"] },
+      { name: "What syncs on this device", aliases: [...telegram, "images", "videos", "pdf", "plugins", "themes", "folders", "exclude"] },
+      { name: "Deleted files", aliases: [...telegram, "restore", "trash"] },
+      { name: "Vault history", aliases: [...telegram, "restore", "versions"] },
+      { name: "Sync log", aliases: telegram },
+      { name: "Members", aliases: [...telegram, "share", "remove member"] },
+      { name: "Stop syncing", aliases: [...telegram, "disconnect", "leave"] },
+      { name: "Proxy", aliases: [...telegram, "socks", "blocked"] },
+    ];
+  }
 
   display(): void {
     void this.render();
@@ -399,7 +417,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         ? `Telegram asked tgsync to slow down, so for now it is every ${Math.round(p.settings.every * f)} seconds; ` +
           "it goes back by itself once Telegram is calm."
         : "If Telegram asks tgsync to slow down, it waits longer by itself, then goes back to this."))
-      .addSlider((sl) => sl.setLimits(5, 120, 5).setValue(p.settings.every).setDynamicTooltip().onChange(async (v) => {
+      .addSlider((sl) => sl.setLimits(5, 120, 5).setValue(p.settings.every).onChange(async (v) => {
         p.settings.every = v;
         await p.save();
         p.schedule();
@@ -426,7 +444,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     heading(el, "Stop syncing");
     new Setting(el).setName("Stop syncing this vault on this device")
       .setDesc("Your files stay here. The Telegram group and the other members are not touched. Afterwards you can join or start another vault here.")
-      .addButton((b) => b.setButtonText("Stop syncing…").setWarning().onClick(() => busy(b, async () => {
+      .addButton((b) => b.setButtonText("Stop syncing…").setDestructive().onClick(() => busy(b, async () => {
         if (!await confirm(this.app, "Stop syncing this vault?", "This device stops syncing it. Your files stay here; the group and the other " +
           "members are not touched. Then you can start or join another vault here.", "Stop syncing")) return;
         await s.leave();
@@ -450,7 +468,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             if (done) new Notice(`tgsync: ${done}`);
             this.display();
           }));
-          if (ask) b.setWarning();
+          if (ask) b.setDestructive();
         });
       const owners = members.filter((m) => m.owner).length;
       for (const m of members) {

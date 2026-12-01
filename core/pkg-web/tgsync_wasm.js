@@ -510,12 +510,12 @@ export class Engine {
      * Plan the next record from the folder listing `disk_json`:
      * `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true}}`.
      * `keep`: unchanged since the last sync (same sha as `synced()`), so no content is needed.
-     * Returns JSON `{"seq", "entries", "done"}` or `null` if there is nothing to send.
+     * Returns JSON `{"seq", "entries", "done"}` or nothing (`undefined` in JS) if there is nothing to send.
      * `disk_json` null: plan the next record from the same listing (after `pushed`), so a push of
      * many records parses the listing once.
      * @param {string | null | undefined} disk_json
      * @param {Uint8Array | number[]} seed
-     * @returns {any}
+     * @returns {string | undefined}
      */
     planPush(disk_json, seed) {
         try {
@@ -535,10 +535,16 @@ export class Engine {
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            if (r2) {
-                throw takeFromExternrefTable0(r1);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeFromExternrefTable0(r2);
             }
-            return takeFromExternrefTable0(r0);
+            let v3;
+            if (r0 !== 0) {
+                v3 = getStringFromWasm0(r0, r1);
+                wasm.__wbindgen_export5(r0, r1 * 1, 1);
+            }
+            return v3;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

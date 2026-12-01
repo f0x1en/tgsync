@@ -437,9 +437,9 @@ export class Vault {
     // One scan, as many records as needed: the core marks each record's files synced once posted.
     let listing: string | undefined = JSON.stringify(disk);
     for (;;) {
-      const plan = this.engine.planPush(listing, seed()) as string | null;
+      const plan = this.engine.planPush(listing, seed());
       listing = undefined; // the engine keeps it for the next records
-      if (plan === null) break;
+      if (plan === undefined) break;
       const p = parse<{ done: [string, string | null][] }>(plan);
       const body = this.engine.sealRecord(Date.now() / 1000, seed());
       await this.saveEngine(); // the seq is used now (write-ahead), in the folder and with the profile

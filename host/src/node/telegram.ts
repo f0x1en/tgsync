@@ -223,7 +223,7 @@ export function newIn(u: tl.TypeUpdates, channelId: number, mine: Set<number>): 
     (x._ === "updateChannelTooLong" && x.channelId === channelId));
 }
 
-const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const sleep = (ms: number) => new Promise((ok) => window.setTimeout(ok, ms));
 
 export class TelegramTransport implements Transport {
   private sendRl: RateLimiter;

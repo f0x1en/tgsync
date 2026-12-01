@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Files on disk through Node `fs` (the plugin on desktop, and tests).
-import { lstat, mkdir, open, readFile, readdir, rename, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import type { Files, Stat, Writer } from "../files.ts";
 import { TMP_SUFFIX } from "../paths.ts";
+// Node's modules: only Obsidian's desktop window has require() (this file is loaded on desktop only)
+const { lstat, mkdir, open, readFile, readdir, rename, rmdir, unlink, utimes, writeFile } = window.require?.("node:fs/promises") as typeof import("node:fs/promises");
+const { dirname, join } = window.require?.("node:path") as typeof import("node:path");
 
 export class NodeFiles implements Files {
   constructor(public root: string) {}

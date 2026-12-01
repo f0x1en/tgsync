@@ -48,3 +48,8 @@ export function platform(): Platform {
 
 /** An environment variable; phones have none. */
 export const env = (name: string): string | undefined => (typeof process !== "undefined" ? process.env?.[name] : undefined);
+
+declare global {
+  /** Obsidian's desktop window has Node's require(); phones have none. */
+  interface Window { require?: NodeJS.Require }
+}

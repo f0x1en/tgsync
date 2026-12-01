@@ -18,9 +18,9 @@ export function watchConnection(tg: Watched): void {
 
 /** `p`, or a TransportError once `tg` has been unable to reach Telegram for `ms` in a row. */
 export function whileReachable<T>(tg: object, p: Promise<T>, ms = OFFLINE_MS): Promise<T> {
-  let t: ReturnType<typeof setInterval> | undefined;
+  let t: number | undefined;
   const dead = new Promise<never>((_, no) => {
-    t = setInterval(() => {
+    t = window.setInterval(() => {
       const since = downSince.get(tg);
       if (since != null && Date.now() - since >= ms) {
         no(new OfflineError(`no connection to Telegram for ${Math.round(ms / 1000)}s (network or proxy down?); ` +
@@ -28,5 +28,5 @@ export function whileReachable<T>(tg: object, p: Promise<T>, ms = OFFLINE_MS): P
       }
     }, Math.min(1000, ms));
   });
-  return Promise.race([p, dead]).finally(() => clearInterval(t));
+  return Promise.race([p, dead]).finally(() => window.clearInterval(t));
 }

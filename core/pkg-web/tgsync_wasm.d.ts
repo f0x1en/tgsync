@@ -62,11 +62,11 @@ export class Engine {
      * Plan the next record from the folder listing `disk_json`:
      * `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true}}`.
      * `keep`: unchanged since the last sync (same sha as `synced()`), so no content is needed.
-     * Returns JSON `{"seq", "entries", "done"}` or `null` if there is nothing to send.
+     * Returns JSON `{"seq", "entries", "done"}` or nothing (`undefined` in JS) if there is nothing to send.
      * `disk_json` null: plan the next record from the same listing (after `pushed`), so a push of
      * many records parses the listing once.
      */
-    planPush(disk_json: string | null | undefined, seed: Uint8Array | number[]): any;
+    planPush(disk_json: string | null | undefined, seed: Uint8Array | number[]): string | undefined;
     /**
      * The record is posted: mark its files synced.
      */
