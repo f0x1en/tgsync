@@ -33,9 +33,6 @@ jobs:
       - run: wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
       - run: sed -i '/^\/\* eslint-disable \*\/$/d' pkg-web/*.d.ts # the plugin store rejects blanket eslint-disable
       - run: ls -l pkg pkg-web
-      # core/pkg-web is committed (the plugin store rebuilds main.js without Rust): it must match this build
-      - name: committed core build is current (else scripts/fetch-wasm.sh, then commit core/pkg-web)
-        run: git diff --exit-code --stat pkg-web
       - run: node tgsync-wasm/tests/smoke.mjs "$PWD/pkg/tgsync_wasm.js"
       - uses: actions/upload-artifact@v4
         with:
@@ -43,6 +40,9 @@ jobs:
           path: |
             core/pkg
             core/pkg-web
+      # core/pkg-web is committed (the plugin store rebuilds main.js without Rust): it must match this build
+      - name: committed core build is current (else scripts/fetch-wasm.sh, then commit core/pkg-web)
+        run: git diff --exit-code --stat pkg-web
 
   plugin:
     strategy:
