@@ -20,7 +20,7 @@ Work top to bottom. An item is done only when its check passes in Firefox (deskt
       works, ☰ for the file list. Toasts must not cover the text on phones (seen in e2e shots).
       Not verified on a real phone: the keyboard resize (`interactive-widget=resizes-content` and `100dvh`)
       and installing on iOS; Chromium reports the app installable with no errors.
-- [ ] 5. UX review pass, screen by screen (home, setup, vault, note, each dialog, errors, empty states; desktop
+- [x] 5. UX review pass, screen by screen (home, setup, vault, note, each dialog, errors, empty states; desktop
       and phone, light and dark): clear hierarchy, consistent spacing and wording, feedback for every action,
       nothing that needs explaining. Fix what is found; list the fixes in the commit.
 - [ ] 6. Accessibility and speed pass: keyboard-only use works, focus visible, a 2,000-file vault opens

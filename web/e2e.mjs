@@ -252,9 +252,38 @@ try {
 
   step("history");
   await A.ev(`__btn("History")`);
-  await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Back to here")`, "history rows");
+  await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Go back here")`, "history rows");
   await A.shot("09-history");
   await A.ev(`__btn("Close")`);
+
+  step("tour: every remaining screen, for a look");
+  const dialog = async (button, name, ready = "true") => {
+    await A.ev(`__btn(${JSON.stringify(button)})`);
+    await A.until(`!!document.querySelector("dialog[open]") && (${ready})`, name);
+    await sleep(500);
+    await shots(A, name, true);
+    await A.ev(`__btn("Close")`);
+  };
+  await dialog("Settings", "10-settings");
+  await dialog("History", "09-history", `!document.querySelector("dialog[open]").innerText.includes("Loading")`);
+  await dialog("Members", "06-members", `document.querySelector("dialog[open]").innerText.includes("Invite")`);
+  await dialog("Deleted files", "11-deleted", `!document.querySelector("dialog[open]").innerText.includes("Loading")`);
+  await dialog("Sync log", "12-log");
+  await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".filebar .menu")`, "welcome");
+  await A.ev(`document.querySelector(".filebar .menu summary").click(); true`);
+  await A.shot("13-file-menu");
+  await A.ev(`document.querySelector(".filebar .menu").open = false; true`);
+  await A.ev(`document.querySelector(".filebar .menu summary").click(); __btn("Versions")`);
+  await A.until(`!!document.querySelector("dialog[open]") && !document.querySelector("dialog[open]").innerText.includes("Loading")`, "versions");
+  await shots(A, "14-versions", false);
+  await A.ev(`__btn("Close")`);
+  await A.ev(`__btn("New note")`);
+  await A.until(`!!document.querySelector("dialog[open] input")`, "new note dialog");
+  await shots(A, "15-new-note", true);
+  await A.ev(`__btn("Cancel")`);
+  await A.ev(`__fill("#side input[type=search]", "sprint"); document.querySelector("#side input[type=search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`);
+  await A.until(`document.body.innerText.includes("Results for")`, "search results");
+  await shots(A, "16-search", false);
 
   const bad = logs.filter((l) => !/favicon|downloadable font|Layout was forced|source map/i.test(l));
   for (const l of bad) console.log("  browser", l);

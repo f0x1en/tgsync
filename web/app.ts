@@ -39,6 +39,17 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
 const $ = (id: string) => document.getElementById(id)!;
 const enc = new TextEncoder(), dec = new TextDecoder();
 const when = (s: number) => new Date(s * 1000).toLocaleString();
+/** "just now", "5 min ago", "3 h ago", "yesterday", then the date. */
+function ago(s: number): string {
+  const m = Math.round((Date.now() / 1000 - s) / 60);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 24 * 60) return `${Math.round(m / 60)} h ago`;
+  if (m < 48 * 60) return "yesterday";
+  return new Date(s * 1000).toLocaleDateString();
+}
+/** A time as "5 min ago", the full date and time on hover. */
+const time = (s: number) => h("time", { title: when(s), datetime: new Date(s * 1000).toISOString() }, ago(s));
 const msg = (e: unknown) => (e as Error)?.message || String(e);
 
 /** Long work in the status pill: "Uploading 40 / 300 files". The next state replaces it. */
@@ -76,12 +87,12 @@ function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null)
   });
 }
 
-function ask(title: string, label: string, opts: { type?: string; value?: string; hint?: string } = {}): Promise<string | null> {
+function ask(title: string, label: string, opts: { type?: string; value?: string; hint?: string; ok?: string; placeholder?: string } = {}): Promise<string | null> {
   return modal<string>(title, (body, close) => {
-    const input = h("input", { type: opts.type ?? "text", value: opts.value ?? "", autocomplete: "off", dir: "auto" });
+    const input = h("input", { type: opts.type ?? "text", value: opts.value ?? "", autocomplete: "off", dir: "auto", placeholder: opts.placeholder ?? "" });
     const form = h("form", { onsubmit: (e: Event) => { e.preventDefault(); close(input.value.trim()); } },
       h("label", {}, label, input), opts.hint ? h("p", { class: "hint" }, opts.hint) : null,
-      h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => close(null) }, "Cancel"), h("button", { type: "submit" }, "OK")));
+      h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => close(null) }, "Cancel"), h("button", { type: "submit" }, opts.ok ?? "OK")));
     body.append(form);
     setTimeout(() => input.focus(), 0);
   });
@@ -334,9 +345,9 @@ class App {
   private prompts(): LoginPrompts {
     const need = (v: string | null) => { if (v === null || v === "") throw new Error("Login cancelled."); return v; };
     return {
-      phone: async () => need(await ask("Log in to Telegram", "Phone number, with country code", { hint: "for example +98 912 345 6789", type: "tel" })),
-      code: async (where) => need(await ask("Log in to Telegram", "Login code", { hint: where })),
-      password: async () => need(await ask("Log in to Telegram", "Two-step verification password", { type: "password" })),
+      phone: async () => need(await ask("Log in to Telegram", "Phone number, with country code", { hint: "Telegram sends a login code to this number.", placeholder: "+98 912 345 6789", type: "tel", ok: "Send code" })),
+      code: async (where) => need(await ask("Log in to Telegram", "Login code", { hint: where, ok: "Log in" })),
+      password: async () => need(await ask("Log in to Telegram", "Two-step verification password", { type: "password", ok: "Log in" })),
     };
   }
 
@@ -372,7 +383,6 @@ class App {
         invite, loginFirst,
         go("Join", async () => {
           const w = await this.setup.join(invite.value);
-          if (w) toast("Asked to join. An admin must let you in.");
           await this.render();
           if (!w) await this.sync(true);
         })),
@@ -500,7 +510,7 @@ class App {
     if (!this.host?.cfg()) return;
     allPaths = await this.listFiles();
     const dirs = await this.listDirs();
-    const search = h("input", { type: "search", placeholder: "Search (Enter: inside notes too)", value: this.filter, dir: "auto",
+    const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search file names; Enter searches inside notes", title: "Enter searches inside notes too", value: this.filter, dir: "auto",
       oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; void this.refreshTree().then(() => ($("side").querySelector("input[type=search]") as HTMLInputElement | null)?.focus()); },
       onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") void this.searchContents(this.filter); } });
     const q = this.filter.trim().toLowerCase();
@@ -603,7 +613,7 @@ class App {
     }
     this.open = null;
     this.editor = null;
-    $("view").replaceChildren(h("div", { class: "page" }, h("h1", { dir: "auto" }, `Search: ${query.trim()}`),
+    $("view").replaceChildren(h("div", { class: "page" }, h("h1", { dir: "auto" }, `Results for “${query.trim()}”`),
       hits.length ? h("ul", { class: "list" }, ...hits) : h("p", {}, "Nothing found.")));
   }
 
@@ -806,7 +816,7 @@ class App {
   private folderHere(): string { return this.open ? dirOf(this.open.path) : ""; }
 
   async newNote(): Promise<void> {
-    const name = (await ask("New note", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "", hint: "Use / for folders, for example Projects/Plan" }))?.replace(/^\/+/, "");
+    const name = (await ask("New note", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "", placeholder: "Meeting notes", hint: "A / puts it in a folder: Projects/Plan.", ok: "Create note" }))?.replace(/^\/+/, "");
     if (!name) return;
     const path = /\.\w+$/.test(name) ? name : `${name}.md`;
     if (await this.host!.files.stat(path)) { toast(`${path} already exists.`); return; }
@@ -816,7 +826,7 @@ class App {
   }
 
   async newFolder(): Promise<void> {
-    const name = (await ask("New folder", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "" }))?.replace(/^\/+|\/+$/g, "");
+    const name = (await ask("New folder", "Name", { value: this.folderHere() ? `${this.folderHere()}/` : "", placeholder: "Projects", ok: "Create folder" }))?.replace(/^\/+|\/+$/g, "");
     if (!name) return;
     await this.host!.files.mkdir(name);
     localStorage.setItem(`tgsync-web/open/${this.vault}/${dirOf(name)}`, "1");
@@ -825,7 +835,7 @@ class App {
   }
 
   async rename(path: string): Promise<void> {
-    const to = (await ask("Rename", "New name or path", { value: path }))?.replace(/^\/+|\/+$/g, "");
+    const to = (await ask("Rename", "New name", { value: path, ok: "Rename" }))?.replace(/^\/+|\/+$/g, "");
     if (to && to !== path) await this.movePath(path, to);
   }
 
@@ -1033,7 +1043,9 @@ class App {
         const invite = h("div");
         body.replaceChildren(
           h("ul", { class: "list" }, ...m.members.map((p) => h("li", { class: "row" },
-            h("span", { dir: "auto", class: "grow" }, p.name, p.you ? " (you)" : "", p.owner ? " · owner" : p.admin ? " · admin" : ""),
+            h("span", { class: "grow who" }, h("strong", { dir: "auto" }, p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "")),
+              h("span", { class: "hint", title: "Their check code" }, /\(([0-9a-f]{4}-[0-9a-f]{4})\)$/.exec(p.name)?.[1] ?? ""),
+              p.you ? h("span", { class: "pill" }, "You") : null, p.owner ? h("span", { class: "pill" }, "Owner") : p.admin ? h("span", { class: "pill" }, "Admin") : null),
             m.admin && !p.you && act("Remove", async () => {
               if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new.`, "Remove", true)) await this.setup.remove(p.id);
             }, true),
@@ -1050,8 +1062,10 @@ class App {
           h("p", { class: "hint" }, "Send the invite to a friend, or open it on your phone or another computer. It also works in the Obsidian plugin."),
           h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
             const line = await this.setup.invite();
-            await navigator.clipboard.writeText(line).then(() => toast("Invite copied."), () => {});
-            invite.replaceChildren(h("textarea", { readOnly: true, rows: 3, spellcheck: false }, line));
+            const copied = await navigator.clipboard.writeText(line).then(() => true, () => false);
+            invite.replaceChildren(h("p", { class: "hint" }, copied ? "Copied. Send it to them in a private chat:" : "Copy this and send it to them in a private chat:"),
+              h("textarea", { readOnly: true, rows: 3, spellcheck: false, onfocus: (e: Event) => (e.target as HTMLTextAreaElement).select() }, line));
+            if (copied) toast("Invite copied.");
           }) }, "Copy invite"),
           invite,
         );
@@ -1062,18 +1076,21 @@ class App {
 
   async historyDialog(): Promise<void> {
     await modal<void>("Vault history", (body) => {
-      const prefix = h("input", { placeholder: "Folder or file (empty: the whole vault)", dir: "auto" });
+      let timer = 0;
+      const prefix = h("input", { type: "search", placeholder: "Only this folder or file (empty: the whole vault)", dir: "auto",
+        oninput: () => { clearTimeout(timer); timer = window.setTimeout(() => void load().catch(() => {}), 300); } });
       const list = h("div");
       const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
       const load = async () => {
         list.replaceChildren(h("p", {}, "Loading…"));
         const rows = await this.setup.history(prefix.value);
         list.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
-          h("div", { class: "grow" }, h("div", { dir: "auto" }, `${verb[r.op] ?? r.op} ${r.path}`), h("div", { class: "hint" }, `${when(r.ts)} · ${r.who}${r.copy ? ` · other version: ${r.copy}` : ""}`)),
-          h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.backTo(prefix.value, r.rev, when(r.ts))) }, "Back to here"))) : [h("p", {}, "No changes here yet.")]));
+          h("div", { class: "grow" }, h("div", { dir: "auto" }, h("strong", {}, r.path), " ", h("span", { class: "hint" }, verb[r.op] ?? r.op)),
+            h("div", { class: "hint" }, time(r.ts), ` by ${r.who}${r.copy ? `; the other version is ${r.copy}` : ""}`)),
+          h("button", { class: "quiet small", title: "Put it back as it was right after this change", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.backTo(prefix.value, r.rev, when(r.ts))) }, "Go back here"))) : [h("p", {}, "No changes here yet.")]));
       };
-      body.append(h("p", { class: "hint" }, "Back to here puts the folder (empty: the whole vault) as it was right after that change. Nothing leaves the history."),
-        h("div", { class: "row" }, prefix, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, load) }, "Show")), list);
+      body.append(h("p", { class: "hint" }, "Every change anyone made, newest first. Going back is a new change too: nothing is lost."),
+        prefix, list);
       void load().catch((e) => list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)));
     }, true);
   }
@@ -1097,8 +1114,8 @@ class App {
     await modal<void>("Deleted files", (body) => {
       body.append(h("p", {}, "Loading…"));
       void this.setup.deleted().then((rows) => body.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
-        h("div", { class: "grow" }, h("div", { dir: "auto" }, r.path), h("div", { class: "hint" }, `deleted ${when(r.ts)} · ${r.who}`)),
-        h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        h("div", { class: "grow" }, h("div", { dir: "auto" }, r.path), h("div", { class: "hint" }, "Deleted ", time(r.ts), ` by ${r.who}`)),
+        h("button", { class: "quiet small", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           const item = (e.currentTarget as HTMLElement).closest(".item");
           await this.setup.restore(r.path, r.rev);
           item?.remove();
@@ -1116,12 +1133,12 @@ class App {
       const view = h("div");
       body.append(h("p", {}, "Loading…"));
       void this.setup.versions(path).then((rows) => body.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
-        h("div", { class: "grow" }, `${when(r.ts)} · ${r.who}`),
-        isText(path) && h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        h("div", { class: "grow" }, time(r.ts), h("span", { class: "hint" }, ` by ${r.who}`)),
+        isText(path) && h("button", { class: "ghost small", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           const c = await this.setup.compare(path, r.rev);
           view.replaceChildren(h("h3", {}, `As of ${when(r.ts)}`), h("pre", { class: "old", dir: "auto" }, c.old ?? "(not a text file)"));
         }) }, "Show"),
-        h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        h("button", { class: "quiet small", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           if (!(await confirmBox("Restore", `Put back the version of ${when(r.ts)}? The current one stays in the history.`, "Restore"))) return;
           await this.setup.restore(path, r.rev);
           toast("Restored.");
@@ -1146,18 +1163,19 @@ class App {
       const set = !!this.host?.cfg();
       const cur = localStorage.getItem("tgsync-web/theme") ?? "auto";
       const theme = h("select", { onchange: (e: Event) => { localStorage.setItem("tgsync-web/theme", (e.target as HTMLSelectElement).value); applyTheme(); } },
-        ...["auto", "light", "dark"].map((t) => h("option", { value: t, selected: cur === t }, t)));
+        ...[["auto", "Match the system"], ["light", "Light"], ["dark", "Dark"]].map(([t, name]) => h("option", { value: t, selected: cur === t }, name)));
       const vimKeys = h("input", { type: "checkbox", checked: localStorage.getItem("tgsync-web/vim") === "1", onchange: (e: Event) => {
         localStorage.setItem("tgsync-web/vim", (e.target as HTMLInputElement).checked ? "1" : "0");
         if (this.open && this.editor) void this.saveNow().then(() => this.openFile(this.open!.path, "edit"));
       } });
-      body.append(h("label", { class: "row" }, "Theme", theme),
+      body.append(h("h3", {}, "Appearance and typing"), h("label", { class: "row" }, "Theme", theme),
         h("label", { class: "row" }, vimKeys, "Vim keys in the editor"),
         h("p", { class: "hint" }, "Esc for normal mode, i to type, :w to save and sync."));
       if (!this.host) return;
       const auto = h("input", { type: "checkbox", checked: s.auto, onchange: (e: Event) => { s.auto = (e.target as HTMLInputElement).checked; this.saveSettings(); this.schedule(); } });
       const every = h("input", { type: "number", min: 10, max: 3600, value: String(s.every), onchange: (e: Event) => { s.every = Math.max(10, Number((e.target as HTMLInputElement).value) || 30); this.saveSettings(); this.schedule(); } });
-      body.append(h("label", { class: "row" }, auto, "Sync by itself"), h("label", { class: "row" }, "Look for others' changes every (seconds)", every));
+      body.append(h("h3", {}, "Syncing"), h("label", { class: "row" }, auto, "Sync by itself"),
+        h("label", { class: "row" }, "Check for others' changes every", every, "seconds"));
       if (set) {
         const kinds = Object.entries(CHOICES).map(([k, c]) => h("label", { class: "row" },
           h("input", { type: "checkbox", checked: !s.skip.includes(k), onchange: (e: Event) => {
@@ -1165,22 +1183,23 @@ class App {
           } }), c.name));
         const folders = h("textarea", { rows: 2, placeholder: "Folders not synced here, one per line" });
         folders.value = s.skipFolders;
-        body.append(h("h3", {}, "What syncs in this browser"), ...kinds, folders,
-          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        body.append(h("details", { class: "more" }, h("summary", {}, "Choose what syncs in this browser"), ...kinds, folders,
+          h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
             s.skipFolders = folders.value;
             this.saveSettings();
             await this.host!.exclusive(() => this.host!.files.write(DEVICE_IGNORE_FILE, enc.encode(deviceIgnore(s.skip, s.skipFolders, ".obsidian")), Date.now()));
             toast("Saved.");
             void this.sync(false);
-          }) }, "Save what syncs"));
+          }) }, "Save what syncs")));
         const status = h("pre", { class: "old" }, "…");
         void this.host.use((v) => v.status()).then((st) => {
           status.textContent = `Fingerprint: ${st.fingerprint}\nFiles tracked: ${st.tracked}\nNot uploaded yet: ${st.pending.length}\nMembers: ${st.members.length}${st.problems.length ? `\nProblems: ${st.problems.join("; ")}` : ""}`;
         }, (e) => { status.textContent = msg(e); });
-        body.append(h("h3", {}, "Telegram account"), this.accountBody(), h("h3", {}, "Status"), status,
-          h("h3", {}, "Stop syncing"),
+        body.append(h("h3", {}, "Telegram account"), this.accountBody(),
+          h("details", { class: "more" }, h("summary", {}, "Sync details, for troubleshooting"), status),
+          h("h3", {}, "Leave this vault"),
           h("p", { class: "hint" }, "This browser stops syncing this vault. The files stay here; the group and the other members are not touched."),
-          h("button", { class: "danger", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          h("button", { class: "quiet danger-text", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
             if (!(await confirmBox("Stop syncing", "Stop syncing this vault in this browser?", "Stop syncing", true))) return;
             await this.setup.leave();
             this.open = null;
@@ -1189,9 +1208,9 @@ class App {
             await this.render();
           }) }, "Stop syncing"));
       }
-      body.append(h("h3", {}, "Remove from this browser"),
-        h("p", { class: "hint" }, "Deletes this vault's files from this browser only. Synced files stay in the Telegram group and on other devices. Export first if unsure."),
-        h("button", { class: "danger", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+      body.append(set ? "" : h("h3", {}, "Leave this vault"),
+        h("p", { class: "hint" }, "Removing deletes this vault's files from this browser only. Synced files stay in the Telegram group and on other devices. Download a zip first if unsure."),
+        h("button", { class: "quiet danger-text", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           const name = this.vault!;
           if (!(await confirmBox("Remove vault", `Delete "${name}" and its files from this browser? This cannot be undone here.`, "Delete", true))) return;
           if (set) await this.setup.leave();
