@@ -105,6 +105,8 @@ const IMG_EXT = /\.(png|jpe?g|gif|bmp|svg|webp|avif)$/i;
 const MIME: Record<string, string> = { pdf: "application/pdf", svg: "image/svg+xml", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime" };
 const ext = (p: string) => p.slice(p.lastIndexOf(".") + 1).toLowerCase();
 const isText = (p: string) => TEXT_EXT.test(p);
+/** Drag-and-drop type of a vault path being moved in the file list. */
+const DRAG = "application/x-tgsync-path";
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
@@ -120,6 +122,19 @@ md.use({ renderer: { html: (t: Tokens.HTML | Tokens.Tag) => t.text.replace(/&/g,
 /** Notes and files of the open vault, for [[links]]. */
 let allPaths: string[] = [];
 
+/** A path in a Markdown link: also "(" and ")", which would end the link. */
+const linkEnc = (p: string) => encodeURIComponent(p).replace(/[()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/** "a/b/../c.png" -> "a/c.png" (null if it leaves the vault). */
+function joinPath(dir: string, rel: string): string | null {
+  const out: string[] = [];
+  for (const x of `${dir}/${rel}`.split("/")) {
+    if (!x || x === ".") continue;
+    if (x === "..") { if (!out.length) return null; out.pop(); } else out.push(x);
+  }
+  return out.join("/");
+}
+
 /** `[[name]]` -> the vault path it means (exact path, else the file with that name), or null. */
 function resolveLink(name: string): string | null {
   const n = name.trim();
@@ -131,8 +146,16 @@ function resolveLink(name: string): string | null {
 /** Markdown -> safe DOM: only an allow-list of tags and attributes stays (CSP blocks scripts as well). */
 function renderMarkdown(text: string): HTMLElement {
   const pre = text
-    .replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, (_, t: string) => `![${t}](tgsync:${encodeURIComponent(resolveLink(t) ?? t)})`)
-    .replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t: string, alias?: string) => `[${alias || t}](tgsync:${encodeURIComponent(resolveLink(t) ?? t)})`);
+    // ![[pic.png]], ![[pic.png|200]] (200 px wide); ![[Some note]] is shown as a link to it
+    .replace(/!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t: string, opt?: string) => {
+      const p = resolveLink(t) ?? t;
+      if (!IMG_EXT.test(p)) return `[${t}](tgsync:${linkEnc(p)})`;
+      const w = /^\s*(\d+)(?:x\d+)?\s*$/.exec(opt ?? "")?.[1];
+      return `![${t}](tgsync:${linkEnc(p)}${w ? `#${w}` : ""})`;
+    })
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t: string, alias?: string) => `[${alias || t}](tgsync:${linkEnc(resolveLink(t) ?? t)})`)
+    // Obsidian takes ![](my file.png) with plain spaces; Markdown needs it as ![](<my file.png>)
+    .replace(/(!?\[[^\]\n]*\])\(([^()<>\n"]* [^()<>\n"]*)\)/g, "$1(<$2>)");
   const tpl = document.createElement("template");
   tpl.innerHTML = md.parse(pre, { async: false });
   const walk = (el: Element | DocumentFragment) => {
@@ -477,7 +500,8 @@ class App {
       oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; void this.refreshTree().then(() => ($("side").querySelector("input[type=search]") as HTMLInputElement | null)?.focus()); },
       onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") void this.searchContents(this.filter); } });
     const q = this.filter.trim().toLowerCase();
-    const tree = h("nav", { class: "tree" });
+    const tree = h("nav", { class: "tree", title: "" });
+    this.dropTarget(tree, "");
     if (q) {
       for (const p of allPaths.filter((p) => p.toLowerCase().includes(q))) tree.append(this.fileItem(p, p));
     } else {
@@ -485,7 +509,9 @@ class App {
       const holder = (d: string): HTMLElement => {
         const had = nodes.get(d);
         if (had) return had;
-        const det = h("details", { open: localStorage.getItem(`tgsync-web/open/${this.vault}/${d}`) === "1" }, h("summary", { title: d, dir: "auto" }, baseName(d)));
+        const det = h("details", { open: localStorage.getItem(`tgsync-web/open/${this.vault}/${d}`) === "1" }, h("summary", { title: d, dir: "auto", draggable: true,
+          ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, d); e.dataTransfer!.effectAllowed = "move"; } }, baseName(d)));
+        this.dropTarget(det, d);
         det.addEventListener("toggle", () => localStorage.setItem(`tgsync-web/open/${this.vault}/${d}`, det.open ? "1" : "0"));
         nodes.set(d, det);
         holder(dirOf(d)).append(det);
@@ -512,7 +538,9 @@ class App {
   private fileItem(path: string, label: string): HTMLElement {
     const md = /\.md$/i.test(label);
     const dot = label.lastIndexOf(".");
-    return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", onclick: () => { this.drawer(false); void this.openFile(path); } },
+    return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", draggable: true,
+      ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, path); e.dataTransfer!.effectAllowed = "move"; },
+      onclick: () => { this.drawer(false); void this.openFile(path); } },
       md ? label.slice(0, -3) : dot > 0 ? label.slice(0, dot) : label, !md && dot > 0 ? h("span", { class: "ext" }, label.slice(dot)) : null);
   }
 
@@ -525,19 +553,19 @@ class App {
   }
 
   /** Copy files into the vault; a .zip is unpacked; a folder keeps its inner layout. */
-  async importFiles(list: File[], folder: boolean): Promise<void> {
+  async importFiles(list: File[], folder: boolean, into = ""): Promise<void> {
     const f = this.host!.files;
     const ignored = makeIgnore(); // built-in rules: .git/, .trash/, editor swap files, Obsidian's cache: never synced, so not copied
     const bad = (p: string) => p.split("/").some((x) => x === INTERNAL_DIR || x === ".." || x === "") || ignored(p);
     let n = 0, seen = 0;
     for (const file of list) {
       if (list.length >= 20 && ++seen % 20 === 0) progress(`Importing ${seen} / ${list.length} files`);
-      const rel = folder ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
+      const rel = (into ? `${into}/` : "") + (folder ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name);
       if (!rel || bad(rel)) continue;
       if (!folder && /\.zip$/i.test(file.name)) {
         for (const [p, data] of Object.entries(unzipSync(new Uint8Array(await file.arrayBuffer())))) {
           if (p.endsWith("/") || bad(p)) continue;
-          await f.write(p, data, Date.now()); n++;
+          await f.write(into ? `${into}/${p}` : p, data, Date.now()); n++;
         }
         continue;
       }
@@ -594,7 +622,7 @@ class App {
     return u;
   }
 
-  async openFile(path: string, mode: "edit" | "preview" = this.open?.mode ?? "edit"): Promise<void> {
+  async openFile(path: string, mode: "edit" | "preview" = this.open?.mode ?? (localStorage.getItem("tgsync-web/mode") === "edit" ? "edit" : "preview")): Promise<void> {
     if (this.open?.path !== path) await this.saveNow();
     const st = await this.host!.files.stat(path);
     if (st?.type !== "file") { this.open = null; this.editor = null; this.welcome(); return; }
@@ -604,7 +632,8 @@ class App {
       ...extra,
       menu("⋯", "File: versions, rename, delete", [
         h("button", { onclick: () => void this.versionsDialog(path) }, "Versions"),
-        h("button", { onclick: () => void this.rename(path) }, "Rename or move"),
+        h("button", { onclick: () => void this.rename(path) }, "Rename"),
+        h("button", { onclick: () => void this.moveDialog(path) }, "Move to folder"),
         "-",
         h("button", { class: "danger", onclick: () => void this.remove(path) }, "Delete"),
       ]));
@@ -632,7 +661,7 @@ class App {
       this.saveTimer = window.setTimeout(() => void this.saveNow().then(() => this.edited()), 800);
     });
     this.editor = ed;
-    const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => void this.saveNow().then(() => this.openFile(path, m)) }, m === "edit" ? "Edit" : "Preview")));
+    const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => { localStorage.setItem("tgsync-web/mode", m); void this.saveNow().then(() => this.openFile(path, m)); } }, m === "edit" ? "Edit" : "Preview")));
     let body: HTMLElement = ed;
     if (mode === "preview") {
       body = renderMarkdown(text);
@@ -642,8 +671,13 @@ class App {
         if (href.startsWith("tgsync:")) { e.preventDefault(); void this.openOrMake(decodeURIComponent(href.slice(7))); }
       });
       for (const img of body.querySelectorAll("img")) {
-        const src = img.getAttribute("src") ?? "";
-        const p = src.startsWith("tgsync:") ? decodeURIComponent(src.slice(7)) : /^[a-z]+:/i.test(src) ? null : resolveLink(decodeURIComponent(src)) ?? decodeURIComponent(src);
+        const [src, size] = (img.getAttribute("src") ?? "").split("#");
+        const w = /^\d+$/.test(size ?? "") ? size : /\|(\d+)(?:x\d+)?$/.exec(img.alt)?.[1]; // ![[a.png|200]], ![alt|200](a.png)
+        if (w) img.width = Number(w);
+        const raw = (() => { try { return decodeURIComponent(src); } catch { return src; } })();
+        const near = joinPath(dirOf(path), raw); // a path next to the note first, as Obsidian does
+        const p = src.startsWith("tgsync:") ? raw.slice(7) : /^[a-z]+:/i.test(src) ? null
+          : near && allPaths.includes(near) ? near : resolveLink(raw) ?? raw;
         if (p && allPaths.includes(p)) void this.blobUrl(p).then((u) => { img.src = u; });
         else img.removeAttribute("src"); // no outside images: loading them would tell their site who reads the note
       }
@@ -726,16 +760,58 @@ class App {
   }
 
   async rename(path: string): Promise<void> {
-    const to = (await ask("Rename or move", "New path", { value: path }))?.replace(/^\/+/, "");
-    if (!to || to === path) return;
+    const to = (await ask("Rename", "New name or path", { value: path }))?.replace(/^\/+|\/+$/g, "");
+    if (to && to !== path) await this.movePath(path, to);
+  }
+
+  /** Pick a folder for `path` (a file or a folder) and move it there. */
+  async moveDialog(path: string): Promise<void> {
+    const dirs = ["", ...await this.listDirs()].filter((d) => d !== dirOf(path) && d !== path && !d.startsWith(`${path}/`));
+    const to = await modal<string>(`Move ${baseName(path)} to`, (body, close) => {
+      body.append(h("div", { class: "tree" }, ...dirs.map((d) => h("button", { class: "file", dir: "auto", onclick: () => close(d) }, d || "Top of the vault"))));
+    });
+    if (to !== null) await this.movePath(path, to ? `${to}/${baseName(path)}` : baseName(path));
+  }
+
+  /** Move a file, or a folder with everything in it, to `to`. Other devices see it moved at the next sync. */
+  async movePath(from: string, to: string): Promise<void> {
     const f = this.host!.files;
+    if (to === from) return;
+    if (to.startsWith(`${from}/`)) { toast("A folder cannot go inside itself."); return; }
     if (await f.stat(to)) { toast(`${to} already exists.`); return; }
     await this.saveNow();
-    await f.write(to, await f.read(path), Date.now());
-    await f.remove(path);
-    this.open = null;
+    const st = await f.stat(from);
+    if (!st) return;
+    if (st.type === "file") {
+      await f.write(to, await f.read(from), Date.now());
+      await f.remove(from);
+    } else {
+      const dirs = await this.listDirs(from);
+      await f.mkdir(to);
+      for (const d of dirs) await f.mkdir(to + d.slice(from.length)); // empty folders come along too
+      for (const p of await this.listFiles(from, true)) { await f.write(to + p.slice(from.length), await f.read(p), Date.now()); await f.remove(p); }
+      for (const d of dirs.reverse()) await f.rmdirIfEmpty(d);
+      await f.rmdirIfEmpty(from);
+    }
+    if (dirOf(to)) localStorage.setItem(`tgsync-web/open/${this.vault}/${dirOf(to)}`, "1"); // show where it went
+    if (this.open && (this.open.path === from || this.open.path.startsWith(`${from}/`))) this.open.path = to + this.open.path.slice(from.length);
     this.edited();
-    await this.openFile(to);
+    await this.render();
+  }
+
+  /** `el` takes drops: a file or folder dragged in the list moves into `dir`; files from the computer are imported there. */
+  private dropTarget(el: HTMLElement, dir: string): void {
+    const ours = (e: DragEvent) => e.dataTransfer?.types.includes(DRAG) || e.dataTransfer?.types.includes("Files");
+    el.addEventListener("dragover", (e) => { if (!ours(e)) return; e.preventDefault(); e.stopPropagation(); el.classList.add("drop"); });
+    el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget as Node)) el.classList.remove("drop"); });
+    el.addEventListener("drop", (e) => {
+      if (!ours(e)) return;
+      e.preventDefault(); e.stopPropagation(); el.classList.remove("drop");
+      const from = e.dataTransfer!.getData(DRAG);
+      if (from) { if (dirOf(from) !== dir) void busy(null, () => this.movePath(from, dir ? `${dir}/${baseName(from)}` : baseName(from))); return; }
+      const files = [...e.dataTransfer!.files];
+      if (files.length) void busy(null, () => this.importFiles(files, false, dir));
+    });
   }
 
   async remove(path: string): Promise<void> {

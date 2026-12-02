@@ -106,7 +106,9 @@ label.row input[type="number"], label.row select { width: 8rem; }
 .side-tools { display: flex; gap: .3rem; align-items: center; }
 .side-tools > button { flex: 1; }
 .side-tools .menu > summary { border: 1px solid var(--line); background: var(--sheet); padding: .4rem .7rem; }
-.tree { display: flex; flex-direction: column; }
+.tree { display: flex; flex-direction: column; flex: 1 0 auto; border-radius: 8px; }
+.tree.drop, .tree details.drop > summary { background: color-mix(in srgb, var(--accent) 16%, transparent); outline: 1px dashed var(--accent); }
+.tree [draggable="true"] { -webkit-user-drag: element; }
 .tree details > :not(summary) { margin-inline-start: .85rem; border-inline-start: 1px solid var(--line); padding-inline-start: .3rem; }
 .tree summary { cursor: pointer; padding: .2rem .4rem; border-radius: 6px; font-weight: 600; color: var(--ink); list-style: none; display: flex; gap: .35rem; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tree summary::-webkit-details-marker { display: none; }
