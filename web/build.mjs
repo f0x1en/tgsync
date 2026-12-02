@@ -6,7 +6,7 @@ import { cp, mkdir, rm } from "node:fs/promises";
 const out = "web/dist";
 const test = process.argv.includes("--test");
 await rm(out, { recursive: true, force: true });
-await mkdir(out, { recursive: true });
+await mkdir(`${out}/fonts`, { recursive: true });
 
 await esbuild.build({
   entryPoints: { app: "web/app.ts", ...(test ? { test: "web/test.ts" } : {}) },
@@ -24,7 +24,7 @@ await esbuild.build({
   logOverride: { "empty-import-meta": "silent" },
 });
 
-for (const f of ["index.html", "style.css", "sw.js", "manifest.webmanifest", "icon.svg", ...(test ? ["test.html"] : [])]) {
+for (const f of ["index.html", "style.css", "sw.js", "manifest.webmanifest", "icon.svg", "fonts/Vazirmatn.woff2", "fonts/OFL.txt", ...(test ? ["test.html"] : [])]) {
   await cp(`web/${f}`, `${out}/${f}`);
 }
 console.log(`built ${out}/`);

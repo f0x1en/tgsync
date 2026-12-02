@@ -39,11 +39,26 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const when = (s: number) => new Date(s * 1000).toLocaleString();
 const msg = (e: unknown) => (e as Error)?.message || String(e);
 
+/** Long work in the status pill: "Uploading 40 / 300 files". The next state replaces it. */
+function progress(text: string): void { $("status").textContent = text; $("status").dataset.state = "syncing"; }
+
 function toast(text: string, ms = 5000): void {
   const t = h("div", { class: "toast", role: "status" }, text);
   $("toasts").append(t);
+  while ($("toasts").children.length > 3) $("toasts").firstElementChild!.remove(); // the newest three, not a wall
   setTimeout(() => t.remove(), ms);
 }
+
+/** A small pop-up menu; a choice closes it. "-" is a divider. */
+function menu(label: string, title: string, items: (HTMLElement | "-")[]): HTMLElement {
+  const d = h("details", { class: "menu" }, h("summary", { title, "aria-label": title }, label));
+  d.append(h("div", { class: "menu-list" }, ...items.map((i) => i === "-" ? h("hr") : i)));
+  d.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest(".menu-list button")) d.open = false; });
+  return d;
+}
+document.addEventListener("click", (e) => { // a click elsewhere closes open menus
+  for (const m of document.querySelectorAll<HTMLDetailsElement>("details.menu[open]")) if (!m.contains(e.target as Node)) m.open = false;
+});
 
 /** A dialog; `build` fills it and gets `close(value)`. -> the value (null if dismissed). */
 function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null) => void) => void, wide = false): Promise<T | null> {
@@ -131,6 +146,8 @@ function renderMarkdown(text: string): HTMLElement {
       }
       if (c.tagName === "INPUT" && c.getAttribute("type") !== "checkbox") { c.remove(); continue; }
       if (BLOCKS.has(c.tagName)) c.setAttribute("dir", "auto");
+      // a table's cells carry their own dir, which dir="auto" on the table skips: take its first letter instead
+      if (c.tagName === "TABLE") c.setAttribute("dir", /^[^A-Za-z\u0590-\u08ff]*[\u0590-\u08ff]/.test(c.textContent ?? "") ? "rtl" : "ltr");
       walk(c);
     }
   };
@@ -184,6 +201,7 @@ class App {
     applyTheme();
     void navigator.storage.persist?.(); // ask the browser not to clear the vault when space runs low
     $("status").addEventListener("click", () => this.clickStatus());
+    $("menu").addEventListener("click", () => this.drawer(!document.body.classList.contains("drawer")));
     window.addEventListener("focus", () => this.autoSync());
     window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
     const want = new URLSearchParams(location.search).get("vault") ?? localStorage.getItem(LAST);
@@ -196,24 +214,35 @@ class App {
     await this.closeVault();
     document.title = "tgsync web";
     $("vault-name").textContent = "tgsync web";
-    $("actions").replaceChildren();
+    $("actions").replaceChildren(h("button", { onclick: () => void this.settingsDialog() }, "Settings"));
     $("status").textContent = "";
     $("side").replaceChildren();
     document.body.classList.add("no-side");
+    this.drawer(false);
     const names = await vaultNames();
-    const input = h("input", { placeholder: "for example Team notes", maxlength: 60, dir: "auto" });
+    const input = h("input", { placeholder: names.length ? "Name of a new vault" : "for example Team notes", maxlength: 60, dir: "auto", "aria-label": "Vault name" });
     const make = async () => {
       const n = input.value.trim();
+      if (!n) { input.focus(); return; }
       if (!/^[^/\\:*?"<>|.][^/\\:*?"<>|]{0,59}$/.test(n)) { toast("Use a name without / \\ : * ? \" < > | and not starting with a dot."); return; }
       await this.openVault(n);
     };
-    $("view").replaceChildren(h("div", { class: "page" },
-      h("h1", {}, "Your vaults"),
-      DEMO ? h("p", { class: "card" }, "Demo mode: groups live in this browser, not on Telegram. Open a second tab to play a second person (Advanced → Account name).") : null,
-      h("p", { class: "hint" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group. Telegram stores only encrypted data."),
-      names.length ? h("ul", { class: "list" }, ...names.map((n) => h("li", {}, h("button", { class: "link", onclick: () => this.openVault(n) }, n)))) : h("p", {}, "No vaults in this browser yet."),
-      h("form", { class: "row", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "New vault")),
+    $("view").replaceChildren(h("div", { class: "page home" },
+      h("h1", {}, names.length ? "Your vaults" : "Notes you share through Telegram"),
+      h("p", { class: "lead" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group with your friends."),
+      DEMO ? h("p", { class: "note" }, "Demo mode: groups live in this browser, not on Telegram. To play a second person, open a second tab and pick “Use another account” on the vault's setup page.") : null,
+      names.length ? h("ul", { class: "vaults" }, ...names.map((n) => h("li", {},
+        h("button", { onclick: () => this.openVault(n) }, h("span", { dir: "auto" }, n), h("span", { class: "open" }, "Open"))))) : null,
+      h("form", { class: "new-vault", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "New vault")),
     ));
+    if (!names.length) input.focus();
+  }
+
+  /** Phones: the files and the vault menu slide over the page. */
+  drawer(open: boolean): void {
+    document.body.classList.toggle("drawer", open);
+    $("menu").setAttribute("aria-expanded", String(open));
+    $("menu").textContent = open ? "✕" : "☰";
   }
 
   async openVault(name: string): Promise<void> {
@@ -225,7 +254,7 @@ class App {
     this.host = new VaultHost(name);
     await this.host.load();
     this.host.onNews(() => this.autoSync());
-    this.host.progress = (verb, done, total) => { if (total >= 20) $("status").textContent = `↻ ${verb} ${done} / ${total} files`; };
+    this.host.progress = (verb, done, total) => { if (total >= 20) progress(`${verb} ${done} / ${total} files`); };
     this.setup = new VaultSetup(name, this.host, () => this.settings.account);
     $("vault-name").textContent = name;
     document.title = `${name} · tgsync web`;
@@ -261,15 +290,16 @@ class App {
 
   private renderActions(): void {
     const set = !!this.host?.cfg();
-    const b = (text: string, fn: () => void, title = text) => h("button", { class: "ghost", title, onclick: fn }, text);
+    const b = (text: string, fn: () => void, title = text, extra: Node | null = null) => h("button", { title, onclick: () => { this.drawer(false); fn(); } }, text, extra);
+    const n = this.pending.length;
     $("actions").replaceChildren(
-      ...[set && b("Sync", () => void this.sync(true), "Sync now"),
-        set && b("Members", () => void this.membersDialog()),
+      ...[set && b("Sync now", () => void this.sync(true), "Upload your changes and get everyone else's"),
+        set && b("Members", () => void this.membersDialog(), n ? `${n} waiting to join` : "Members and invites", n ? h("span", { class: "badge" }, String(n)) : null),
         set && b("History", () => void this.historyDialog(), "Vault history: go back to an earlier point"),
-        set && b("Deleted", () => void this.deletedDialog(), "Deleted files"),
-        b("Log", () => void this.logDialog(), "Sync log"),
+        set && b("Deleted files", () => void this.deletedDialog()),
+        b("Sync log", () => void this.logDialog()),
         b("Settings", () => void this.settingsDialog()),
-        b("Vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x),
+        b("All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x),
     );
   }
 
@@ -302,80 +332,93 @@ class App {
     }
     this.show("not set up");
     const loggedIn = this.setup.loggedIn();
-    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite a member sent you", spellcheck: false });
+    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite here", spellcheck: false, "aria-label": "Invite" });
     const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
     const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
     const files = await this.listFiles();
-    const needLogin = loggedIn ? null : h("p", { class: "hint" }, "Log in to Telegram first (above).");
+    const loginFirst = loggedIn ? null : h("p", { class: "hint" }, "Log in to Telegram first (step 1).");
+    const go = (text: string, fn: () => Promise<void>) => h("div", { class: "row end" },
+      h("button", { disabled: !loggedIn, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, fn) }, text));
+    const panels = {
+      join: h("div", { class: "panel" },
+        h("p", { class: "hint" }, "A member sends you an invite. Paste it and ask to join; one of the vault's admins then lets you in."),
+        invite, loginFirst,
+        go("Join", async () => {
+          const w = await this.setup.join(invite.value);
+          if (w) toast("Asked to join. An admin must let you in.");
+          await this.render();
+          if (!w) await this.sync(true);
+        })),
+      host: h("div", { class: "panel" },
+        h("p", { class: "hint" }, "You become the vault's owner: it gets its own private Telegram group, and you decide who joins."),
+        !DEMO && this.setup.needsApiKey() ? h("div", {},
+          h("label", {}, "Your Telegram API key", h("div", { class: "row" }, apiId, apiHash)),
+          h("p", { class: "hint" }, "Needed once in this browser, before you log in. Get it at my.telegram.org: API development tools, create an app (any name).")) : null,
+        h("p", { class: "hint" }, files.length ? `${files.length} files in this vault will be uploaded.` : "The vault is empty. Bring in notes now, or later from the files menu."),
+        h("div", { class: "tools-line" },
+          h("button", { class: "quiet", onclick: () => this.pickFiles(true) }, "Import a folder"),
+          h("button", { class: "quiet", onclick: () => this.pickFiles(false) }, "Import files")),
+        loginFirst,
+        go("Start vault", async () => {
+          await this.setup.create();
+          toast("Vault started. Invite people from Members.");
+          await this.render();
+          await this.sync(true);
+        })),
+    };
+    let mode: keyof typeof panels = localStorage.getItem("tgsync-web/setup-mode") === "host" ? "host" : "join";
+    const holder = h("div", {}, panels[mode]);
+    const tabs = (["join", "host"] as const).map((m) => h("button", { role: "tab", "aria-selected": String(m === mode), class: m === mode ? "on" : "",
+      onclick: () => {
+        mode = m;
+        localStorage.setItem("tgsync-web/setup-mode", m);
+        tabs.forEach((t, i) => { const on = (["join", "host"] as const)[i] === m; t.className = on ? "on" : ""; t.setAttribute("aria-selected", String(on)); });
+        holder.replaceChildren(panels[m]);
+      } }, m === "join" ? "Join a friend's vault" : "Host a new one"));
     $("view").replaceChildren(h("div", { class: "page" },
-      h("h1", {}, this.vault ?? ""),
-      h("p", { class: "hint" }, "This vault is not syncing yet. Log in to Telegram, then join a friend's vault or host your own."),
-      this.accountCard(() => ({ invite: invite.value, apiId: apiId.value, apiHash: apiHash.value })),
-      h("div", { class: "choices" },
-        h("section", { class: "card" },
-          h("h2", {}, "Join a vault"),
-          h("p", { class: "hint" }, "A member sends you an invite. After you join, one of the vault's admins lets you in."),
-          invite,
-          needLogin,
-          h("div", { class: "row end" }, h("button", {
-            disabled: !loggedIn,
-            onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-              const w = await this.setup.join(invite.value);
-              if (w) toast("Asked to join. An admin must let you in.");
-              await this.render();
-              if (!w) await this.sync(true);
-            }),
-          }, "Join"))),
-        h("section", { class: "card" },
-          h("h2", {}, "Host a vault"),
-          h("p", { class: "hint" }, "You become the vault's owner: it gets its own private Telegram group, and you decide who joins."),
-          !DEMO && this.setup.needsApiKey() ? h("div", {},
-            h("p", { class: "hint" }, "Hosting needs your own Telegram API key, once: my.telegram.org, API development tools, create an app (any name). Enter it here, then log in above."),
-            h("div", { class: "row" }, apiId, apiHash)) : null,
-          h("p", { class: "hint" }, files.length ? `${files.length} files in this vault will be uploaded.` : "The vault is empty. You can add files first:"),
-          this.importButtons(),
-          needLogin,
-          h("div", { class: "row end" }, h("button", {
-            disabled: !loggedIn,
-            onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-              await this.setup.create();
-              toast("Vault started. Invite people from Members, Copy invite.");
-              await this.render();
-              await this.sync(true);
-            }),
-          }, "Start vault")))),
+      h("h1", { dir: "auto" }, this.vault ?? ""),
+      h("p", { class: "hint" }, "This vault is not syncing yet. Two steps:"),
+      h("div", { class: "steps" },
+        h("section", { class: `step ${loggedIn ? "done" : "now"}` },
+          h("h2", {}, "Log in to Telegram"),
+          this.accountBody(() => ({ invite: invite.value, apiId: apiId.value, apiHash: apiHash.value }))),
+        h("section", { class: `step${loggedIn ? " now" : ""}` },
+          h("h2", {}, "Join a vault, or host one"),
+          h("div", { class: "seg", role: "tablist" }, ...tabs),
+          holder)),
     ));
   }
 
   /** Who is logged in to Telegram here, with Log in / Log out. `keys`: where a first login finds its API
    *  key (the invite pasted under Join, or the host's own key). */
-  private accountCard(keys: () => { invite: string; apiId: string; apiHash: string } = () => ({ invite: "", apiId: "", apiHash: "" })): HTMLElement {
-    const card = h("section", { class: "card account" }, h("h2", {}, "Telegram account"));
+  private accountBody(keys: () => { invite: string; apiId: string; apiHash: string } = () => ({ invite: "", apiId: "", apiHash: "" })): HTMLElement {
+    const box = h("div", { class: "account" });
     const profile = this.setup.profile();
     const account = h("input", { value: this.settings.account, placeholder: "for example work", onchange: (e: Event) => {
       this.settings.account = (e.target as HTMLInputElement).value.trim(); this.saveSettings(); void this.render();
     } });
-    const other = h("details", {}, h("summary", {}, "Use another account"),
+    const other = h("details", { class: "more" }, h("summary", {}, "Use another account"),
       h("label", {}, "Account name. Each name keeps its own Telegram login in this browser; empty is the usual one.", account));
-    if (DEMO) { card.append(h("p", { class: "hint" }, "Demo mode: no Telegram login. Groups live in this browser; use another account name to play a second person."), other); return card; }
+    if (DEMO) { box.append(h("p", { class: "hint" }, "Demo mode: no Telegram login. Groups live in this browser; use another account name to play a second person."), other); return box; }
     if (this.setup.loggedIn()) {
-      card.append(h("div", { class: "row" },
+      box.append(h("div", { class: "row" },
         h("span", { class: "grow", dir: "auto" }, `Logged in as ${localStorage.getItem(meKey(profile)) ?? "your Telegram account"}`),
-        h("button", { class: "ghost", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           if (!(await confirmBox("Log out", "Log out of Telegram in this browser? Syncing stops until you log in again.", "Log out"))) return;
           await this.logOut();
           await this.render();
         }) }, "Log out")), other);
-      return card;
+      return box;
     }
-    card.append(
-      h("p", { class: "hint" }, "You log in with your phone number and the code Telegram sends you. Your login stays in this browser only."),
+    box.append(
+      h("p", { class: "hint" }, "With your phone number and the code Telegram sends you. The login stays in this browser only."),
+      this.setup.needsApiKey() ? h("p", { class: "hint" }, "First time in this browser: joining? Paste the invite in step 2 first, it brings the key Telegram needs. Hosting? Enter your API key in step 2 first.") : "",
       h("div", { class: "row" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
         await this.logIn(keys());
         toast("Logged in.");
         await this.render();
       }) }, "Log in")), other);
-    return card;
+    return box;
   }
 
   private async logIn(k: { invite: string; apiId: string; apiHash: string }): Promise<void> {
@@ -451,29 +494,34 @@ class App {
       for (const d of dirs) holder(d);
       for (const p of allPaths) holder(dirOf(p)).append(this.fileItem(p, baseName(p)));
     }
+    if (!allPaths.length && !dirs.length && !q) tree.append(h("p", { class: "empty-tree" }, "No notes yet."));
+    if (q && !tree.children.length) tree.append(h("p", { class: "empty-tree" }, "No file names match. Press Enter to search inside notes."));
     $("side").replaceChildren(search,
-      h("div", { class: "row tools" },
-        h("button", { class: "ghost", title: "New note", onclick: () => void this.newNote() }, "+ Note"),
-        h("button", { class: "ghost", title: "New folder", onclick: () => void this.newFolder() }, "+ Folder"),
-        h("button", { class: "ghost", title: "Download the whole vault as a zip file", onclick: () => void busy(null, () => this.exportZip()) }, "Export")),
-      tree, this.importButtons());
+      h("div", { class: "side-tools" },
+        h("button", { class: "quiet", onclick: () => void this.newNote() }, "New note"),
+        menu("⋯", "More: folders, import, export", [
+          h("button", { onclick: () => void this.newFolder() }, "New folder"),
+          "-",
+          h("button", { title: "An Obsidian vault, say", onclick: () => this.pickFiles(true) }, "Import a folder"),
+          h("button", { title: "A .zip is unpacked", onclick: () => this.pickFiles(false) }, "Import files"),
+          h("button", { onclick: () => void busy(null, () => this.exportZip()) }, "Download as zip"),
+        ])),
+      tree);
   }
 
   private fileItem(path: string, label: string): HTMLElement {
-    return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", onclick: () => void this.openFile(path) },
-      label.replace(/\.md$/, ""));
+    const md = /\.md$/i.test(label);
+    const dot = label.lastIndexOf(".");
+    return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", onclick: () => { this.drawer(false); void this.openFile(path); } },
+      md ? label.slice(0, -3) : dot > 0 ? label.slice(0, dot) : label, !md && dot > 0 ? h("span", { class: "ext" }, label.slice(dot)) : null);
   }
 
-  private importButtons(): HTMLElement {
-    const pick = (folder: boolean) => {
-      const i = h("input", { type: "file", multiple: true });
-      if (folder) i.webkitdirectory = true;
-      i.addEventListener("change", () => void busy(null, () => this.importFiles([...(i.files ?? [])], folder)));
-      i.click();
-    };
-    return h("div", { class: "row tools" },
-      h("button", { class: "ghost", title: "Add files to the vault (a .zip is unpacked)", onclick: () => pick(false) }, "Import files"),
-      h("button", { class: "ghost", title: "Add a folder (an Obsidian vault, say)", onclick: () => pick(true) }, "Import folder"));
+  /** Ask the browser for files, or a whole folder, and copy them into the vault. */
+  private pickFiles(folder: boolean): void {
+    const i = h("input", { type: "file", multiple: true });
+    if (folder) i.webkitdirectory = true;
+    i.addEventListener("change", () => void busy(null, () => this.importFiles([...(i.files ?? [])], folder)));
+    i.click();
   }
 
   /** Copy files into the vault; a .zip is unpacked; a folder keeps its inner layout. */
@@ -483,7 +531,7 @@ class App {
     const bad = (p: string) => p.split("/").some((x) => x === INTERNAL_DIR || x === ".." || x === "") || ignored(p);
     let n = 0, seen = 0;
     for (const file of list) {
-      if (list.length >= 20 && ++seen % 20 === 0) $("status").textContent = `↻ Importing ${seen} / ${list.length} files`;
+      if (list.length >= 20 && ++seen % 20 === 0) progress(`Importing ${seen} / ${list.length} files`);
       const rel = folder ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
       if (!rel || bad(rel)) continue;
       if (!folder && /\.zip$/i.test(file.name)) {
@@ -529,9 +577,12 @@ class App {
 
   private welcome(): void {
     $("view").replaceChildren(h("div", { class: "page" },
-      h("h1", {}, this.vault ?? ""),
-      h("p", { class: "hint" }, allPaths.length ? "Pick a note on the left, or make a new one." : "The vault is empty. Make a note, or import files."),
-      h("button", { onclick: () => void this.newNote() }, "New note")));
+      h("h1", { dir: "auto" }, this.vault ?? ""),
+      h("p", { class: "hint" }, allPaths.length ? `${allPaths.length} files. Open one from the list, or start a new note.` : "The vault is empty. Write the first note, or bring in notes you already have."),
+      h("div", { class: "tools-line" },
+        h("button", { onclick: () => void this.newNote() }, "New note"),
+        !allPaths.length && h("button", { class: "quiet", onclick: () => this.pickFiles(true) }, "Import a folder"),
+        h("button", { class: "quiet", onclick: () => void this.membersDialog() }, "Invite people"))));
   }
 
   private freeBlobs(): void { for (const u of this.blobs) URL.revokeObjectURL(u); this.blobs = []; }
@@ -549,10 +600,14 @@ class App {
     if (st?.type !== "file") { this.open = null; this.editor = null; this.welcome(); return; }
     this.freeBlobs();
     const bar = (extra: Kids) => h("div", { class: "filebar" },
-      h("span", { class: "path", dir: "auto", title: path }, path), ...extra,
-      h("button", { class: "ghost", onclick: () => void this.versionsDialog(path) }, "Versions"),
-      h("button", { class: "ghost", onclick: () => void this.rename(path) }, "Rename"),
-      h("button", { class: "ghost", onclick: () => void this.remove(path) }, "Delete"));
+      h("span", { class: "crumbs", dir: "auto", title: path }, dirOf(path) ? `${dirOf(path).replaceAll("/", " / ")} / ` : "", h("strong", {}, baseName(path).replace(/\.md$/i, ""))),
+      ...extra,
+      menu("⋯", "File: versions, rename, delete", [
+        h("button", { onclick: () => void this.versionsDialog(path) }, "Versions"),
+        h("button", { onclick: () => void this.rename(path) }, "Rename or move"),
+        "-",
+        h("button", { class: "danger", onclick: () => void this.remove(path) }, "Delete"),
+      ]));
     if (!isText(path)) {
       this.open = { path, base: "", dirty: false, mode };
       this.editor = null;
@@ -577,7 +632,7 @@ class App {
       this.saveTimer = window.setTimeout(() => void this.saveNow().then(() => this.edited()), 800);
     });
     this.editor = ed;
-    const tabs = (["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "tab on" : "tab", onclick: () => void this.saveNow().then(() => this.openFile(path, m)) }, m === "edit" ? "Edit" : "Preview"));
+    const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => void this.saveNow().then(() => this.openFile(path, m)) }, m === "edit" ? "Edit" : "Preview")));
     let body: HTMLElement = ed;
     if (mode === "preview") {
       body = renderMarkdown(text);
@@ -593,7 +648,7 @@ class App {
         else img.removeAttribute("src"); // no outside images: loading them would tell their site who reads the note
       }
     }
-    $("view").replaceChildren(bar(tabs), body);
+    $("view").replaceChildren(bar([tabs]), body);
     if (mode === "edit") ed.focus();
     void this.refreshTree();
   }
@@ -723,12 +778,13 @@ class App {
   show(state: State): void {
     this.state = state;
     const text: Record<State, string> = {
-      synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused", "not set up": "Not syncing yet",
-      waiting: "Waiting to be let in", error: "⚠ Sync problem", busy: "Syncing in another tab",
+      synced: "Synced", syncing: "Syncing…", offline: "Offline", paused: "Sync paused", "not set up": "Not syncing yet",
+      waiting: "Waiting to be let in", error: "Sync problem", busy: "Open in another tab",
     };
     const n = this.pending.length;
     const s = $("status");
-    s.textContent = text[state] + (n ? ` · ${n} waiting to join` : "");
+    if (n !== Number(s.dataset.pending ?? 0) && this.host) { s.dataset.pending = String(n); this.renderActions(); }
+    s.textContent = text[state];
     s.title = state === "error" || state === "offline" ? this.lastError : "Click to sync now";
     s.dataset.state = state;
   }
@@ -974,7 +1030,7 @@ class App {
         void this.host.use((v) => v.status()).then((st) => {
           status.textContent = `Fingerprint: ${st.fingerprint}\nFiles tracked: ${st.tracked}\nNot uploaded yet: ${st.pending.length}\nMembers: ${st.members.length}${st.problems.length ? `\nProblems: ${st.problems.join("; ")}` : ""}`;
         }, (e) => { status.textContent = msg(e); });
-        body.append(this.accountCard(), h("h3", {}, "Status"), status,
+        body.append(h("h3", {}, "Telegram account"), this.accountBody(), h("h3", {}, "Status"), status,
           h("h3", {}, "Stop syncing"),
           h("p", { class: "hint" }, "This browser stops syncing this vault. The files stay here; the group and the other members are not touched."),
           h("button", { class: "danger", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {

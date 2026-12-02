@@ -5,23 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src blob:; connect-src 'self' wss://*.web.telegram.org; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#1f1f1f">
+<meta name="theme-color" content="#edede9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141518" media="(prefers-color-scheme: dark)">
 <title>tgsync web</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
-<body>
-<header id="bar">
-  <strong id="vault-name">tgsync web</strong>
-  <button id="status" class="ghost" type="button"></button>
-  <nav id="actions"></nav>
-</header>
-<div id="main">
+<body class="no-side">
+<div id="rail">
+  <header id="bar">
+    <button id="menu" class="icon" type="button" aria-label="Files and vault menu" aria-expanded="false">☰</button>
+    <strong id="vault-name" dir="auto">tgsync web</strong>
+    <button id="status" type="button"></button>
+  </header>
   <aside id="side"></aside>
-  <main id="view"><div class="page"><p class="hint">Loading…</p></div></main>
+  <nav id="actions" aria-label="Vault"></nav>
 </div>
+<main id="view"><div class="page"><p class="hint">Loading…</p></div></main>
 <div id="toasts" aria-live="polite"></div>
 </body>
 </html>
