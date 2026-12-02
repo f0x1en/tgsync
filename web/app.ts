@@ -168,6 +168,7 @@ function renderMarkdown(text: string): HTMLElement {
         else if (/^https?:/i.test(href)) { c.setAttribute("target", "_blank"); c.setAttribute("rel", "noopener noreferrer"); }
       }
       if (c.tagName === "INPUT" && c.getAttribute("type") !== "checkbox") { c.remove(); continue; }
+      if (c.tagName === "IMG") { c.setAttribute("data-src", c.getAttribute("src") ?? ""); c.removeAttribute("src"); } // loaded only from the vault, below
       if (BLOCKS.has(c.tagName)) c.setAttribute("dir", "auto");
       // a table's cells carry their own dir, which dir="auto" on the table skips: take its first letter instead
       if (c.tagName === "TABLE") c.setAttribute("dir", /^[^A-Za-z\u0590-\u08ff]*[\u0590-\u08ff]/.test(c.textContent ?? "") ? "rtl" : "ltr");
@@ -671,7 +672,7 @@ class App {
         if (href.startsWith("tgsync:")) { e.preventDefault(); void this.openOrMake(decodeURIComponent(href.slice(7))); }
       });
       for (const img of body.querySelectorAll("img")) {
-        const [src, size] = (img.getAttribute("src") ?? "").split("#");
+        const [src, size] = (img.dataset.src ?? "").split("#");
         const w = /^\d+$/.test(size ?? "") ? size : /\|(\d+)(?:x\d+)?$/.exec(img.alt)?.[1]; // ![[a.png|200]], ![alt|200](a.png)
         if (w) img.width = Number(w);
         const raw = (() => { try { return decodeURIComponent(src); } catch { return src; } })();

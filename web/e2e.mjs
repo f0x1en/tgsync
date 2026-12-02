@@ -1,0 +1,220 @@
+// End-to-end check of tgsync web in headless Firefox (WebDriver BiDi), demo mode: no Telegram needed.
+// Two people in two tabs: alice starts a vault with notes and a picture, invites bob, lets him in; both
+// edit one note at once and both edits survive; a file moved by alice arrives moved at bob's.
+// Screenshots (desktop and phone, light and dark) go to web/dist-shots/ for a look.
+//   npm run web && node web/e2e.mjs
+import { createServer } from "node:http";
+import { readFile, writeFile, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+
+const DIST = "web/dist", SHOTS = "web/dist-shots", PORT = 9336;
+await rm(SHOTS, { recursive: true, force: true });
+await mkdir(SHOTS, { recursive: true });
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
+const server = createServer(async (req, res) => {
+  const p = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
+  try { const d = await readFile(join(DIST, p)); res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream" }); res.end(d); }
+  catch { res.writeHead(404); res.end(); }
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const URL0 = `http://localhost:${server.address().port}/?demo`;
+
+const profile = await mkdtemp(join(tmpdir(), "tgsync-e2e-"));
+const ff = spawn("firefox", ["--headless", "--no-remote", "--profile", profile, "--remote-debugging-port", String(PORT)], { stdio: "ignore" });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let ws;
+for (let i = 0; i < 80 && !ws; i++) {
+  await sleep(250);
+  try { const w = new WebSocket(`ws://127.0.0.1:${PORT}/session`); await new Promise((ok, no) => { w.onopen = ok; w.onerror = no; }); ws = w; } catch { /* not up yet */ }
+}
+if (!ws) { console.log("E2E FAILED: Firefox did not start"); process.exit(1); }
+let n = 0; const wait = new Map(); const logs = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); }
+  if (m.method === "log.entryAdded" && ["error", "warn"].includes(m.params.level)) logs.push(`${m.params.level}: ${m.params.text}`);
+};
+const send = (method, params = {}) => new Promise((r) => { const id = ++n; wait.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+
+// In-page helpers. Note text goes through __text/__type so the editor can change without touching the steps.
+const HELP = `
+window.__btn = (t) => { const b = [...document.querySelectorAll("dialog[open] button, button")].reverse().find((b) => (b.textContent.trim() === t || b.textContent.trim() === t + (b.querySelector(".badge")?.textContent ?? "") || b.getAttribute("aria-label") === t) && !b.disabled && b.offsetParent !== null); if (!b) throw new Error("no button " + t); b.click(); return true; };
+window.__fill = (sel, v) => { const e = document.querySelector(sel); if (!e) throw new Error("no " + sel); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return true; };
+window.__file = (p) => { const b = [...document.querySelectorAll(".file")].find((b) => b.title === p); if (!b) throw new Error("no file " + p); b.click(); return true; };
+window.__text = () => { const e = document.querySelector(".editor"); if (!e) throw new Error("no editor"); return e.cmView ? e.cmView.state.doc.toString() : e.value; };
+window.__type = (f) => { const e = document.querySelector(".editor"); if (e.cmView) { const v = e.cmView; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: f(v.state.doc.toString()) } }); } else { e.value = f(e.value); e.dispatchEvent(new Event("input", { bubbles: true })); } return true; };
+window.__drop = (sel, path) => { const el = typeof sel === "string" ? document.querySelector(sel) : sel; const dt = new DataTransfer(); dt.setData("application/x-tgsync-path", path); el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt })); return true; };
+window.__folder = (name) => [...document.querySelectorAll(".tree details")].find((d) => d.querySelector("summary").textContent === name);
+window.__pick = async (tree) => {
+  const c = document.createElement("canvas"); c.width = 120; c.height = 80; const g = c.getContext("2d"); g.fillStyle = "#2f4a7a"; g.fillRect(0, 0, 120, 80); g.fillStyle = "#fff"; g.fillRect(20, 20, 80, 40);
+  const png = await new Promise((r) => c.toBlob(r, "image/png"));
+  HTMLInputElement.prototype.click = function () {
+    const files = Object.entries(tree).map(([p, t]) => { const f = new File([t === "PNG" ? png : t], p.split("/").pop()); Object.defineProperty(f, "webkitRelativePath", { value: "Vault/" + p }); return f; });
+    Object.defineProperty(this, "files", { value: files, configurable: true });
+    this.dispatchEvent(new Event("change"));
+  };
+  return true;
+};`;
+
+async function tab(name, first) {
+  const ctx = first ? (await send("browsingContext.getTree")).result.contexts[0].context : (await send("browsingContext.create", { type: "tab" })).result.context;
+  const raw = async (expression) => {
+    const r = await send("script.evaluate", { expression, target: { context: ctx }, awaitPromise: true, resultOwnership: "none" });
+    if (r.error) throw new Error(`${name}: ${r.message ?? r.error}`);
+    if (r.result.type === "exception") throw new Error(`${name}: ${expression.slice(0, 80)}: ${r.result.exceptionDetails.text}`);
+    return r.result.result?.value;
+  };
+  const ev = async (e) => { await raw(HELP); return raw(e); };
+  const until = async (expr, what, ms = 20000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      try { if (await ev(expr)) return; } catch { /* loading */ }
+      if (Date.now() > end) throw new Error(`${name}: timed out waiting for ${what}\nPAGE: ${(await ev("document.body.innerText").catch(() => "")).slice(0, 600)}`);
+      await sleep(250);
+    }
+  };
+  const size = (w, h) => send("browsingContext.setViewport", { context: ctx, viewport: { width: w, height: h } });
+  return {
+    ev, until, size,
+    go: async (url) => { await send("browsingContext.navigate", { context: ctx, url, wait: "complete" }); await until("!!document.getElementById('status')", "page"); },
+    synced: (what) => until(`document.getElementById("status").textContent === "Synced"`, what, 30000),
+    shot: async (file) => { await sleep(400); const r = await send("browsingContext.captureScreenshot", { context: ctx }); await writeFile(join(SHOTS, `${file}.png`), Buffer.from(r.result.data, "base64")); },
+    theme: (t) => ev(`(t => t ? document.documentElement.dataset.theme = t : delete document.documentElement.dataset.theme)(${JSON.stringify(t)}); true`),
+  };
+}
+
+/** Desktop light, desktop dark, phone light, phone dark. */
+async function shots(T, name, phone = true) {
+  await T.shot(`${name}`);
+  await T.theme("dark"); await T.shot(`${name}-dark`);
+  if (phone) {
+    await T.size(390, 844); await T.shot(`${name}-phone-dark`);
+    await T.theme("light"); await T.shot(`${name}-phone`);
+    await T.size(1280, 800);
+  }
+  await T.theme(null);
+}
+
+const step = (s) => console.log("-", s);
+try {
+  await send("session.new", { capabilities: {} });
+  await send("session.subscribe", { events: ["log.entryAdded"] });
+  const A = await tab("alice", true), B = await tab("bob", false);
+  await A.size(1280, 800); await B.size(1280, 800);
+
+  step("alice: home, new vault, setup");
+  await A.go(URL0);
+  await A.until(`!!document.querySelector("#view form input")`, "home");
+  await shots(A, "01-home");
+  await A.ev(`__fill("#view form input", "Team"); document.querySelector("#view form").requestSubmit(); true`);
+  await A.until(`document.body.innerText.includes("Two steps")`, "setup");
+  await A.ev(`__fill("details.more input", "alice")`);
+  await A.until(`document.body.innerText.includes("Two steps")`, "setup again");
+  await shots(A, "02-setup");
+
+  step("alice: import notes and a picture, start the vault");
+  await A.ev(`__pick(${JSON.stringify({
+    "Welcome.md": "# Welcome\n\nThis vault syncs through a private Telegram group.\n\n![[cover.png|240]]\n\n- [x] Make the vault\n- [ ] Invite the team\n\nSee [[Plans/Sprint]] and [[Ideas]].\n",
+    "Plans/Sprint.md": "# برنامه اسپرینت\n\nاین هفته نمودارهای **use case** را تمام می‌کنیم.\n\n| کار | مسئول |\n|---|---|\n| نمودار کلاس | مسعود |\n| requirements | آرش |\n\nThis week: finish the diagrams.\n",
+    "Ideas.md": "# Ideas\n\n1. Offline first\n2. Search inside notes\n",
+    "Daily/2026-12-01.md": "# Monday\n",
+    "attachments/cover.png": "PNG" })})`);
+  await A.ev(`__btn("Host a new one"); __btn("Import a folder")`);
+  await A.until(`document.body.innerText.includes("files in this vault will be uploaded")`, "import");
+  await A.ev(`__btn("Start vault")`);
+  await A.synced("alice synced");
+
+  step("alice: the note shows its picture");
+  await A.ev(`__file("Welcome.md")`);
+  await A.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "picture shown");
+  await shots(A, "03-note");
+  await A.ev(`__file("Plans/Sprint.md")`);
+  await A.until(`document.body.innerText.includes("اسپرینت")`, "persian note");
+  await shots(A, "04-persian", false);
+  await A.size(390, 844);
+  await A.ev(`document.getElementById("menu").click(); true`);
+  await A.shot("05-drawer-phone");
+  await A.ev(`document.getElementById("menu").click(); true`);
+  await A.size(1280, 800);
+
+  step("alice: copy the invite");
+  await A.ev(`__btn("Members")`);
+  await A.until(`!!document.querySelector("dialog[open]") && document.querySelector("dialog[open]").innerText.includes("Copy invite")`, "members");
+  await A.ev(`__btn("Copy invite")`);
+  await A.until(`!!document.querySelector("dialog[open] textarea")?.value`, "invite");
+  const invite = await A.ev(`document.querySelector("dialog[open] textarea").value`);
+  await A.shot("06-members");
+  await A.ev(`__btn("Close")`);
+
+  step("bob: new vault, join with the invite");
+  await B.go(URL0);
+  await B.ev(`__btn("All vaults")`).catch(() => {});
+  await B.until(`!!document.querySelector("#view form input")`, "bob home");
+  await B.ev(`__fill("#view form input", "Team (bob)"); document.querySelector("#view form").requestSubmit(); true`);
+  await B.until(`document.body.innerText.includes("Two steps")`, "bob setup");
+  await B.ev(`__fill("details.more input", "bob")`);
+  await B.until(`document.body.innerText.includes("Two steps")`, "bob setup again");
+  await B.ev(`__btn("Join a friend's vault"); __fill(".panel textarea", ${JSON.stringify(invite)}); __btn("Join")`);
+  await B.until(`document.body.innerText.includes("Waiting to be let in")`, "bob waiting");
+  const code = await B.ev(`document.querySelector(".code").textContent`);
+  await B.shot("07-waiting");
+
+  step(`alice: let bob in (code ${code})`);
+  await A.ev(`__btn("Sync now")`);
+  await A.synced("alice synced 2");
+  await A.ev(`__btn("Members")`);
+  await A.until(`document.querySelector("dialog[open]")?.innerText.includes(${JSON.stringify(code)})`, "bob's request", 30000);
+  await A.ev(`__btn("Let in")`);
+  await A.until(`!document.querySelector("dialog[open]")?.innerText.includes("Asking to join")`, "bob let in");
+  await A.ev(`__btn("Close")`);
+
+  step("bob: gets the notes and the picture");
+  await B.ev(`__btn("Check now")`);
+  await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "bob has notes", 30000);
+  await B.ev(`__file("Welcome.md")`);
+  await B.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "bob sees the picture", 30000);
+
+  step("both edit one note at once; both edits survive");
+  await A.ev(`__file("Ideas.md")`); await A.until(`!!document.querySelector(".seg")`, "alice open");
+  await A.ev(`__btn("Edit")`); await A.until(`!!document.querySelector(".editor")`, "alice editor");
+  await B.ev(`__file("Ideas.md")`); await B.until(`!!document.querySelector(".seg")`, "bob open");
+  await B.ev(`__btn("Edit")`); await B.until(`!!document.querySelector(".editor")`, "bob editor");
+  await A.ev(`__type((t) => t.replace("Offline first", "Offline first (alice)"))`);
+  await B.ev(`__type((t) => t + "3. bob was here\\n")`);
+  await sleep(1500);
+  await A.ev(`__btn("Sync now")`); await A.synced("alice pushed");
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`__text().includes("Offline first (alice)")`, "bob sees alice's edit", 30000);
+  await A.ev(`__btn("Sync now")`);
+  await A.until(`__text().includes("bob was here")`, "alice sees bob's edit", 30000);
+  const a = await A.ev(`__text()`), b = await B.ev(`__text()`);
+  if (a !== b) throw new Error(`texts differ:\n${a}\n---\n${b}`);
+  await shots(A, "08-editor");
+
+  step("alice moves a note into a folder; bob gets it moved");
+  await A.ev(`__drop(__folder("Plans"), "Daily/2026-12-01.md")`);
+  await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md")`, "moved at alice");
+  await A.ev(`__btn("Sync now")`); await A.synced("alice pushed move");
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md") && ![...document.querySelectorAll(".file")].some((b) => b.title === "Daily/2026-12-01.md")`, "moved at bob", 30000);
+
+  step("history");
+  await A.ev(`__btn("History")`);
+  await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Back to here")`, "history rows");
+  await A.shot("09-history");
+  await A.ev(`__btn("Close")`);
+
+  const bad = logs.filter((l) => !/favicon|downloadable font|Layout was forced|source map/i.test(l));
+  for (const l of bad) console.log("  browser", l);
+  console.log(`E2E PASSED (screenshots in ${SHOTS}/)`);
+} catch (e) {
+  console.log("E2E FAILED:", e.message);
+  for (const l of logs) console.log("  browser", l);
+  process.exitCode = 1;
+} finally {
+  ff.kill();
+  server.close();
+  await rm(profile, { recursive: true, force: true }).catch(() => {});
+}
