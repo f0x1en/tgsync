@@ -163,6 +163,9 @@ try {
   await A.size(390, 844);
   await A.ev(`document.getElementById("menu").click(); true`);
   await A.shot("05-drawer-phone");
+  const small = await A.ev(`JSON.stringify([...document.querySelectorAll("#rail button, #rail summary, #rail input, .filebar button, .filebar summary")]
+    .filter((e) => e.offsetParent !== null).map((e) => [e.textContent.trim().slice(0, 20) || e.getAttribute("aria-label") || e.tagName, Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 44))`);
+  if (small !== "[]") throw new Error(`tap targets under 44 px on a phone: ${small}`);
   await A.ev(`document.getElementById("menu").click(); true`);
   await A.size(1280, 800);
 

@@ -38,6 +38,7 @@
 
 * { box-sizing: border-box; scrollbar-color: var(--line) transparent; }
 html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); }
+body { height: 100dvh; } /* the visible height: with the phone keyboard open, the text stays above it */
 body { display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
 h1, h2, h3 { line-height: 1.25; margin: 0 0 .5rem; }
 h1 { font-size: 1.9rem; font-weight: 750; letter-spacing: -.01em; }
@@ -245,7 +246,7 @@ dialog .body { padding: .8rem 1.1rem 1.1rem; max-height: 75vh; overflow: auto; }
 dialog .body > :first-child { margin-top: 0; }
 
 #toasts { position: fixed; inset-block-end: 1rem; inset-inline-end: 1rem; display: flex; flex-direction: column; gap: .4rem; max-width: min(24rem, calc(100vw - 2rem)); z-index: 30; }
-.toast { background: var(--ink); color: var(--paper); padding: .55rem .9rem; border-radius: 9px; box-shadow: var(--shadow); font-size: .92rem; unicode-bidi: plaintext; }
+.toast { background: var(--ink); color: var(--paper); padding: .55rem .9rem; border-radius: 9px; box-shadow: var(--shadow); font-size: .92rem; unicode-bidi: plaintext; cursor: pointer; }
 
 /* ---------------------------------------------------------------- phones: the rail is a drawer */
 @media (max-width: 720px) {
@@ -264,6 +265,24 @@ dialog .body > :first-child { margin-top: 0; }
   .seg button { padding: .25rem .6rem; }
   .step { grid-template-columns: 1.8rem minmax(0, 1fr); column-gap: .7rem; }
   .step::before { width: 1.8rem; height: 1.8rem; }
+  /* the newest toast only, over the vault-name strip: never over the text being typed or the note's buttons */
+  #toasts { inset-block: calc(.35rem + env(safe-area-inset-top)) auto; inset-inline: .5rem; max-width: none; }
+  .toast:not(:last-child) { display: none; }
+  /* notches and rounded corners */
+  #rail { padding-top: env(safe-area-inset-top); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+  body.drawer #actions { padding-bottom: calc(.7rem + env(safe-area-inset-bottom)); }
+}
+
+/* touch screens: every control at least 44 px tall (Apple and Google guidance) */
+@media (pointer: coarse), (max-width: 720px) {
+  .file, .tree summary, #actions button, .menu-list button, .menu > summary, .seg button, button.icon, #status, .vaults button { min-height: 44px; }
+  details.more > summary { padding-block: .7rem; } /* stays a list item: keeps its ▸ */
+  .tree summary, #actions button, .menu-list button, .menu > summary, button.icon, #status { display: flex; align-items: center; }
+  .file { padding-block: .62rem; } /* stays a block: long names still end in … */
+  .seg button { padding-inline: .8rem; }
+  button, input, select { min-height: 44px; }
+  input[type="checkbox"] { min-height: 0; width: 1.3rem; height: 1.3rem; }
+  label.row { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

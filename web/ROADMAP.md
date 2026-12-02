@@ -16,8 +16,10 @@ Work top to bottom. An item is done only when its check passes in Firefox (deskt
       `![[name.png]]` inserted.
 - [x] 3. Vim mode: a switch in Settings (off by default); normal/insert/visual, :w and the usual motions; the
       mode shows at the bottom of the editor; the e2e drives it with keys.
-- [ ] 4. Phone polish: big enough tap targets, the keyboard does not hide the text, install as an app (PWA)
+- [x] 4. Phone polish: big enough tap targets, the keyboard does not hide the text, install as an app (PWA)
       works, ☰ for the file list. Toasts must not cover the text on phones (seen in e2e shots).
+      Not verified on a real phone: the keyboard resize (`interactive-widget=resizes-content` and `100dvh`)
+      and installing on iOS; Chromium reports the app installable with no errors.
 - [ ] 5. UX review pass, screen by screen (home, setup, vault, note, each dialog, errors, empty states; desktop
       and phone, light and dark): clear hierarchy, consistent spacing and wording, feedback for every action,
       nothing that needs explaining. Fix what is found; list the fixes in the commit.

@@ -45,7 +45,7 @@ const msg = (e: unknown) => (e as Error)?.message || String(e);
 function progress(text: string): void { $("status").textContent = text; $("status").dataset.state = "syncing"; }
 
 function toast(text: string, ms = 5000): void {
-  const t = h("div", { class: "toast", role: "status" }, text);
+  const t = h("div", { class: "toast", role: "status", title: "Tap to close", onclick: () => t.remove() }, text);
   $("toasts").append(t);
   while ($("toasts").children.length > 3) $("toasts").firstElementChild!.remove(); // the newest three, not a wall
   setTimeout(() => t.remove(), ms);
@@ -228,6 +228,7 @@ class App {
     void navigator.storage.persist?.(); // ask the browser not to clear the vault when space runs low
     $("status").addEventListener("click", () => this.clickStatus());
     $("menu").addEventListener("click", () => this.drawer(!document.body.classList.contains("drawer")));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("drawer")) this.drawer(false); });
     window.addEventListener("focus", () => this.autoSync());
     window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
     const want = new URLSearchParams(location.search).get("vault") ?? localStorage.getItem(LAST);

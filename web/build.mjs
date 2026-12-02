@@ -24,7 +24,7 @@ await esbuild.build({
   logOverride: { "empty-import-meta": "silent" },
 });
 
-for (const f of ["index.html", "style.css", "sw.js", "manifest.webmanifest", "icon.svg", "fonts/Vazirmatn.woff2", "fonts/OFL.txt", ...(test ? ["test.html"] : [])]) {
+for (const f of ["index.html", "style.css", "sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable.png", "apple-touch-icon.png", "fonts/Vazirmatn.woff2", "fonts/OFL.txt", ...(test ? ["test.html"] : [])]) {
   await cp(`web/${f}`, `${out}/${f}`);
 }
 console.log(`built ${out}/`);
