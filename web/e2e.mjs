@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 const DIST = "web/dist", SHOTS = "web/dist-shots", PORT = 9336;
+const AXE = await readFile("node_modules/axe-core/axe.min.js", "utf8");
+const a11y = []; // serious or critical problems axe-core finds on any screen
 await rm(SHOTS, { recursive: true, force: true });
 await mkdir(SHOTS, { recursive: true });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
@@ -76,8 +78,24 @@ async function tab(name, first) {
     }
   };
   const size = (w, h) => send("browsingContext.setViewport", { context: ctx, viewport: { width: w, height: h } });
+  /** Real key presses (WebDriver BiDi input actions), not made-up events. */
+  const key = async (...keys) => {
+    const K = { Tab: "\uE004", Enter: "\uE007", Escape: "\uE00C" };
+    for (const k of keys) await send("input.performActions", { context: ctx, actions: [{ type: "key", id: "kb", actions: [{ type: "keyDown", value: K[k] ?? k }, { type: "keyUp", value: K[k] ?? k }] }] });
+    await sleep(150);
+  };
+  /** axe-core on what is on screen now (WCAG 2.1 A and AA rules). */
+  const axe = async (screen) => {
+    await raw(AXE);
+    const found = JSON.parse(await raw(`axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } }).then((r) => (window.__axePasses = r.passes.length, JSON.stringify(r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 3).map((n) => n.target.join(" ")) })))))`));
+    console.log(`  axe ${screen}: ${await raw("window.__axePasses")} rules passed, ${found.length} failed`);
+    for (const v of found) {
+      const line = `${screen} (${name}): ${v.impact} ${v.id}: ${v.help} [${v.nodes.join(", ")}]`;
+      if (v.impact === "serious" || v.impact === "critical") a11y.push(line); else console.log("  a11y note:", line);
+    }
+  };
   return {
-    ev, until, size,
+    ev, until, size, key, axe,
     go: async (url) => { await send("browsingContext.navigate", { context: ctx, url, wait: "complete" }); await until("!!document.getElementById('status')", "page"); },
     synced: (what) => until(`document.getElementById("status").textContent === "Synced"`, what, 30000),
     shot: async (file) => { await sleep(400); const r = await send("browsingContext.captureScreenshot", { context: ctx }); await writeFile(join(SHOTS, `${file}.png`), Buffer.from(r.result.data, "base64")); },
@@ -108,11 +126,13 @@ try {
   await A.go(URL0);
   await A.until(`!!document.querySelector("#view form input")`, "home");
   await shots(A, "01-home");
+  await A.axe("home");
   await A.ev(`__fill("#view form input", "Team"); document.querySelector("#view form").requestSubmit(); true`);
   await A.until(`document.body.innerText.includes("Two steps")`, "setup");
   await A.ev(`__fill("details.more input", "alice")`);
   await A.until(`document.body.innerText.includes("Two steps")`, "setup again");
   await shots(A, "02-setup");
+  await A.axe("setup");
 
   step("alice: import notes and a picture, start the vault");
   await A.ev(`__pick(${JSON.stringify({
@@ -131,6 +151,8 @@ try {
   await A.ev(`__file("Welcome.md")`);
   await A.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "picture shown");
   await shots(A, "03-note");
+  await A.axe("note");
+  await A.theme("dark"); await A.axe("note, dark"); await A.theme(null);
 
   step("alice: live preview: tick a checkbox, click a [[link]]");
   await A.ev(`document.querySelectorAll(".cm-task")[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); true`);
@@ -262,6 +284,7 @@ try {
     await A.until(`!!document.querySelector("dialog[open]") && (${ready})`, name);
     await sleep(500);
     await shots(A, name, true);
+    await A.axe(name);
     await A.ev(`__btn("Close")`);
   };
   await dialog("Settings", "10-settings");
@@ -284,6 +307,38 @@ try {
   await A.ev(`__fill("#side input[type=search]", "sprint"); document.querySelector("#side input[type=search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`);
   await A.until(`document.body.innerText.includes("Results for")`, "search results");
   await shots(A, "16-search", false);
+
+  step("keyboard: skip link, native controls only, focus is visible, Esc closes a menu");
+  await A.go(URL0);
+  await A.until(`document.querySelectorAll(".file").length > 0`, "vault again");
+  await A.ev(`document.activeElement?.blur(); true`);
+  await A.key("Tab");
+  if (!(await A.ev(`document.activeElement?.classList.contains("skip")`))) throw new Error("the first Tab does not reach the skip link");
+  await A.key("Enter");
+  await A.until(`document.activeElement?.id === "view"`, "skip link moves focus to the note");
+  // Headless Firefox's key actions do not activate buttons (not even on a bare page), so Enter itself is not
+  // pressed here: every control must be a native <button>/<summary>/<a>/<input>, which browsers activate on
+  // Enter and Space, and reachable with Tab (no tabindex below 0, nothing clickable that is a plain <div>).
+  const odd = await A.ev(`JSON.stringify([...document.querySelectorAll("[onclick], .file, .menu-list > :not(hr), #actions > *, .tree summary")]
+    .filter((e) => !["BUTTON", "SUMMARY", "A", "INPUT"].includes(e.tagName) || e.tabIndex < 0).map((e) => e.outerHTML.slice(0, 60)))`);
+  if (odd !== "[]") throw new Error(`controls a keyboard cannot use: ${odd}`);
+  await A.ev(`document.querySelector("#side input[type=search]").focus(); true`);
+  await A.key("Tab");
+  // Headless, the window never has focus, so :focus never matches; then check the rule that draws the ring.
+  const ring = await A.ev(`(() => {
+    const e = document.activeElement;
+    if (document.hasFocus()) { const st = getComputedStyle(e); return e.matches(":focus-visible") && st.outlineStyle !== "none" && parseFloat(st.outlineWidth) >= 2 ? "" : "no ring on " + e.outerHTML.slice(0, 60); }
+    const rules = [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules]; } catch { return []; } });
+    return rules.some((r) => r.selectorText === ":focus-visible" && r.style.getPropertyValue("outline").startsWith("2px")) ? "" : "no :focus-visible rule with a 2px outline";
+  })()`);
+  if (ring) throw new Error(`keyboard focus not visible: ${ring}`);
+  await A.ev(`__file("Ideas.md")`); await A.until(`!!document.querySelector(".filebar .menu summary")`, "note open");
+  await A.ev(`const m = document.querySelector(".filebar .menu summary"); m.focus(); m.click(); true`);
+  await A.until(`document.querySelector(".filebar .menu").open`, "file menu open");
+  await A.key("Escape");
+  await A.until(`!document.querySelector(".filebar .menu").open && document.activeElement === document.querySelector(".filebar .menu summary")`, "Esc closes the menu, focus back on its button");
+
+  if (a11y.length) throw new Error(`accessibility problems (axe-core):\n  ${a11y.join("\n  ")}`);
 
   const bad = logs.filter((l) => !/favicon|downloadable font|Layout was forced|source map/i.test(l));
   for (const l of bad) console.log("  browser", l);

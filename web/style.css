@@ -12,7 +12,7 @@
   --sheet: #ffffff;   /* where notes are written and read */
   --rail: #edede9;    /* files and vault menu */
   --ink: #1d1f24;     /* text */
-  --muted: #6a6e76;   /* secondary text */
+  --muted: #5f636b;   /* secondary text: 4.6:1 or more on every light surface (WCAG AA) */
   --line: #dcdcd6;    /* rules and borders */
   --hover: #e2e2dd;
   --accent: #2f4a7a;  /* fountain-pen ink: primary actions, links, focus */
@@ -102,6 +102,8 @@ time { white-space: nowrap; }
 #bar { display: flex; align-items: center; gap: .4rem; padding: .7rem .8rem .5rem; }
 #vault-name { flex: 1; min-width: 0; font-size: 1.05rem; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #menu { display: none; }
+.skip { position: absolute; inset-inline-start: .5rem; top: -3rem; z-index: 40; background: var(--accent); color: var(--on-accent); padding: .5rem .9rem; border-radius: 7px; text-decoration: none; font-weight: 600; }
+.skip:focus { top: .5rem; }
 #status { display: inline-flex; align-items: center; gap: .4rem; background: transparent; border: none; color: var(--muted); font-size: .82rem; font-weight: 500; padding: .2rem .45rem; border-radius: 99px; white-space: nowrap; }
 #status:empty { display: none; }
 #status:hover { background: var(--hover); filter: none; }

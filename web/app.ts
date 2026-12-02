@@ -239,7 +239,12 @@ class App {
     void navigator.storage.persist?.(); // ask the browser not to clear the vault when space runs low
     $("status").addEventListener("click", () => this.clickStatus());
     $("menu").addEventListener("click", () => this.drawer(!document.body.classList.contains("drawer")));
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("drawer")) this.drawer(false); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      const open = document.querySelector<HTMLDetailsElement>("details.menu[open]");
+      if (open) { open.open = false; open.querySelector("summary")?.focus(); return; } // Esc closes a menu, back on its button
+      if (document.body.classList.contains("drawer")) this.drawer(false);
+    });
     window.addEventListener("focus", () => this.autoSync());
     window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
     const want = new URLSearchParams(location.search).get("vault") ?? localStorage.getItem(LAST);
@@ -311,6 +316,7 @@ class App {
     this.editor = null;
     this.activity = [];
     this.pending = [];
+    this.filter = ""; // a search belongs to the vault it was typed in
   }
 
   saveSettings(): void { if (this.vault) localStorage.setItem(settingsKey(this.vault), JSON.stringify(this.settings)); }

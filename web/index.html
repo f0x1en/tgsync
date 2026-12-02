@@ -17,16 +17,17 @@
 <script type="module" src="app.js"></script>
 </head>
 <body class="no-side">
+<a class="skip" href="#view">Skip to the note</a>
 <div id="rail">
   <header id="bar">
     <button id="menu" class="icon" type="button" aria-label="Files and vault menu" aria-expanded="false">☰</button>
     <strong id="vault-name" dir="auto">tgsync web</strong>
-    <button id="status" type="button"></button>
+    <button id="status" type="button" aria-live="polite"></button>
   </header>
   <aside id="side"></aside>
   <nav id="actions" aria-label="Vault"></nav>
 </div>
-<main id="view"><div class="page"><p class="hint">Loading…</p></div></main>
+<main id="view" tabindex="-1"><div class="page"><p class="hint">Loading…</p></div></main>
 <div id="toasts" aria-live="polite"></div>
 </body>
 </html>
