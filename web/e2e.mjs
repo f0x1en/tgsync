@@ -120,7 +120,8 @@ try {
     "Plans/Sprint.md": "# برنامه اسپرینت\n\nاین هفته نمودارهای **use case** را تمام می‌کنیم.\n\n| کار | مسئول |\n|---|---|\n| نمودار کلاس | مسعود |\n| requirements | آرش |\n\nThis week: finish the diagrams.\n",
     "Ideas.md": "# Ideas\n\n1. Offline first\n2. Search inside notes\n",
     "Daily/2026-12-01.md": "# Monday\n",
-    "attachments/cover.png": "PNG" })})`);
+    "attachments/cover.png": "PNG",
+    ".obsidian/app.json": JSON.stringify({ attachmentFolderPath: "attachments" }) })})`);
   await A.ev(`__btn("Host a new one"); __btn("Import a folder")`);
   await A.until(`document.body.innerText.includes("files in this vault will be uploaded")`, "import");
   await A.ev(`__btn("Start vault")`);
@@ -136,6 +137,26 @@ try {
   await A.until(`__text().includes("- [x] Invite the team")`, "checkbox ticked in the text");
   await A.ev(`[...document.querySelectorAll(".cm-wikilink")].find((e) => e.textContent === "Ideas").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })); true`);
   await A.until(`document.querySelector(".crumbs")?.textContent === "Ideas"`, "link opened Ideas");
+
+  step("alice: paste a screenshot and drop a picture into a note");
+  await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".cm-content")`, "welcome editor");
+  await A.ev(`(async () => {
+    const c = document.createElement("canvas"); c.width = 60; c.height = 40; c.getContext("2d").fillRect(0, 0, 60, 40);
+    const png = await new Promise((r) => c.toBlob(r, "image/png"));
+    const v = document.querySelector(".editor").cmView;
+    v.dispatch({ selection: { anchor: v.state.doc.length } });
+    const dt = new DataTransfer(); dt.items.add(new File([png], "image.png", { type: "image/png" }));
+    const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: dt }); // Firefox leaves files out of a made-up paste
+    document.querySelector(".cm-content").dispatchEvent(paste);
+    const dt2 = new DataTransfer(); dt2.items.add(new File([png], "cover.png", { type: "image/png" }));
+    const r = document.querySelector(".cm-content").getBoundingClientRect();
+    document.querySelector(".cm-content").dispatchEvent(new DragEvent("drop", { dataTransfer: dt2, bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 }));
+    return true; })()`);
+  await A.until(`/!\\[\\[Pasted image \\d{14}\\.png\\]\\]/.test(__text()) && __text().includes("![[cover 1.png]]")`, "both pictures linked in the text");
+  await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title.startsWith("attachments/Pasted image ")) && [...document.querySelectorAll(".file")].some((b) => b.title === "attachments/cover 1.png")`, "both pictures in Obsidian's attachment folder");
+  await A.until(`[...document.querySelectorAll(".cm-picture img")].filter((i) => i.naturalWidth > 0).length >= 3`, "pasted pictures shown");
+  await shots(A, "03b-pasted", false);
   await A.ev(`__file("Plans/Sprint.md")`);
   await A.until(`document.body.innerText.includes("اسپرینت")`, "persian note");
   await shots(A, "04-persian", false);

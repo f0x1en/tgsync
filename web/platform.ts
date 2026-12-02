@@ -82,7 +82,7 @@ export class OpfsFiles implements Files {
       write: (data) => out.write(data as Uint8Array<ArrayBuffer>),
       finish: async () => {
         await out.close();
-        await parent.removeEntry(name).catch((e) => { if (!isNotFound(e)) throw e; });
+        // move() replaces a file already at `name` in one step: a sync reading it meanwhile never finds it gone
         await (tmp as unknown as { move(dir: FileSystemDirectoryHandle, name: string): Promise<void> }).move(parent, name);
       },
       abort: async () => { await out.abort().catch(() => {}); await drop(); },

@@ -18,6 +18,24 @@ export interface EditorHooks {
   open(target: string): void;
   /** Markdown -> safe HTML (the reading view's renderer), for tables. */
   render(markdown: string): HTMLElement;
+  /** Pasted or dropped files: store them in the vault -> the text to insert (![[name.png]] …). */
+  attach(files: File[]): Promise<string>;
+}
+
+/** Drag-and-drop type of a vault path dragged from the file list (as in app.ts). */
+const DRAG = "application/x-tgsync-path";
+
+/** `text` with line breaks added so it sits on lines of its own at `from`..`to` (a picture mid-line would
+ *  break a heading or a list item). */
+function ownLines(view: EditorView, from: number, to: number, text: string): string {
+  const a = view.state.doc.lineAt(from), b = view.state.doc.lineAt(to);
+  return (from > a.from ? "\n" : "") + text + (to < b.to ? "\n" : "");
+}
+
+/** The link Obsidian writes for a vault file: pictures embed, notes link by name. */
+function linkTo(path: string): string {
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  return IMG.test(base) ? `![[${base}]]` : `[[${base.replace(/\.md$/i, "")}]]`;
 }
 
 const IMG = /\.(png|jpe?g|gif|bmp|svg|webp|avif)$/i;
@@ -245,6 +263,33 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
         EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Note text" }),
         EditorView.updateListener.of((u) => { if (u.docChanged) hooks.change(u.state.doc.toString()); }),
         EditorView.domEventHandlers({
+          paste: (e, view) => {
+            const files = [...(e.clipboardData?.files ?? [])];
+            if (!files.length) return false;
+            e.preventDefault();
+            void hooks.attach(files).then((text) => {
+              const { from, to } = view.state.selection.main;
+              if (text) view.dispatch(view.state.replaceSelection(ownLines(view, from, to, text)));
+            });
+            return true;
+          },
+          dragover: (e) => {
+            if (!e.dataTransfer?.types.some((x) => x === DRAG || x === "Files")) return false;
+            e.preventDefault();
+            return true;
+          },
+          drop: (e, view) => {
+            const dt = e.dataTransfer;
+            const from = dt?.getData(DRAG);
+            const files = [...(dt?.files ?? [])];
+            if (!from && !files.length) return false;
+            e.preventDefault();
+            const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
+            const put = (text: string) => { if (text) view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } }); view.focus(); };
+            if (from) put(linkTo(from)); // a file dragged from the list: a link to it, as in Obsidian
+            else void hooks.attach(files).then((text) => put(text && ownLines(view, at, at, text)));
+            return true;
+          },
           mousedown: (e) => {
             const el = (e.target as HTMLElement).closest<HTMLElement>(".cm-wikilink:not(.raw), .cm-link");
             if (!el || e.shiftKey || e.button !== 0) return false;

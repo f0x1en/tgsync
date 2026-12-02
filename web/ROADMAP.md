@@ -12,7 +12,7 @@ Work top to bottom. An item is done only when its check passes in Firefox (deskt
       both edit one note, move a file, pictures render; saves screenshots (desktop + phone, light + dark).
 - [x] 1. Live preview editor (CodeMirror 6): Markdown styled while typing, pictures shown inline, [[links]]
       clickable, checkboxes tickable, RTL lines right-to-left. Reading view stays.
-- [ ] 2. Paste or drop a picture into a note: saved next to the note (or the vault's attachment folder),
+- [x] 2. Paste or drop a picture into a note: saved next to the note (or the vault's attachment folder),
       `![[name.png]]` inserted.
 - [ ] 3. Quick switcher (Ctrl+O, and a search button on phones): jump to any note by typing part of its name;
       Enter on no match makes the note.

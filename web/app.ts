@@ -685,6 +685,7 @@ class App {
         },
         open: (target) => void this.openOrMake(target),
         render: (md) => renderMarkdown(md),
+        attach: (files) => this.attach(files, path),
       });
       (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
       this.editor = view;
@@ -713,6 +714,41 @@ class App {
     $("view").replaceChildren(bar([tabs]), body);
     if (mode === "edit") this.editor?.focus();
     void this.refreshTree();
+  }
+
+  /** Where new attachments of a note in `noteDir` go: Obsidian's setting (.obsidian/app.json,
+   *  attachmentFolderPath: "/" top, "./" the note's folder, "./sub" below it, "folder"), else the top. */
+  private async attachmentFolder(noteDir: string): Promise<string> {
+    let set = "/";
+    try { set = (JSON.parse(dec.decode(await this.host!.files.read(".obsidian/app.json"))) as { attachmentFolderPath?: string }).attachmentFolderPath ?? "/"; } catch { /* no Obsidian settings */ }
+    if (set === "/" || set === "") return "";
+    if (set === "." || set.startsWith("./")) return joinPath(noteDir, set) ?? "";
+    return set.replace(/^\/+|\/+$/g, "");
+  }
+
+  /** Store pasted or dropped files for the note `notePath` -> "![[name]]" lines for them. Names never repeat
+   *  one already in the vault, so a short ![[name]] always finds this file. */
+  private async attach(files: File[], notePath: string): Promise<string> {
+    const f = this.host!.files;
+    const folder = await this.attachmentFolder(dirOf(notePath));
+    const taken = new Set(allPaths.map((p) => baseName(p).toLowerCase()));
+    const links: string[] = [];
+    for (const file of files) {
+      const kind = file.type.split("/")[1]?.replace("jpeg", "jpg").replace("svg+xml", "svg") ?? "bin";
+      const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14); // as Obsidian: Pasted image 20261202153000.png
+      let name = file.name && !/^image\.\w+$/i.test(file.name) ? file.name : `Pasted image ${stamp}.${kind}`; // a screenshot comes as "image.png"
+      const dot = name.lastIndexOf(".");
+      const [stem, ext2] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+      for (let i = 1; taken.has(name.toLowerCase()); i++) name = `${stem} ${i}${ext2}`;
+      taken.add(name.toLowerCase());
+      const path = folder ? `${folder}/${name}` : name;
+      await f.write(path, new Uint8Array(await file.arrayBuffer()), Date.now());
+      allPaths.push(path);
+      links.push(`![[${name}]]`);
+    }
+    this.edited();
+    void this.refreshTree();
+    return links.join("\n");
   }
 
   private async openOrMake(target: string): Promise<void> {

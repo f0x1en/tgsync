@@ -59,6 +59,19 @@ await test("files: write, stat, read, list, overwrite, chunks, remove", async ()
   eq((await f.list("a")).dirs, [], "gone");
 });
 
+await test("files: writing over a file swaps it in place; readers never find it missing", async () => {
+  const f = await fresh("t-over");
+  await f.write("a.md", enc.encode("old"), 0);
+  let missing = 0, stop = false;
+  const watch = (async () => { while (!stop) { if (!(await f.stat("a.md"))) missing++; await new Promise((r) => setTimeout(r, 0)); } })();
+  for (let i = 0; i < 30; i++) await f.write("a.md", enc.encode(`new ${i}`), 0);
+  stop = true;
+  await watch;
+  eq(dec.decode(await f.read("a.md")), "new 29", "text");
+  eq(await all(f), ["a.md"], "files");
+  eq(missing, 0, "times a.md was missing");
+});
+
 await test("files: aborted writer leaves nothing", async () => {
   const f = await fresh("t-abort");
   const wr = await f.writer("x.bin");
