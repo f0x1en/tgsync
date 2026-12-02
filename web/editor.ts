@@ -8,6 +8,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags as t } from "@lezer/highlight";
+import { Vim, vim } from "@replit/codemirror-vim";
 
 export interface EditorHooks {
   /** Typing changed the text. */
@@ -20,7 +21,15 @@ export interface EditorHooks {
   render(markdown: string): HTMLElement;
   /** Pasted or dropped files: store them in the vault -> the text to insert (![[name.png]] …). */
   attach(files: File[]): Promise<string>;
+  /** Vim's :w — write the note now. */
+  save(): void;
 }
+
+export interface EditorOptions { vim: boolean }
+
+/** Which hooks belong to which editor, for Vim's :w (Vim commands are global). */
+const hooksOf = new WeakMap<EditorView, EditorHooks>();
+Vim.defineEx("write", "w", (cm: { cm6: EditorView }) => hooksOf.get(cm.cm6)?.save());
 
 /** Drag-and-drop type of a vault path dragged from the file list (as in app.ts). */
 const DRAG = "application/x-tgsync-path";
@@ -241,7 +250,7 @@ const wrap = (m: string) => (view: EditorView) => {
   return true;
 };
 
-export function createEditor(parent: HTMLElement, text: string, hooks: EditorHooks): EditorView {
+export function createEditor(parent: HTMLElement, text: string, hooks: EditorHooks, opts: EditorOptions = { vim: false }): EditorView {
   const live = ViewPlugin.fromClass(class {
     decorations: DecorationSet;
     constructor(view: EditorView) { this.decorations = build(view, hooks); }
@@ -253,6 +262,7 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
     state: EditorState.create({
       doc: text,
       extensions: [
+        opts.vim ? vim({ status: true }) : [], // first, so its keys come before the others
         // the editor's own base styles come in a <style> tag; index.html's CSP lets that one in by this nonce.
         // Notes cannot carry it: their HTML keeps only an allow-list of attributes.
         EditorView.cspNonce.of("tgsync-editor"),
@@ -304,6 +314,7 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
       ],
     }),
   });
+  hooksOf.set(view, hooks);
   return view;
 }
 

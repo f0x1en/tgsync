@@ -686,7 +686,8 @@ class App {
         open: (target) => void this.openOrMake(target),
         render: (md) => renderMarkdown(md),
         attach: (files) => this.attach(files, path),
-      });
+        save: () => void this.saveNow().then(() => this.sync(true)),
+      }, { vim: localStorage.getItem("tgsync-web/vim") === "1" });
       (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
       this.editor = view;
     }
@@ -1145,7 +1146,13 @@ class App {
       const cur = localStorage.getItem("tgsync-web/theme") ?? "auto";
       const theme = h("select", { onchange: (e: Event) => { localStorage.setItem("tgsync-web/theme", (e.target as HTMLSelectElement).value); applyTheme(); } },
         ...["auto", "light", "dark"].map((t) => h("option", { value: t, selected: cur === t }, t)));
-      body.append(h("label", { class: "row" }, "Theme", theme));
+      const vimKeys = h("input", { type: "checkbox", checked: localStorage.getItem("tgsync-web/vim") === "1", onchange: (e: Event) => {
+        localStorage.setItem("tgsync-web/vim", (e.target as HTMLInputElement).checked ? "1" : "0");
+        if (this.open && this.editor) void this.saveNow().then(() => this.openFile(this.open!.path, "edit"));
+      } });
+      body.append(h("label", { class: "row" }, "Theme", theme),
+        h("label", { class: "row" }, vimKeys, "Vim keys in the editor"),
+        h("p", { class: "hint" }, "Esc for normal mode, i to type, :w to save and sync."));
       if (!this.host) return;
       const auto = h("input", { type: "checkbox", checked: s.auto, onchange: (e: Event) => { s.auto = (e.target as HTMLInputElement).checked; this.saveSettings(); this.schedule(); } });
       const every = h("input", { type: "number", min: 10, max: 3600, value: String(s.every), onchange: (e: Event) => { s.every = Math.max(10, Number((e.target as HTMLInputElement).value) || 30); this.saveSettings(); this.schedule(); } });

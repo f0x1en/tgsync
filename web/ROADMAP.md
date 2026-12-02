@@ -1,6 +1,6 @@
 # tgsync web roadmap
 
-Goal: a notes app in the browser that feels like Obsidian, only simpler, and works as well on a phone
+Goal: a simple notes app in the browser with the best UI/UX we can make, that works as well on a phone
 as on a computer. Vaults sync through Telegram and stay compatible with the Obsidian plugin.
 
 Work top to bottom. An item is done only when its check passes in Firefox (desktop and phone width),
@@ -14,16 +14,17 @@ Work top to bottom. An item is done only when its check passes in Firefox (deskt
       clickable, checkboxes tickable, RTL lines right-to-left. Reading view stays.
 - [x] 2. Paste or drop a picture into a note: saved next to the note (or the vault's attachment folder),
       `![[name.png]]` inserted.
-- [ ] 3. Quick switcher (Ctrl+O, and a search button on phones): jump to any note by typing part of its name;
-      Enter on no match makes the note.
-- [ ] 4. Moving or renaming a note rewrites `[[links]]` and `![](paths)` that point to it, as Obsidian does.
-- [ ] 5. Backlinks: under a note, the notes that link to it.
-- [ ] 6. Phone polish: big enough tap targets, the keyboard does not hide the text, install as an app (PWA)
-      works, swipe or ☰ for the file list. Toasts must not cover the text on phones (seen in e2e shots).
-- [ ] 7. Tags (#tag) clickable to a search; headings outline for long notes.
-- [ ] 8. Accessibility and speed pass: keyboard-only use works, focus visible, a 2,000-file vault opens
+- [x] 3. Vim mode: a switch in Settings (off by default); normal/insert/visual, :w and the usual motions; the
+      mode shows at the bottom of the editor; the e2e drives it with keys.
+- [ ] 4. Phone polish: big enough tap targets, the keyboard does not hide the text, install as an app (PWA)
+      works, ☰ for the file list. Toasts must not cover the text on phones (seen in e2e shots).
+- [ ] 5. UX review pass, screen by screen (home, setup, vault, note, each dialog, errors, empty states; desktop
+      and phone, light and dark): clear hierarchy, consistent spacing and wording, feedback for every action,
+      nothing that needs explaining. Fix what is found; list the fixes in the commit.
+- [ ] 6. Accessibility and speed pass: keyboard-only use works, focus visible, a 2,000-file vault opens
       and searches without freezing.
 
 ## Out of scope (for now)
 
-Plugins, canvas, graph view, tabs/split panes.
+Obsidian extras: quick switcher, link rewriting on move, backlinks, tags, outline (dropped by the user,
+2026-12-02). Plugins, canvas, graph view, tabs/split panes.

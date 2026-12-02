@@ -220,6 +220,26 @@ try {
   if (a !== b) throw new Error(`texts differ:\n${a}\n---\n${b}`);
   await shots(A, "08-editor");
 
+  step("alice: vim keys: ggdd deletes the first line, u brings it back, :w saves");
+  await A.ev(`__btn("Settings")`);
+  await A.until(`!!document.querySelector("dialog[open]")`, "settings");
+  await A.ev(`[...document.querySelectorAll("dialog[open] label")].find((l) => l.textContent.includes("Vim keys")).click(); true`);
+  await A.ev(`__btn("Close")`);
+  await A.until(`!!document.querySelector(".cm-vim-panel, .cm-fat-cursor")`, "vim editor");
+  await A.ev(`window.__keys = (keys) => { const v = document.querySelector(".editor").cmView; v.focus(); for (const k of keys) v.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); return true; }; true`);
+  await A.ev(`__keys(["Escape", "g", "g", "d", "d"])`);
+  await A.until(`!__text().startsWith("# Ideas")`, "ggdd removed the first line");
+  await A.ev(`__keys(["u"])`);
+  await A.until(`__text().startsWith("# Ideas")`, "u put it back");
+  await A.ev(`__keys(["i"])`);
+  await A.until(`document.querySelector(".cm-vim-panel")?.textContent.includes("INSERT")`, "insert mode shown");
+  await shots(A, "08b-vim", false);
+  await A.ev(`__keys(["Escape", ":"])`);
+  await A.until(`!!document.querySelector(".cm-vim-panel input")`, "ex prompt");
+  await A.ev(`const i = document.querySelector(".cm-vim-panel input"); i.value = "w"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true })); true`);
+  await A.until(`[...document.querySelectorAll(".toast")].some((t) => /up to date|uploaded/.test(t.textContent))`, ":w saved and synced");
+  await A.ev(`localStorage.setItem("tgsync-web/vim", "0"); true`);
+
   step("alice moves a note into a folder; bob gets it moved");
   await A.ev(`__drop(__folder("Plans"), "Daily/2026-12-01.md")`);
   await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md")`, "moved at alice");
@@ -245,3 +265,4 @@ try {
   server.close();
   await rm(profile, { recursive: true, force: true }).catch(() => {});
 }
+
