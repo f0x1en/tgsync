@@ -130,6 +130,12 @@ try {
   await A.ev(`__file("Welcome.md")`);
   await A.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "picture shown");
   await shots(A, "03-note");
+
+  step("alice: live preview: tick a checkbox, click a [[link]]");
+  await A.ev(`document.querySelectorAll(".cm-task")[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); true`);
+  await A.until(`__text().includes("- [x] Invite the team")`, "checkbox ticked in the text");
+  await A.ev(`[...document.querySelectorAll(".cm-wikilink")].find((e) => e.textContent === "Ideas").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })); true`);
+  await A.until(`document.querySelector(".crumbs")?.textContent === "Ideas"`, "link opened Ideas");
   await A.ev(`__file("Plans/Sprint.md")`);
   await A.until(`document.body.innerText.includes("اسپرینت")`, "persian note");
   await shots(A, "04-persian", false);

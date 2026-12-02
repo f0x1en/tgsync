@@ -17,6 +17,8 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { CHOICES, deviceIgnore } from "../src/choices.ts";
 import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/setup.ts";
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
+import { createEditor, replaceText } from "./editor.ts";
+import type { EditorView } from "@codemirror/view";
 
 usePlatform(webPlatform);
 setConfigDir(".obsidian"); // the same built-in rules as Obsidian vaults: one vault works from both
@@ -210,7 +212,7 @@ class App {
   pending: Ask[] = [];
   /** The open file: its text as last read from or written to the vault (`base`), and unsaved typing. */
   open: { path: string; base: string; dirty: boolean; mode: "edit" | "preview" } | null = null;
-  editor: HTMLTextAreaElement | null = null;
+  editor: EditorView | null = null;
   private running: Promise<void> | null = null;
   private again = false;
   private editTimer = 0;
@@ -614,16 +616,24 @@ class App {
         h("button", { class: "quiet", onclick: () => void this.membersDialog() }, "Invite people"))));
   }
 
-  private freeBlobs(): void { for (const u of this.blobs) URL.revokeObjectURL(u); this.blobs = []; }
+  private blobCache = new Map<string, Promise<string>>();
+  private freeBlobs(): void { for (const u of this.blobs) URL.revokeObjectURL(u); this.blobs = []; this.blobCache.clear(); }
 
-  private async blobUrl(path: string): Promise<string> {
+  /** A URL for a vault file, made once per file while the same note is open. */
+  private blobUrl(path: string): Promise<string> {
+    let u = this.blobCache.get(path);
+    if (!u) { u = this.makeBlob(path); this.blobCache.set(path, u); }
+    return u;
+  }
+
+  private async makeBlob(path: string): Promise<string> {
     const type = MIME[ext(path)] ?? (IMG_EXT.test(path) ? `image/${ext(path).replace("jpg", "jpeg")}` : "application/octet-stream");
     const u = URL.createObjectURL(new Blob([await this.host!.files.read(path) as Uint8Array<ArrayBuffer>], { type }));
     this.blobs.push(u);
     return u;
   }
 
-  async openFile(path: string, mode: "edit" | "preview" = this.open?.mode ?? (localStorage.getItem("tgsync-web/mode") === "edit" ? "edit" : "preview")): Promise<void> {
+  async openFile(path: string, mode: "edit" | "preview" = this.open?.mode ?? (localStorage.getItem("tgsync-web/mode") === "preview" ? "preview" : "edit")): Promise<void> {
     if (this.open?.path !== path) await this.saveNow();
     const st = await this.host!.files.stat(path);
     if (st?.type !== "file") { this.open = null; this.editor = null; this.welcome(); return; }
@@ -654,14 +664,31 @@ class App {
     }
     const text = dec.decode(await this.host!.files.read(path));
     this.open = { path, base: text, dirty: false, mode };
-    const ed = h("textarea", { class: "editor", spellcheck: true, dir: "auto", "aria-label": path });
-    ed.value = text;
-    ed.addEventListener("input", () => {
-      if (this.open) this.open.dirty = true;
-      clearTimeout(this.saveTimer);
-      this.saveTimer = window.setTimeout(() => void this.saveNow().then(() => this.edited()), 800);
-    });
-    this.editor = ed;
+    this.editor?.destroy();
+    this.editor = null;
+    const ed = h("div", { class: "editor" });
+    if (mode === "edit") {
+      const view = createEditor(ed, text, {
+        change: (now) => {
+          if (!this.open || now === this.open.base) return; // a sync put new text in: nothing typed
+          this.open.dirty = true;
+          clearTimeout(this.saveTimer);
+          this.saveTimer = window.setTimeout(() => void this.saveNow().then(() => this.edited()), 800);
+        },
+        image: async (target, wiki) => {
+          let raw = target;
+          if (!wiki) try { raw = decodeURIComponent(target); } catch { /* as written */ }
+          if (/^[a-z]+:/i.test(raw)) return null; // no outside pictures: loading them would tell their site who reads the note
+          const near = wiki ? null : joinPath(dirOf(path), raw);
+          const p = near && allPaths.includes(near) ? near : resolveLink(raw);
+          return p ? this.blobUrl(p) : null;
+        },
+        open: (target) => void this.openOrMake(target),
+        render: (md) => renderMarkdown(md),
+      });
+      (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
+      this.editor = view;
+    }
     const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => { localStorage.setItem("tgsync-web/mode", m); void this.saveNow().then(() => this.openFile(path, m)); } }, m === "edit" ? "Edit" : "Preview")));
     let body: HTMLElement = ed;
     if (mode === "preview") {
@@ -684,13 +711,13 @@ class App {
       }
     }
     $("view").replaceChildren(bar([tabs]), body);
-    if (mode === "edit") ed.focus();
+    if (mode === "edit") this.editor?.focus();
     void this.refreshTree();
   }
 
   private async openOrMake(target: string): Promise<void> {
     const p = allPaths.includes(target) ? target : resolveLink(target);
-    if (p) { await this.openFile(p, "preview"); return; }
+    if (p) { await this.openFile(p); return; }
     const path = /\.\w+$/.test(target) ? target : `${target}.md`;
     if (await confirmBox("New note", `"${path}" does not exist yet. Make it?`, "Make it")) {
       await this.host!.files.write(path, new Uint8Array(), Date.now());
@@ -704,9 +731,9 @@ class App {
     clearTimeout(this.saveTimer);
     const o = this.open;
     if (!o?.dirty || !this.editor || !this.host) return;
-    const text = this.editor.value;
+    const text = this.editor.state.doc.toString();
     await this.host.files.write(o.path, enc.encode(text), Date.now());
-    if (this.open === o) { o.base = text; o.dirty = this.editor.value !== text; }
+    if (this.open === o) { o.base = text; o.dirty = this.editor?.state.doc.toString() !== text; }
   }
 
   /** After a sync: the open note may have changed underneath. Unsaved typing is kept on top of the new
@@ -718,24 +745,23 @@ class App {
     if (!st) { toast(`${o.path} was deleted on another device.`); this.open = null; this.editor = null; await this.render(); return; }
     const theirs = dec.decode(await this.host.files.read(o.path));
     if (theirs === o.base) return;
-    const mine = this.editor.value;
-    const pos = [this.editor.selectionStart, this.editor.selectionEnd];
-    if (mine === o.base) {
-      this.editor.value = theirs;
+    const mine = this.editor.state.doc.toString();
+    const base = o.base;
+    o.base = theirs; // before the text changes, so the editor does not take it for typing
+    if (mine === base) {
+      replaceText(this.editor, theirs);
     } else {
-      const merged = applyPatch(theirs, createPatch(o.path, o.base, mine));
-      if (merged !== false) { this.editor.value = merged; o.dirty = true; } else {
+      const merged = applyPatch(theirs, createPatch(o.path, base, mine));
+      if (merged !== false) { replaceText(this.editor, merged); o.dirty = true; } else {
         const stamp = new Date().toISOString().slice(0, 16).replace(":", "");
         const copy = /\.\w+$/.test(o.path) ? o.path.replace(/(\.\w+)$/, ` (unsaved ${stamp})$1`) : `${o.path} (unsaved ${stamp})`;
         await this.host.files.write(copy, enc.encode(mine), Date.now());
-        this.editor.value = theirs;
+        replaceText(this.editor, theirs);
         o.dirty = false;
         toast(`${o.path} changed on another device while you typed. Your text is kept in "${copy}".`, 15_000);
         this.edited();
       }
     }
-    o.base = theirs;
-    this.editor.setSelectionRange(Math.min(pos[0], this.editor.value.length), Math.min(pos[1], this.editor.value.length));
     if (o.dirty) void this.saveNow().then(() => this.edited());
   }
 

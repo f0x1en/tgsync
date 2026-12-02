@@ -10,7 +10,7 @@ Work top to bottom. An item is done only when its check passes in Firefox (deskt
 
 - [x] 0. Checks in the repo: `web/e2e.mjs` (headless Firefox, demo mode): two people, start, invite, join, let in,
       both edit one note, move a file, pictures render; saves screenshots (desktop + phone, light + dark).
-- [ ] 1. Live preview editor (CodeMirror 6): Markdown styled while typing, pictures shown inline, [[links]]
+- [x] 1. Live preview editor (CodeMirror 6): Markdown styled while typing, pictures shown inline, [[links]]
       clickable, checkboxes tickable, RTL lines right-to-left. Reading view stays.
 - [ ] 2. Paste or drop a picture into a note: saved next to the note (or the vault's attachment folder),
       `![[name.png]]` inserted.

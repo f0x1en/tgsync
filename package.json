@@ -16,6 +16,12 @@
     "bench-notes": "esbuild host/scripts/bench-notes.ts --bundle --platform=node --format=esm --outfile=.test-out/bench-notes.mjs --packages=external --loader:.wasm=binary --target=node20 --log-level=warning && node --import ./test/node-window.mjs .test-out/bench-notes.mjs"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
     "@mtcute/core": "0.32.8",
     "@mtcute/node": "0.32.8",
     "@mtcute/wasm": "0.32.8",
