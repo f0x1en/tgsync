@@ -11,7 +11,7 @@ import { connect, saveCreds, type LoginPrompts } from "../host/src/node/telegram
 import { decodeInvite } from "../host/src/protocol.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../host/src/platform.ts";
-import { INTERNAL_DIR, TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
+import { INTERNAL_DIR, TMP_SUFFIX, makeIgnore, setConfigDir } from "../host/src/paths.ts";
 import { OfflineError } from "../host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { CHOICES, deviceIgnore } from "../src/choices.ts";
@@ -479,9 +479,11 @@ class App {
   /** Copy files into the vault; a .zip is unpacked; a folder keeps its inner layout. */
   async importFiles(list: File[], folder: boolean): Promise<void> {
     const f = this.host!.files;
-    const bad = (p: string) => p.split("/").some((x) => x === INTERNAL_DIR || x === ".." || x === "");
-    let n = 0;
+    const ignored = makeIgnore(); // built-in rules: .git/, .trash/, editor swap files, Obsidian's cache: never synced, so not copied
+    const bad = (p: string) => p.split("/").some((x) => x === INTERNAL_DIR || x === ".." || x === "") || ignored(p);
+    let n = 0, seen = 0;
     for (const file of list) {
+      if (list.length >= 20 && ++seen % 20 === 0) $("status").textContent = `↻ Importing ${seen} / ${list.length} files`;
       const rel = folder ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
       if (!rel || bad(rel)) continue;
       if (!folder && /\.zip$/i.test(file.name)) {
