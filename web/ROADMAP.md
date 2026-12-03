@@ -47,7 +47,7 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
 - [ ] 7. Bottom: `npm test` (host and plugin) passes; CI (`ci.yml`, `web.yml`) is green on GitHub. Fix what fails.
 - [ ] 8. Live: the GitHub Pages site (https://f0x1en.github.io/tgsync/) deploys from `web`, and `?demo` works
       there (checked in headless Firefox against the live address, not only locally).
-- [ ] 9. Tidy: no dead files or code from the old look (Vazirmatn, old screenshots in docs/), no unused
+- [x] 9. Tidy: no dead files or code from the old look (Vazirmatn, old screenshots in docs/), no unused
       dependencies, `npm audit` reviewed, `.gitignore` covers build output.
 - [ ] 10. Writing a note: a footer with when and by whom it was last changed; a small formatting bar on phones
       (bold, list, checkbox, link, picture); Ctrl/Cmd+N new note, Ctrl/Cmd+S save and sync, shown in Settings.
