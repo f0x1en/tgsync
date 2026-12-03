@@ -31,7 +31,9 @@ await new Promise((r) => server.once("listening", r));
 
 const profile = mkdtempSync(join(tmpdir(), "tgsync-web-test-"));
 const url = `http://localhost:${server.address().port}/test.html`;
-const chrome = spawn(browser, ["--headless=new", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, url], { stdio: "ignore" });
+// CI runners block Chrome's sandbox (no user namespaces); the page is our own test page on localhost
+const chrome = spawn(browser, ["--headless=new", "--no-first-run", "--no-default-browser-check", ...(process.env.CI ? ["--no-sandbox"] : []), `--user-data-dir=${profile}`, url], { stdio: "ignore" });
+chrome.on("error", (e) => done(`FAIL could not start ${browser} (set CHROME to a Chrome or Chromium binary): ${e.message}`));
 const timeout = setTimeout(() => done("FAIL timeout: no result in 120 s"), 120_000);
 
 const text = await result;

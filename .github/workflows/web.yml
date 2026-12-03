@@ -17,6 +17,7 @@ jobs:
         with: { node-version: "22", cache: npm }
       - run: npm ci
       - run: npm run web-test
+        env: { CHROME: google-chrome }
       - run: npm run web
       - uses: actions/upload-pages-artifact@v3
         with: { path: web/dist }
