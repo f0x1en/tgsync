@@ -570,7 +570,8 @@ class App {
       for (const p of allPaths) holder(dirOf(p)).append(this.fileItem(p, baseName(p)));
     }
     if (!allPaths.length && !dirs.length && !q) tree.append(h("p", { class: "empty-tree" }, "No notes yet."));
-    if (q && !tree.children.length) tree.append(h("p", { class: "empty-tree" }, "No file names match. Press Enter to search inside notes."));
+    if (q && !tree.children.length) tree.append(h("p", { class: "empty-tree" }, "No file names match."));
+    if (q) tree.append(h("button", { class: "file find-in", dir: "auto", onclick: () => { this.drawer(false); void this.searchContents(this.filter); } }, icon(Search), `Search inside notes for “${this.filter.trim()}”`));
     $("side").replaceChildren(h("label", { class: "find" }, icon(Search), search),
       h("div", { class: "side-tools" },
         h("button", { class: "new", onclick: () => void this.newNote() }, icon(Plus), "New note"),

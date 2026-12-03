@@ -323,6 +323,11 @@ try {
   await A.ev(`__fill("#side input[type=search]", "sprint"); document.querySelector("#side input[type=search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`);
   await A.until(`document.body.innerText.includes("Results for")`, "search results");
   await shots(A, "16-search", false);
+  await A.ev(`__fill("#side input[type=search]", "bob was"); true`);
+  await A.until(`!!document.querySelector(".find-in")`, "the search-inside row while typing");
+  await shots(A, "16b-filter", false);
+  await A.ev(`__btn("Search inside notes for “bob was”")`);
+  await A.until(`document.body.innerText.includes("Results for “bob was”") && document.body.innerText.includes("Ideas.md")`, "search inside notes from the row");
 
   step("keyboard: skip link, native controls only, focus is visible, Esc closes a menu");
   await A.go(URL0);

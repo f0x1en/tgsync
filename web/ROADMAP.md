@@ -60,8 +60,10 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
       person, demo mode explained in one line; toasts merge into one line instead of piling up.
       Done: covers show files and last sync (saved at each sync); "Name a vault, then start it or join a
       friend's"; one message line, messages of the same moment joined. Demo note kept at two lines: it says how.
-- [ ] 12. Look again as a user, every screen, desktop and phone, light and dark, Persian and English: fix what
+- [x] 12. Look again as a user, every screen, desktop and phone, light and dark, Persian and English: fix what
       feels slow, unclear or ugly. List the fixes in the commit.
+      Done: search inside notes is a visible row while typing (was only Enter); Edit/Preview shows which is on in
+      dark; one font in "Changed … by …"; the last vault's menu left on the home page (fixed with item 11).
 - [ ] 13. GitHub page a friend can read: README opens with what it is, a "Try it in your browser" link to the
       live demo, fresh screenshots of the web app (light, dark, phone, Persian), then install and details.
       Repo description and homepage set. A "Use it" part: open the link on any device (Android, iPhone,
