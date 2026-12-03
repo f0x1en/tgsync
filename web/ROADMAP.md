@@ -37,3 +37,24 @@ Work top to bottom. An item is done only when its check passes in Firefox (deskt
 
 Obsidian extras: quick switcher, link rewriting on move, backlinks, tags, outline (dropped by the user,
 2026-12-02). Plugins, canvas, graph view, tabs/split panes.
+
+## Loop 2 (2026-12-03): from a working app to a very good one, bottom up
+
+Same rule: an item is done only when `npm test` (where it touches host/ or src/), `npm run web-test` and
+`npm run web-e2e` pass, the screenshots were looked at, and it is committed and pushed (`git push origin web`).
+Colours: the desktop palette (neutral greys, amber for links/focus/highlights, no blue). Fonts: Estedad, Plex Mono.
+
+- [ ] 7. Bottom: `npm test` (host and plugin) passes; CI (`ci.yml`, `web.yml`) is green on GitHub. Fix what fails.
+- [ ] 8. Live: the GitHub Pages site (https://f0x1en.github.io/tgsync/) deploys from `web`, and `?demo` works
+      there (checked in headless Firefox against the live address, not only locally).
+- [ ] 9. Tidy: no dead files or code from the old look (Vazirmatn, old screenshots in docs/), no unused
+      dependencies, `npm audit` reviewed, `.gitignore` covers build output.
+- [ ] 10. Writing a note: a footer with when and by whom it was last changed; a small formatting bar on phones
+      (bold, list, checkbox, link, picture); Ctrl/Cmd+N new note, Ctrl/Cmd+S save and sync, shown in Settings.
+- [ ] 11. Home and first run: vaults as notebook covers (name, files, last sync), a clear first step for a new
+      person, demo mode explained in one line; toasts merge into one line instead of piling up.
+- [ ] 12. Look again as a user, every screen, desktop and phone, light and dark, Persian and English: fix what
+      feels slow, unclear or ugly. List the fixes in the commit.
+- [ ] 13. GitHub page a friend can read: README opens with what it is, a "Try it in your browser" link to the
+      live demo, fresh screenshots of the web app (light, dark, phone, Persian), then install and details.
+      Repo description and homepage set.
