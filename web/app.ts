@@ -58,11 +58,15 @@ const msg = (e: unknown) => (e as Error)?.message || String(e);
 /** Long work in the status pill: "Uploading 40 / 300 files". The next state replaces it. */
 function progress(text: string): void { $("status").textContent = text; $("status").dataset.state = "syncing"; }
 
+/** One message line at a time; messages of the same moment ("1 uploaded", "1 downloaded") join into it. */
 function toast(text: string, ms = 5000): void {
-  const t = h("div", { class: "toast", role: "status", title: "Tap to close", onclick: () => t.remove() }, text);
-  $("toasts").append(t);
-  while ($("toasts").children.length > 3) $("toasts").firstElementChild!.remove(); // the newest three, not a wall
-  setTimeout(() => t.remove(), ms);
+  let t = $("toasts").firstElementChild as HTMLElement | null;
+  if (t && Date.now() - Number(t.dataset.at) < 1500) t.textContent = `${t.textContent!.replace(/[^.!?]$/, "$&.")} ${text}`;
+  else { t?.remove(); const n = h("div", { class: "toast", role: "status", title: "Tap to close", onclick: () => n.remove() }, text); $("toasts").append(n); t = n; }
+  t.dataset.at = String(Date.now());
+  clearTimeout(Number(t.dataset.timer));
+  const el = t;
+  t.dataset.timer = String(setTimeout(() => el.remove(), ms));
 }
 
 /** Formatting buttons under the editor (phones only, see style.css). They keep the focus in the text. */
@@ -270,6 +274,7 @@ class App {
     await this.closeVault();
     document.title = "tgsync web";
     $("vault-name").textContent = "tgsync web";
+    document.getElementById("vault-menu")?.remove();
     $("actions").replaceChildren(h("button", { onclick: () => void this.settingsDialog() }, icon(Settings), "Settings"));
     $("status").textContent = "";
     $("side").replaceChildren();
@@ -287,9 +292,14 @@ class App {
       h("h1", {}, names.length ? "Your vaults" : "Notes you share through Telegram"),
       h("p", { class: "lead" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group with your friends."),
       DEMO ? h("p", { class: "note" }, "Demo mode: groups live in this browser, not on Telegram. To play a second person, open a second tab and pick “Use another account” on the vault's setup page.") : null,
-      names.length ? h("ul", { class: "vaults" }, ...names.map((n) => h("li", {},
-        h("button", { onclick: () => this.openVault(n) }, h("span", { dir: "auto" }, n), h("span", { class: "open" }, "Open"))))) : null,
-      h("form", { class: "new-vault", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "New vault")),
+      names.length ? h("ul", { class: "vaults" }, ...names.map((n) => {
+        const seen = JSON.parse(localStorage.getItem(`tgsync-web/seen/${n}`) ?? "null") as { files: number; at: number } | null;
+        return h("li", {}, h("button", { class: "cover", onclick: () => this.openVault(n) }, h("span", { class: "cover-name", dir: "auto" }, n),
+          h("span", { class: "cover-facts" }, seen ? `${seen.files} ${seen.files === 1 ? "file" : "files"}` : "Not synced yet", seen ? h("span", {}, "synced ", time(seen.at)) : null)));
+      })) : null,
+      h("h2", { class: "start" }, names.length ? "Another vault" : "Start here"),
+      h("p", { class: "hint" }, "Name a vault, then start it or join a friend's with their invite."),
+      h("form", { class: "new-vault", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "Make vault")),
     ));
     if (!names.length) input.focus();
   }
@@ -993,6 +1003,7 @@ class App {
         await this.reloadOpen();
       }
       this.show(this.settings.auto ? "synced" : "paused");
+      localStorage.setItem(`tgsync-web/seen/${this.vault}`, JSON.stringify({ files: allPaths.length, at: Math.floor(Date.now() / 1000) })); // for its cover on the home page
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (host !== this.host) return;

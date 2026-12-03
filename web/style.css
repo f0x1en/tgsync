@@ -259,11 +259,17 @@ body.no-side #view { background-color: var(--paper); }
 /* ---------------------------------------------------------------- home */
 .home h1 { font-size: 3rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.08; margin-bottom: .6rem; max-width: 14ch; }
 .home .lead { font-size: 1.1rem; color: var(--muted); max-width: 38rem; margin: 0 0 2rem; }
-.vaults { list-style: none; padding: 0; margin: 0 0 1.5rem; border-top: 1px solid var(--line); }
-.vaults li { border-bottom: 1px solid var(--line); }
-.vaults button { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: start; background: transparent; color: var(--ink); border: none; border-radius: 0; padding: .85rem .3rem; font-size: 1.1rem; font-weight: 600; }
-.vaults button:hover { background: var(--hover); filter: none; }
-.vaults .open { color: var(--muted); font: .8rem var(--mono); }
+/* vaults as notebook covers: the spine's black, a bound edge, the name set large */
+.vaults { list-style: none; padding: 0; margin: 0 0 2.5rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 1rem; }
+.cover { width: 100%; aspect-ratio: 4 / 5; display: flex; flex-direction: column; justify-content: space-between; align-items: stretch; text-align: start;
+  background: var(--rail); color: var(--rail-ink); border: 1px solid var(--rail-line); border-inline-start: 10px solid #0c0c0c; border-radius: 4px 8px 8px 4px;
+  padding: 1rem 1rem .9rem; box-shadow: var(--shadow); transition: translate .12s; }
+.cover:hover { filter: none; translate: 0 -2px; }
+.cover:focus-visible { outline-color: var(--accent); }
+.cover-name { font-size: 1.35rem; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.cover-facts { display: flex; flex-direction: column; gap: .1rem; color: var(--rail-muted); font: .75rem/1.5 var(--mono); }
+.cover-facts time { font-size: inherit; }
+.home h2.start { margin: 0 0 .1rem; }
 .new-vault { display: flex; gap: .5rem; }
 .new-vault input { flex: 1; }
 .note { background: var(--sheet); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 6px; padding: .7rem 1rem; margin: 0 0 1.5rem; }
@@ -319,8 +325,7 @@ dialog .body > :first-child { margin-top: 0; }
   .step::before { width: 1.8rem; height: 1.8rem; }
   /* the newest toast only, over the vault-name strip: never over the text being typed or the note's buttons */
   #toasts { inset-block: calc(.35rem + env(safe-area-inset-top)) auto; inset-inline: .5rem; max-width: none; }
-  .toast:not(:last-child) { display: none; }
-  /* notches and rounded corners */
+    /* notches and rounded corners */
   #rail { padding-top: env(safe-area-inset-top); padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
   body.drawer #actions { padding-bottom: calc(.7rem + env(safe-area-inset-bottom)); }
 }

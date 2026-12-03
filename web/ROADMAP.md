@@ -53,8 +53,10 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
       (bold, list, checkbox, link, picture); a key for a new note, Ctrl/Cmd+S save and sync, shown in Settings.
       Done: "Changed 5 min ago by bob" in the note's bar (from the local log, nothing fetched; hidden on phones);
       the bar under the editor on phones; Alt+N new note (browsers keep Ctrl+N for a new window), Ctrl/Cmd+S.
-- [ ] 11. Home and first run: vaults as notebook covers (name, files, last sync), a clear first step for a new
+- [x] 11. Home and first run: vaults as notebook covers (name, files, last sync), a clear first step for a new
       person, demo mode explained in one line; toasts merge into one line instead of piling up.
+      Done: covers show files and last sync (saved at each sync); "Name a vault, then start it or join a
+      friend's"; one message line, messages of the same moment joined. Demo note kept at two lines: it says how.
 - [ ] 12. Look again as a user, every screen, desktop and phone, light and dark, Persian and English: fix what
       feels slow, unclear or ugly. List the fixes in the commit.
 - [ ] 13. GitHub page a friend can read: README opens with what it is, a "Try it in your browser" link to the

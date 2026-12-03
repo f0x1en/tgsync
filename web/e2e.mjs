@@ -208,6 +208,10 @@ try {
   await B.go(URL0);
   await B.ev(`__btn("All vaults")`).catch(() => {});
   await B.until(`!!document.querySelector("#view form input")`, "bob home");
+  await B.until(`/\\d+ files/.test(document.querySelector(".cover")?.textContent ?? "")`, "the vault's cover: its files and last sync");
+  if (await B.ev(`!!document.getElementById("vault-menu")`)) throw new Error("home still shows the last vault's menu");
+  await shots(B, "01b-vaults");
+  await B.axe("home with a vault");
   await B.ev(`__fill("#view form input", "Team (bob)"); document.querySelector("#view form").requestSubmit(); true`);
   await B.until(`document.body.innerText.includes("Two steps")`, "bob setup");
   await B.ev(`__fill("details.more input", "bob")`);
