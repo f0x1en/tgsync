@@ -268,7 +268,9 @@ try {
   await A.ev(`__keys(["i"])`);
   await A.until(`document.querySelector(".cm-vim-panel")?.textContent.includes("INSERT")`, "insert mode shown");
   await shots(A, "08b-vim", false);
-  await A.ev(`__keys(["Escape", ":"])`);
+  await A.ev(`__keys(["Escape"]); document.querySelector(".editor").cmView.measure(); true`); // a hidden test tab draws no frames: measure by hand
+  await A.until(`!!document.querySelector(".cm-vimCursorLayer .cm-fat-cursor")`, "block cursor in normal mode");
+  await A.ev(`__keys([":"])`);
   await A.until(`!!document.querySelector(".cm-vim-panel input")`, "ex prompt");
   await A.ev(`const i = document.querySelector(".cm-vim-panel input"); i.value = "w"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true })); true`);
   await A.until(`[...document.querySelectorAll(".toast")].some((t) => /up to date|uploaded/.test(t.textContent))`, ":w saved and synced");

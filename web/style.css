@@ -208,8 +208,9 @@ body.no-side #view { background-color: var(--paper); }
 .editor .cm-cursor { border-left: 2px solid var(--accent); }
 .editor .cm-selectionBackground, .editor .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 24%, transparent) !important; }
 .editor .cm-placeholder { color: var(--muted); }
-/* vim mode: the block cursor in the ink colour; the mode line under the text */
-.editor .cm-fat-cursor { background: color-mix(in srgb, var(--accent) 45%, transparent) !important; color: inherit !important; outline: none !important; }
+/* vim mode: a solid amber block cursor; the mode line under the text */
+.editor .cm-fat-cursor { background: var(--accent) !important; color: var(--on-accent) !important; outline: none !important; }
+.editor .cm-vimCursorLayer { animation: none !important; } /* a steady block: a blinking one was easy to lose */
 .editor .cm-editor:not(.cm-focused) .cm-fat-cursor { background: none !important; outline: 1px solid var(--accent) !important; }
 .editor .cm-panels { background: var(--paper); color: var(--muted); border-top: 1px solid var(--line) !important; }
 .editor .cm-vim-panel { padding: .2rem 1rem; font: .85rem/1.6 var(--mono); min-height: 1.6em; }
