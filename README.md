@@ -1,26 +1,54 @@
 # tgsync
 
-**Obsidian Sync, but free.** Your vault lives in a private Telegram group, end-to-end encrypted.
-Telegram stores it and sees only gibberish. Share a vault with friends; when two people edit the
-same note, the edits merge.
+Shared notes that sync through a private Telegram group, end-to-end encrypted. Telegram stores them and
+sees only gibberish. Write with friends in your browser, on your phone, or in Obsidian; when two people
+edit the same note at once, both edits stay.
 
-- Free, unlimited storage (Telegram's)
-- End-to-end encrypted: AES-256-GCM, keys never leave your devices
-- Syncs by itself, a few seconds after you type; other devices' changes arrive within seconds
-- Choose what syncs on each device (images, videos, PDFs, themes, plugins, folders…)
-- Notes merge (CRDT); other files keep both versions, nothing is lost
-- Older versions of any file, deleted files, the whole vault as it was: one click back
-- Computers (Windows, macOS, Linux) and phones (Android, iPhone, iPad)
-
-> Alpha. Try it on a copy of your vault first.
+**Try it now, no account needed:** <https://f0x1en.github.io/tgsync/?demo>
+(demo mode: everything stays in your browser; open a second tab to play a second person)
 
 <p>
-  <img src="docs/setup.png" alt="First screen: join a vault with an invite, or start a new one" width="560">
-  <img src="docs/phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="220">
+  <img src="docs/web-note.png" alt="A note open in tgsync web: the file list on a dark spine, the note on dotted paper" width="620">
+  <img src="docs/web-phone.png" alt="The same note on a phone, with the formatting bar" width="170">
 </p>
-<img src="docs/synced.png" alt="Once synced: status, history, what syncs on this device" width="560">
+<p>
+  <img src="docs/web-persian-dark.png" alt="A Persian note in dark mode, right to left" width="395">
+  <img src="docs/web-home-dark.png" alt="The home page: each vault is a notebook cover" width="395">
+</p>
 
-## Install (2 minutes, the same on a computer and a phone)
+- Free: Telegram keeps the files, as much as you like
+- End-to-end encrypted (AES-256-GCM); keys never leave your devices
+- Syncs by itself a few seconds after you type; notes merge, other files keep both versions
+- History: older versions of any file, deleted files, the whole vault as it was
+- Persian and English, light and dark, phones and computers
+- Alpha: keep a copy of anything important
+
+## Use it in your browser
+
+1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. To keep it as an app: on Android
+   (Chrome) menu, **Install app**; on an iPhone (Safari) **Share**, **Add to Home Screen**; on a computer
+   the install icon in the address bar.
+2. Name a vault, then **start** it, or **join** a friend's with the invite they sent you.
+3. Log in to Telegram: phone number, then the code Telegram sends.
+   Starting a vault also needs a free Telegram API key, once (my.telegram.org, API development tools);
+   joining does not, the invite brings it.
+4. Write. The dot next to the vault's name shows the sync state; tap it to sync now. Invite people
+   from the vault's menu, **Members**.
+
+Nothing to install or host: the site is a static page, your notes live in your browser's private storage
+and, encrypted, in your Telegram group. Where Telegram is blocked, syncing needs a VPN (the page itself
+loads anyway).
+
+## Use it in Obsidian
+
+The same vaults and invites work in the Obsidian plugin, on computers and phones.
+
+<p>
+  <img src="docs/setup.png" alt="The plugin's first screen: join a vault with an invite, or start a new one" width="480">
+  <img src="docs/phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="190">
+</p>
+
+### Install (2 minutes, the same on a computer and a phone)
 
 1. Install **BRAT**: open this link (paste it into your browser's address bar) →
    `obsidian://show-plugin?id=obsidian42-brat` → **Install** → **Enable**.
@@ -33,7 +61,7 @@ BRAT keeps it updated on every device. No BRAT? Download `main.js`, `manifest.js
 [latest release](https://github.com/f0x1en/tgsync/releases/latest) into
 `<vault>/.obsidian/plugins/tgsync/`.
 
-## Use
+### Use
 
 Settings → tgsync asks one thing first: **Join a vault** (you have an invite) or **Start a vault**.
 
@@ -64,6 +92,8 @@ on a phone, use a VPN app.
 second computer. Keys and the Telegram login stay in that vault's Keychain on the phone (Obsidian's encrypted
 secret storage; each vault on a phone logs in once): reinstalling Obsidian there means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
 
+<img src="docs/synced.png" alt="The plugin once synced: status, history, what syncs on this device" width="560">
+
 ## How it works
 
 ```
@@ -75,22 +105,19 @@ The group is an append-only log of encrypted messages; every device replays it t
 reaches the same files, no server deciding anything. If Telegram says "slow down", tgsync does,
 then speeds back up by itself. Details: [PROTOCOL.md](PROTOCOL.md), [HACKING.md](HACKING.md).
 
-## tgsync web (no Obsidian)
+## tgsync web, for developers
 
-`web/` is the same vault in a browser: file tree, Markdown editor and preview (Persian and English),
-search, members, history, deleted files, versions, import and export. No server of its own: a static
-site that talks to Telegram over WebSocket and keeps the vault in the browser's private storage (OPFS).
-Its vaults and invites work with the Obsidian plugin too. Installable as an app (PWA).
+`web/` is the browser version: file tree, live-preview Markdown editor (vim keys optional), search,
+members, history, deleted files, versions, import and export. No server of its own: a static site that
+talks to Telegram over WebSocket and keeps the vault in the browser's private storage (OPFS). A strict
+Content-Security-Policy and HTML-free note rendering keep scripts out. The web build never carries an API
+key: the vault's owner types theirs once, and invites bring it to new members.
 
 ```bash
-npm run web          # build web/dist/ (host it anywhere static, or: npx serve web/dist)
-npm run web-test     # tests in headless Chromium
+npm run web          # build web/dist/ (any static host works; GitHub Pages publishes it from CI)
+npm run web-test     # storage and sync tests in headless Chromium
+npm run web-e2e      # two people in headless Firefox (demo mode): screenshots in web/dist-shots/
 ```
-
-Add `?demo` to the address for demo mode: groups live in the browser instead of Telegram, so two tabs
-can play two people without a Telegram account. The web build never carries an API key: the vault's
-owner types theirs once, and invites bring it to new members. Keys are kept in the browser's
-localStorage; a strict Content-Security-Policy and HTML-free note rendering keep scripts out.
 
 ## Security and limits
 
