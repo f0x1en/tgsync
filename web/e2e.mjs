@@ -42,7 +42,11 @@ const send = (method, params = {}) => new Promise((r) => { const id = ++n; wait.
 
 // In-page helpers. Note text goes through __text/__type so the editor can change without touching the steps.
 const HELP = `
-window.__btn = (t) => { const b = [...document.querySelectorAll("dialog[open] button, button")].reverse().find((b) => (b.textContent.trim() === t || b.textContent.trim() === t + (b.querySelector(".badge")?.textContent ?? "") || b.getAttribute("aria-label") === t) && !b.disabled && b.offsetParent !== null); if (!b) throw new Error("no button " + t); b.click(); return true; };
+window.__btn = (t) => {
+  const all = [...document.querySelectorAll("dialog[open] button, button")].reverse().filter((b) => (b.textContent.trim() === t || b.textContent.trim() === t + (b.querySelector(".badge")?.textContent ?? "") || b.getAttribute("aria-label") === t) && !b.disabled);
+  let b = all.find((b) => b.offsetParent !== null);
+  if (!b) { b = all.find((b) => { const m = b.closest("details.menu:not([open])"); return !!m && m.offsetParent !== null; }); if (b) b.closest("details.menu").open = true; } // in a closed menu: open it, as a person would
+  if (!b) throw new Error("no button " + t); b.click(); return true; };
 window.__fill = (sel, v) => { const e = document.querySelector(sel); if (!e) throw new Error("no " + sel); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return true; };
 window.__file = (p) => { const b = [...document.querySelectorAll(".file")].find((b) => b.title === p); if (!b) throw new Error("no file " + p); b.click(); return true; };
 window.__text = () => { const e = document.querySelector(".editor"); if (!e) throw new Error("no editor"); return e.cmView ? e.cmView.state.doc.toString() : e.value; };
@@ -319,7 +323,7 @@ try {
   // Headless Firefox's key actions do not activate buttons (not even on a bare page), so Enter itself is not
   // pressed here: every control must be a native <button>/<summary>/<a>/<input>, which browsers activate on
   // Enter and Space, and reachable with Tab (no tabindex below 0, nothing clickable that is a plain <div>).
-  const odd = await A.ev(`JSON.stringify([...document.querySelectorAll("[onclick], .file, .menu-list > :not(hr), #actions > *, .tree summary")]
+  const odd = await A.ev(`JSON.stringify([...document.querySelectorAll("[onclick], .file, .menu-list > :not(hr), #actions > *, .menu > summary, .tree summary")]
     .filter((e) => !["BUTTON", "SUMMARY", "A", "INPUT"].includes(e.tagName) || e.tabIndex < 0).map((e) => e.outerHTML.slice(0, 60)))`);
   if (odd !== "[]") throw new Error(`controls a keyboard cannot use: ${odd}`);
   await A.ev(`document.querySelector("#side input[type=search]").focus(); true`);

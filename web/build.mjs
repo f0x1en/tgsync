@@ -24,12 +24,13 @@ await esbuild.build({
   logOverride: { "empty-import-meta": "silent" },
 });
 
-for (const f of ["index.html", "style.css", "sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable.png", "apple-touch-icon.png", "fonts/Vazirmatn.woff2", "fonts/OFL.txt", ...(test ? ["test.html"] : [])]) {
+for (const f of ["index.html", "style.css", "sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable.png", "apple-touch-icon.png", ...(test ? ["test.html"] : [])]) {
   await cp(`web/${f}`, `${out}/${f}`);
 }
-// IBM Plex Sans Arabic sets Persian and English alike; Plex Mono the small facts (times, sync state)
+// Estedad sets Persian and English alike (one variable file per script); Plex Mono the small facts (times, sync state)
 const fs = "node_modules/@fontsource";
-for (const w of [400, 500, 600, 700]) for (const sub of ["arabic", "latin"]) await cp(`${fs}/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-${sub}-${w}-normal.woff2`, `${out}/fonts/plex-${sub}-${w}.woff2`);
+for (const sub of ["arabic", "latin"]) await cp(`${fs}-variable/estedad/files/estedad-${sub}-wght-normal.woff2`, `${out}/fonts/estedad-${sub}.woff2`);
 for (const w of [400, 500]) await cp(`${fs}/ibm-plex-mono/files/ibm-plex-mono-latin-${w}-normal.woff2`, `${out}/fonts/plex-mono-${w}.woff2`);
-await cp(`${fs}/ibm-plex-sans-arabic/LICENSE`, `${out}/fonts/Plex-OFL.txt`);
+await cp(`${fs}-variable/estedad/LICENSE`, `${out}/fonts/Estedad-OFL.txt`);
+await cp(`${fs}/ibm-plex-mono/LICENSE`, `${out}/fonts/Plex-OFL.txt`);
 console.log(`built ${out}/`);

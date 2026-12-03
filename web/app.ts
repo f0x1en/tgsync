@@ -19,7 +19,7 @@ import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/set
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
 import { createEditor, replaceText } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
-import { createElement as svg, Ellipsis, Eye, File, FileText, Folder, History, Image, Library, Pencil, Plus, RefreshCw, ScrollText, Search, Settings, Trash, Users, type IconNode } from "lucide";
+import { createElement as svg, ChevronsUpDown, Download, Ellipsis, Eye, File, FileText, FileUp, Folder, FolderInput, FolderOutput, FolderPlus, History, Image, Library, Pencil, Plus, RefreshCw, ScrollText, Search, Settings, TextCursorInput, Trash, Users, type IconNode } from "lucide";
 
 usePlatform(webPlatform);
 setConfigDir(".obsidian"); // the same built-in rules as Obsidian vaults: one vault works from both
@@ -339,15 +339,21 @@ class App {
     const set = !!this.host?.cfg();
     const b = (ic: IconNode, text: string, fn: () => void, title = text, extra: Node | null = null) => h("button", { title, onclick: () => { this.drawer(false); fn(); } }, icon(ic), text, extra);
     const n = this.pending.length;
-    $("actions").replaceChildren(
-      ...[set && b(RefreshCw, "Sync now", () => void this.sync(true), "Upload your changes and get everyone else's"),
+    const items = [set && b(RefreshCw, "Sync now", () => void this.sync(true), "Upload your changes and get everyone else's"),
         set && b(Users, "Members", () => void this.membersDialog(), n ? `${n} waiting to join` : "Members and invites", n ? h("span", { class: "badge" }, String(n)) : null),
         set && b(History, "History", () => void this.historyDialog(), "Vault history: go back to an earlier point"),
         set && b(Trash, "Deleted files", () => void this.deletedDialog()),
         b(ScrollText, "Sync log", () => void this.logDialog()),
         b(Settings, "Settings", () => void this.settingsDialog()),
-        b(Library, "All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x),
-    );
+        b(Library, "All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x);
+    document.getElementById("vault-menu")?.remove();
+    if (!set) { $("actions").replaceChildren(...items); return; }
+    // a working vault: everything about the vault sits in one menu under its name, the files get the room
+    $("actions").replaceChildren();
+    const m = menu(h("span", { class: "vm" }, h("span", { class: "vm-name", dir: "auto" }, this.vault ?? ""), n ? h("span", { class: "badge" }, String(n)) : null, icon(ChevronsUpDown)),
+      `${this.vault}${n ? ` ${n}` : ""}: vault menu (members, history, settings)`, [...items.slice(0, -1), "-", items[items.length - 1]]);
+    m.id = "vault-menu";
+    $("vault-name").after(m);
   }
 
   // ---------------------------------------------------------------- setup: join or start
@@ -549,11 +555,11 @@ class App {
       h("div", { class: "side-tools" },
         h("button", { class: "new", onclick: () => void this.newNote() }, icon(Plus), "New note"),
         menu(icon(Ellipsis), "More: folders, import, export", [
-          h("button", { onclick: () => void this.newFolder() }, "New folder"),
+          h("button", { onclick: () => void this.newFolder() }, icon(FolderPlus), "New folder"),
           "-",
-          h("button", { title: "An Obsidian vault, say", onclick: () => this.pickFiles(true) }, "Import a folder"),
-          h("button", { title: "A .zip is unpacked", onclick: () => this.pickFiles(false) }, "Import files"),
-          h("button", { onclick: () => void busy(null, () => this.exportZip()) }, "Download as zip"),
+          h("button", { title: "An Obsidian vault, say", onclick: () => this.pickFiles(true) }, icon(FolderInput), "Import a folder"),
+          h("button", { title: "A .zip is unpacked", onclick: () => this.pickFiles(false) }, icon(FileUp), "Import files"),
+          h("button", { onclick: () => void busy(null, () => this.exportZip()) }, icon(Download), "Download as zip"),
         ])),
       tree);
   }
@@ -662,11 +668,11 @@ class App {
       h("span", { class: "crumbs", dir: "auto", title: path }, dirOf(path) ? `${dirOf(path).replaceAll("/", " / ")} / ` : "", h("strong", {}, baseName(path).replace(/\.md$/i, ""))),
       ...extra,
       menu(icon(Ellipsis), "File: versions, rename, delete", [
-        h("button", { onclick: () => void this.versionsDialog(path) }, "Versions"),
-        h("button", { onclick: () => void this.rename(path) }, "Rename"),
-        h("button", { onclick: () => void this.moveDialog(path) }, "Move to folder"),
+        h("button", { onclick: () => void this.versionsDialog(path) }, icon(History), "Versions"),
+        h("button", { onclick: () => void this.rename(path) }, icon(TextCursorInput), "Rename"),
+        h("button", { onclick: () => void this.moveDialog(path) }, icon(FolderOutput), "Move to folder"),
         "-",
-        h("button", { class: "danger", onclick: () => void this.remove(path) }, "Delete"),
+        h("button", { class: "danger", onclick: () => void this.remove(path) }, icon(Trash), "Delete"),
       ]));
     if (!isText(path)) {
       this.open = { path, base: "", dirty: false, mode };
