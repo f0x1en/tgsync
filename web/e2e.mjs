@@ -269,6 +269,13 @@ try {
   await A.until(`[...document.querySelectorAll(".toast")].some((t) => /up to date|uploaded/.test(t.textContent))`, ":w saved and synced");
   await A.ev(`localStorage.setItem("tgsync-web/vim", "0"); true`);
 
+  step("alice: formatting bar (checkbox on, then off) and who changed the note last");
+  await A.ev(`const v = document.querySelector(".editor").cmView; v.dispatch({ selection: { anchor: v.state.doc.line(3).from } }); document.querySelector('.fmt [aria-label="Checkbox"]').click(); true`);
+  await A.until(`__text().split("\\n")[2].startsWith("- [ ] ")`, "checkbox added");
+  await A.ev(`document.querySelector('.fmt [aria-label="Checkbox"]').click(); true`);
+  await A.until(`!__text().split("\\n")[2].startsWith("- [ ] ")`, "checkbox taken off");
+  await A.until(`/^Changed .+ by (alice|bob)$/.test(document.querySelector(".filebar .meta")?.textContent ?? "")`, "who changed the note last");
+
   step("alice moves a note into a folder; bob gets it moved");
   await A.ev(`__drop(__folder("Plans"), "Daily/2026-12-01.md")`);
   await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md")`, "moved at alice");

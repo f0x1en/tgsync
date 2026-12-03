@@ -49,8 +49,10 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
       there (checked in headless Firefox against the live address, not only locally).
 - [x] 9. Tidy: no dead files or code from the old look (Vazirmatn, old screenshots in docs/), no unused
       dependencies, `npm audit` reviewed, `.gitignore` covers build output.
-- [ ] 10. Writing a note: a footer with when and by whom it was last changed; a small formatting bar on phones
-      (bold, list, checkbox, link, picture); Ctrl/Cmd+N new note, Ctrl/Cmd+S save and sync, shown in Settings.
+- [x] 10. Writing a note: when and by whom it was last changed; a small formatting bar on phones
+      (bold, list, checkbox, link, picture); a key for a new note, Ctrl/Cmd+S save and sync, shown in Settings.
+      Done: "Changed 5 min ago by bob" in the note's bar (from the local log, nothing fetched; hidden on phones);
+      the bar under the editor on phones; Alt+N new note (browsers keep Ctrl+N for a new window), Ctrl/Cmd+S.
 - [ ] 11. Home and first run: vaults as notebook covers (name, files, last sync), a clear first step for a new
       person, demo mode explained in one line; toasts merge into one line instead of piling up.
 - [ ] 12. Look again as a user, every screen, desktop and phone, light and dark, Persian and English: fix what

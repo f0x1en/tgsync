@@ -187,6 +187,8 @@ body.no-side #view { background-color: var(--paper); }
 .filebar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: .5rem; padding: .45rem .8rem .45rem 1rem; background: var(--sheet); border-bottom: 1px solid var(--line); }
 .crumbs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: .8rem var(--mono); }
 .crumbs strong { color: var(--ink); font: 600 .95rem "Estedad", sans-serif; }
+.filebar .meta { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.fmt { display: none; }
 .seg { display: inline-flex; padding: 2px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
 .seg button, .tab { background: transparent; color: var(--muted); border: none; padding: .25rem .7rem; border-radius: 5px; font-weight: 500; }
 .seg button:hover, .tab:hover { color: var(--ink); filter: none; }
@@ -309,6 +311,10 @@ dialog .body > :first-child { margin-top: 0; }
   .editor .cm-content { padding: 1.2rem 1rem 30vh; margin-inline-start: .7rem; }
   .preview { padding: 1.2rem 1rem 30vh; margin-inline-start: .7rem; width: auto; }
   .seg button { padding: .25rem .6rem; }
+  .filebar .meta { display: none; }
+  /* the formatting bar: under the text, above the keyboard */
+  .fmt { display: flex; justify-content: space-around; padding: .2rem .5rem calc(.2rem + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+  .fmt button.icon { color: var(--muted); min-width: 44px; justify-content: center; }
   .step { grid-template-columns: 1.8rem minmax(0, 1fr); column-gap: .7rem; }
   .step::before { width: 1.8rem; height: 1.8rem; }
   /* the newest toast only, over the vault-name strip: never over the text being typed or the note's buttons */

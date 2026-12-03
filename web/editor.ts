@@ -232,7 +232,7 @@ const highlight = HighlightStyle.define([
   { tag: t.strong, fontWeight: "700" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
-  { tag: [t.monospace], fontFamily: "ui-monospace, 'JetBrains Mono', monospace", fontSize: ".92em" },
+  { tag: [t.monospace], fontFamily: "var(--mono)", fontSize: ".92em" },
   { tag: [t.link, t.url], color: "var(--accent)" },
   { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: "var(--muted)" },
   { tag: t.quote, color: "var(--muted)" },
@@ -269,7 +269,7 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
         history(), drawSelection(), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
         markdown({ base: markdownLanguage }), syntaxHighlighting(highlight), live, tables(hooks),
         placeholder("Start writing…"),
-        keymap.of([{ key: "Mod-b", run: wrap("**") }, { key: "Mod-i", run: wrap("*") }, ...markdownKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        keymap.of([{ key: "Mod-s", run: () => { hooks.save(); return true; } }, { key: "Mod-b", run: wrap("**") }, { key: "Mod-i", run: wrap("*") }, ...markdownKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Note text" }),
         EditorView.updateListener.of((u) => { if (u.docChanged) hooks.change(u.state.doc.toString()); }),
         EditorView.domEventHandlers({
@@ -316,6 +316,26 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
   });
   hooksOf.set(view, hooks);
   return view;
+}
+
+/** The formatting bar (phones): bold, a list or checkbox line (again: off), a [[link]]. */
+export function format(view: EditorView, kind: "bold" | "list" | "task" | "link"): void {
+  if (kind === "bold") wrap("**")(view);
+  else if (kind === "link") view.dispatch(view.state.changeByRange((r) => ({ changes: [{ from: r.from, insert: "[[" }, { from: r.to, insert: "]]" }], range: EditorSelection.range(r.from + 2, r.to + 2) })));
+  else {
+    const mark = kind === "list" ? "- " : "- [ ] ", doc = view.state.doc, lines = new Set<number>();
+    for (const r of view.state.selection.ranges) for (let n = doc.lineAt(r.from).number; n <= doc.lineAt(r.to).number; n++) lines.add(n);
+    view.dispatch({ changes: [...lines].map((n) => { const l = doc.line(n); return l.text.startsWith(mark) ? { from: l.from, to: l.from + mark.length } : { from: l.from, insert: mark }; }) });
+  }
+  view.focus();
+}
+
+/** Pictures picked from the formatting bar: saved like pasted ones, linked at the cursor. */
+export async function attachFiles(view: EditorView, files: File[]): Promise<void> {
+  const text = await hooksOf.get(view)!.attach(files);
+  const { from, to } = view.state.selection.main;
+  if (text) view.dispatch(view.state.replaceSelection(ownLines(view, from, to, text)));
+  view.focus();
 }
 
 /** Put new text in, keeping the cursor where it was (clamped). */

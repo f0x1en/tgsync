@@ -17,9 +17,9 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { CHOICES, deviceIgnore } from "../src/choices.ts";
 import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/setup.ts";
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
-import { createEditor, replaceText } from "./editor.ts";
+import { attachFiles, createEditor, format, replaceText } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
-import { createElement as svg, ChevronsUpDown, Download, Ellipsis, Eye, File, FileText, FileUp, Folder, FolderInput, FolderOutput, FolderPlus, History, Image, Library, Pencil, Plus, RefreshCw, ScrollText, Search, Settings, TextCursorInput, Trash, Users, type IconNode } from "lucide";
+import { createElement as svg, Bold, ChevronsUpDown, ImagePlus, Link, List, SquareCheck, Download, Ellipsis, Eye, File, FileText, FileUp, Folder, FolderInput, FolderOutput, FolderPlus, History, Image, Library, Pencil, Plus, RefreshCw, ScrollText, Search, Settings, TextCursorInput, Trash, Users, type IconNode } from "lucide";
 
 usePlatform(webPlatform);
 setConfigDir(".obsidian"); // the same built-in rules as Obsidian vaults: one vault works from both
@@ -63,6 +63,15 @@ function toast(text: string, ms = 5000): void {
   $("toasts").append(t);
   while ($("toasts").children.length > 3) $("toasts").firstElementChild!.remove(); // the newest three, not a wall
   setTimeout(() => t.remove(), ms);
+}
+
+/** Formatting buttons under the editor (phones only, see style.css). They keep the focus in the text. */
+function formatBar(view: EditorView): HTMLElement {
+  const b = (ic: IconNode, label: string, run: () => void) => h("button", { type: "button", class: "icon", title: label, "aria-label": label, onpointerdown: (e: Event) => e.preventDefault(), onclick: run }, icon(ic));
+  return h("div", { class: "fmt", role: "toolbar", "aria-label": "Formatting" },
+    b(Bold, "Bold", () => format(view, "bold")), b(List, "List", () => format(view, "list")), b(SquareCheck, "Checkbox", () => format(view, "task")),
+    b(Link, "Link to a note", () => format(view, "link")),
+    b(ImagePlus, "Add a picture", () => { const i = h("input", { type: "file", accept: "image/*", multiple: true, onchange: () => void attachFiles(view, [...(i.files ?? [])]) }); i.click(); }));
 }
 
 /** A small pop-up menu; a choice closes it. "-" is a divider. */
@@ -243,6 +252,7 @@ class App {
     $("status").addEventListener("click", () => this.clickStatus());
     $("menu").addEventListener("click", () => this.drawer(!document.body.classList.contains("drawer")));
     document.addEventListener("keydown", (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyN" && this.host?.cfg()) { e.preventDefault(); void this.newNote(); return; } // Ctrl+N belongs to the browser
       if (e.key !== "Escape") return;
       const open = document.querySelector<HTMLDetailsElement>("details.menu[open]");
       if (open) { open.open = false; open.querySelector("summary")?.focus(); return; } // Esc closes a menu, back on its button
@@ -738,8 +748,11 @@ class App {
         else img.removeAttribute("src"); // no outside images: loading them would tell their site who reads the note
       }
     }
-    $("view").replaceChildren(bar([tabs]), body);
+    const meta = h("span", { class: "meta", dir: "auto" });
+    $("view").replaceChildren(bar([meta, tabs]), body, ...(this.editor ? [formatBar(this.editor)] : []));
     if (mode === "edit") this.editor?.focus();
+    // who changed it last, from the log this device already has: nothing is fetched
+    void this.host!.use((v) => v.versions(path, 1)).then(([r]) => { if (r && this.open?.path === path) meta.replaceChildren("Changed ", time(r.ts), ` by ${r.who}`); }).catch(() => {});
     void this.refreshTree();
   }
 
@@ -1185,7 +1198,8 @@ class App {
       } });
       body.append(h("h3", {}, "Appearance and typing"), h("label", { class: "row" }, "Theme", theme),
         h("label", { class: "row" }, vimKeys, "Vim keys in the editor"),
-        h("p", { class: "hint" }, "Esc for normal mode, i to type, :w to save and sync."));
+        h("p", { class: "hint" }, "Esc for normal mode, i to type, :w to save and sync."),
+        h("p", { class: "hint" }, "Keys: Ctrl+S (⌘S) saves and syncs, Alt+N makes a new note, Ctrl+B bold, Ctrl+I italic."));
       if (!this.host) return;
       const auto = h("input", { type: "checkbox", checked: s.auto, onchange: (e: Event) => { s.auto = (e.target as HTMLInputElement).checked; this.saveSettings(); this.schedule(); } });
       const every = h("input", { type: "number", min: 10, max: 3600, value: String(s.every), onchange: (e: Event) => { s.every = Math.max(10, Number((e.target as HTMLInputElement).value) || 30); this.saveSettings(); this.schedule(); } });
