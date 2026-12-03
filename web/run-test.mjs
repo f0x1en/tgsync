@@ -38,8 +38,9 @@ const timeout = setTimeout(() => done("FAIL timeout: no result in 120 s"), 120_0
 
 const text = await result;
 clearTimeout(timeout);
-chrome.kill();
+if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill(); await new Promise((r) => chrome.once("exit", r)); }
 server.close();
-rmSync(profile, { recursive: true, force: true });
+// Chrome's helpers can still be writing the profile for a moment: retry, and never fail the tests over it
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* left in /tmp */ }
 console.log(text);
 process.exit(/ALL PASSED$/.test(text) ? 0 : 1);
