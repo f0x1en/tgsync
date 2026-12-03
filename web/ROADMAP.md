@@ -59,4 +59,8 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
       feels slow, unclear or ugly. List the fixes in the commit.
 - [ ] 13. GitHub page a friend can read: README opens with what it is, a "Try it in your browser" link to the
       live demo, fresh screenshots of the web app (light, dark, phone, Persian), then install and details.
-      Repo description and homepage set.
+      Repo description and homepage set. A "Use it" part: open the link on any device (Android, iPhone,
+      computer), install it as an app, start or join a vault; where Telegram is blocked, a VPN is needed.
+      Decided (2026-12-03): no server of our own, no friends hosting in shifts, no LAN hosting. The site is
+      static and Telegram is the backend, so GitHub Pages is enough; a LAN address over http would lose the
+      private storage and offline mode (both need https or localhost).
