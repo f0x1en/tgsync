@@ -3,6 +3,7 @@
 // edit one note at once and both edits survive; a file moved by alice arrives moved at bob's.
 // Screenshots (desktop and phone, light and dark) go to web/dist-shots/ for a look.
 //   npm run web && node web/e2e.mjs
+//   E2E_URL=https://f0x1en.github.io/tgsync/?demo node web/e2e.mjs   (the published site)
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdtemp, mkdir, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -21,7 +22,7 @@ const server = createServer(async (req, res) => {
   catch { res.writeHead(404); res.end(); }
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const URL0 = `http://localhost:${server.address().port}/?demo`;
+const URL0 = process.env.E2E_URL ?? `http://localhost:${server.address().port}/?demo`; // E2E_URL: run against a live site
 
 const profile = await mkdtemp(join(tmpdir(), "tgsync-e2e-"));
 const ff = spawn("firefox", ["--headless", "--no-remote", "--profile", profile, "--remote-debugging-port", String(PORT)], { stdio: "ignore" });

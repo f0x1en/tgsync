@@ -44,9 +44,12 @@ Same rule: an item is done only when `npm test` (where it touches host/ or src/)
 `npm run web-e2e` pass, the screenshots were looked at, and it is committed and pushed (`git push origin web`).
 Colours: the desktop palette (neutral greys, amber for links/focus/highlights, no blue). Fonts: Estedad, Plex Mono.
 
-- [ ] 7. Bottom: `npm test` (host and plugin) passes; CI (`ci.yml`, `web.yml`) is green on GitHub. Fix what fails.
-- [ ] 8. Live: the GitHub Pages site (https://f0x1en.github.io/tgsync/) deploys from `web`, and `?demo` works
+- [x] 7. Bottom: `npm test` (host and plugin) passes; CI (`ci.yml`, `web.yml`) is green on GitHub. Fix what fails.
+- [x] 8. Live: the GitHub Pages site (https://f0x1en.github.io/tgsync/) deploys from `web`, and `?demo` works
       there (checked in headless Firefox against the live address, not only locally).
+      Done: CI ran the browser tests with a missing browser and raced Chrome on cleanup (fixed); the
+      github-pages environment now lets `web` deploy. `E2E_URL=https://f0x1en.github.io/tgsync/?demo node
+      web/e2e.mjs` passes against the live site.
 - [x] 9. Tidy: no dead files or code from the old look (Vazirmatn, old screenshots in docs/), no unused
       dependencies, `npm audit` reviewed, `.gitignore` covers build output.
 - [x] 10. Writing a note: when and by whom it was last changed; a small formatting bar on phones
