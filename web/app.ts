@@ -19,6 +19,7 @@ import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/set
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
 import { createEditor, replaceText } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
+import { createElement as svg, Ellipsis, Eye, File, FileText, Folder, History, Image, Library, Pencil, Plus, RefreshCw, ScrollText, Search, Settings, Trash, Users, type IconNode } from "lucide";
 
 usePlatform(webPlatform);
 setConfigDir(".obsidian"); // the same built-in rules as Obsidian vaults: one vault works from both
@@ -36,6 +37,8 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
   for (const c of kids) if (c !== null && c !== false && c !== undefined) el.append(c);
   return el;
 }
+/** A lucide icon; screen readers skip it, the text or label beside it says what it does. */
+const icon = (node: IconNode) => svg(node, { class: "ic", "aria-hidden": "true", width: 16, height: 16 }) as unknown as Node;
 const $ = (id: string) => document.getElementById(id)!;
 const enc = new TextEncoder(), dec = new TextDecoder();
 const when = (s: number) => new Date(s * 1000).toLocaleString();
@@ -63,7 +66,7 @@ function toast(text: string, ms = 5000): void {
 }
 
 /** A small pop-up menu; a choice closes it. "-" is a divider. */
-function menu(label: string, title: string, items: (HTMLElement | "-")[]): HTMLElement {
+function menu(label: string | Node, title: string, items: (HTMLElement | "-")[]): HTMLElement {
   const d = h("details", { class: "menu" }, h("summary", { title, "aria-label": title }, label));
   d.append(h("div", { class: "menu-list" }, ...items.map((i) => i === "-" ? h("hr") : i)));
   d.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest(".menu-list button")) d.open = false; });
@@ -77,7 +80,7 @@ document.addEventListener("click", (e) => { // a click elsewhere closes open men
 function modal<T>(title: string, build: (body: HTMLElement, close: (v: T | null) => void) => void, wide = false): Promise<T | null> {
   return new Promise((resolve) => {
     const d = h("dialog", { class: wide ? "wide" : "" });
-    const body = h("div", { class: "body" });
+    const body = h("div", { class: "body", tabindex: 0 }); // focusable: a long body scrolls with the keyboard too
     const close = (v: T | null) => { d.close(); d.remove(); resolve(v); };
     d.append(h("header", {}, h("h2", {}, title), h("button", { class: "ghost", "aria-label": "Close", onclick: () => close(null) }, "✕")), body);
     d.addEventListener("cancel", (e) => { e.preventDefault(); close(null); });
@@ -257,7 +260,7 @@ class App {
     await this.closeVault();
     document.title = "tgsync web";
     $("vault-name").textContent = "tgsync web";
-    $("actions").replaceChildren(h("button", { onclick: () => void this.settingsDialog() }, "Settings"));
+    $("actions").replaceChildren(h("button", { onclick: () => void this.settingsDialog() }, icon(Settings), "Settings"));
     $("status").textContent = "";
     $("side").replaceChildren();
     document.body.classList.add("no-side");
@@ -334,16 +337,16 @@ class App {
 
   private renderActions(): void {
     const set = !!this.host?.cfg();
-    const b = (text: string, fn: () => void, title = text, extra: Node | null = null) => h("button", { title, onclick: () => { this.drawer(false); fn(); } }, text, extra);
+    const b = (ic: IconNode, text: string, fn: () => void, title = text, extra: Node | null = null) => h("button", { title, onclick: () => { this.drawer(false); fn(); } }, icon(ic), text, extra);
     const n = this.pending.length;
     $("actions").replaceChildren(
-      ...[set && b("Sync now", () => void this.sync(true), "Upload your changes and get everyone else's"),
-        set && b("Members", () => void this.membersDialog(), n ? `${n} waiting to join` : "Members and invites", n ? h("span", { class: "badge" }, String(n)) : null),
-        set && b("History", () => void this.historyDialog(), "Vault history: go back to an earlier point"),
-        set && b("Deleted files", () => void this.deletedDialog()),
-        b("Sync log", () => void this.logDialog()),
-        b("Settings", () => void this.settingsDialog()),
-        b("All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x),
+      ...[set && b(RefreshCw, "Sync now", () => void this.sync(true), "Upload your changes and get everyone else's"),
+        set && b(Users, "Members", () => void this.membersDialog(), n ? `${n} waiting to join` : "Members and invites", n ? h("span", { class: "badge" }, String(n)) : null),
+        set && b(History, "History", () => void this.historyDialog(), "Vault history: go back to an earlier point"),
+        set && b(Trash, "Deleted files", () => void this.deletedDialog()),
+        b(ScrollText, "Sync log", () => void this.logDialog()),
+        b(Settings, "Settings", () => void this.settingsDialog()),
+        b(Library, "All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x),
     );
   }
 
@@ -530,7 +533,7 @@ class App {
         const had = nodes.get(d);
         if (had) return had;
         const det = h("details", { open: localStorage.getItem(`tgsync-web/open/${this.vault}/${d}`) === "1" }, h("summary", { title: d, dir: "auto", draggable: true,
-          ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, d); e.dataTransfer!.effectAllowed = "move"; } }, baseName(d)));
+          ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, d); e.dataTransfer!.effectAllowed = "move"; } }, icon(Folder), baseName(d)));
         this.dropTarget(det, d);
         det.addEventListener("toggle", () => localStorage.setItem(`tgsync-web/open/${this.vault}/${d}`, det.open ? "1" : "0"));
         nodes.set(d, det);
@@ -542,10 +545,10 @@ class App {
     }
     if (!allPaths.length && !dirs.length && !q) tree.append(h("p", { class: "empty-tree" }, "No notes yet."));
     if (q && !tree.children.length) tree.append(h("p", { class: "empty-tree" }, "No file names match. Press Enter to search inside notes."));
-    $("side").replaceChildren(search,
+    $("side").replaceChildren(h("label", { class: "find" }, icon(Search), search),
       h("div", { class: "side-tools" },
-        h("button", { class: "quiet", onclick: () => void this.newNote() }, "New note"),
-        menu("⋯", "More: folders, import, export", [
+        h("button", { class: "new", onclick: () => void this.newNote() }, icon(Plus), "New note"),
+        menu(icon(Ellipsis), "More: folders, import, export", [
           h("button", { onclick: () => void this.newFolder() }, "New folder"),
           "-",
           h("button", { title: "An Obsidian vault, say", onclick: () => this.pickFiles(true) }, "Import a folder"),
@@ -561,7 +564,7 @@ class App {
     return h("button", { class: `file${this.open?.path === path ? " active" : ""}`, title: path, dir: "auto", draggable: true,
       ondragstart: (e: DragEvent) => { e.dataTransfer!.setData(DRAG, path); e.dataTransfer!.effectAllowed = "move"; },
       onclick: () => { this.drawer(false); void this.openFile(path); } },
-      md ? label.slice(0, -3) : dot > 0 ? label.slice(0, dot) : label, !md && dot > 0 ? h("span", { class: "ext" }, label.slice(dot)) : null);
+      icon(md ? FileText : IMG_EXT.test(label) ? Image : File), md ? label.slice(0, -3) : dot > 0 ? label.slice(0, dot) : label, !md && dot > 0 ? h("span", { class: "ext" }, label.slice(dot)) : null);
   }
 
   /** Ask the browser for files, or a whole folder, and copy them into the vault. */
@@ -658,7 +661,7 @@ class App {
     const bar = (extra: Kids) => h("div", { class: "filebar" },
       h("span", { class: "crumbs", dir: "auto", title: path }, dirOf(path) ? `${dirOf(path).replaceAll("/", " / ")} / ` : "", h("strong", {}, baseName(path).replace(/\.md$/i, ""))),
       ...extra,
-      menu("⋯", "File: versions, rename, delete", [
+      menu(icon(Ellipsis), "File: versions, rename, delete", [
         h("button", { onclick: () => void this.versionsDialog(path) }, "Versions"),
         h("button", { onclick: () => void this.rename(path) }, "Rename"),
         h("button", { onclick: () => void this.moveDialog(path) }, "Move to folder"),
@@ -708,7 +711,7 @@ class App {
       (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
       this.editor = view;
     }
-    const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => { localStorage.setItem("tgsync-web/mode", m); void this.saveNow().then(() => this.openFile(path, m)); } }, m === "edit" ? "Edit" : "Preview")));
+    const tabs = h("div", { class: "seg" }, ...(["edit", "preview"] as const).map((m) => h("button", { class: m === mode ? "on" : "", "aria-pressed": String(m === mode), onclick: () => { localStorage.setItem("tgsync-web/mode", m); void this.saveNow().then(() => this.openFile(path, m)); } }, icon(m === "edit" ? Pencil : Eye), m === "edit" ? "Edit" : "Preview")));
     let body: HTMLElement = ed;
     if (mode === "preview") {
       body = renderMarkdown(text);
