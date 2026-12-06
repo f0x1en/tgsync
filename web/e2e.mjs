@@ -270,6 +270,7 @@ try {
   await shots(A, "08b-vim", false);
   await A.key("Escape"); // a real key press: made-up events missed a real Esc that never left insert mode
   await A.until(`!document.querySelector(".cm-vim-panel")?.textContent.includes("INSERT")`, "Esc left insert mode");
+  await A.until(`!!document.activeElement?.closest(".cm-content")`, "Esc keeps focus in the note (for normal-mode keys)");
   await A.ev(`document.querySelector(".editor").cmView.measure(); true`); // a hidden test tab draws no frames: measure by hand
   await A.until(`!!document.querySelector(".cm-vimCursorLayer .cm-fat-cursor")`, "block cursor in normal mode");
   await A.ev(`__keys([":"])`);
