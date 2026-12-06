@@ -243,6 +243,9 @@ body.no-side #view { background-color: var(--paper); }
 .preview h2 { font-size: 1.45rem; margin: 1.6rem 0 .6rem; }
 .preview h3 { font-size: 1.15rem; margin: 1.3rem 0 .5rem; }
 .preview p, .preview ul, .preview ol, .preview table, .preview pre, .preview blockquote { margin: 0 0 1rem; }
+/* each line of a paragraph takes its own direction (as in the editor); an item aligns by its own, not its list's */
+.preview p { unicode-bidi: plaintext; }
+.preview li { text-align: start; }
 .preview li:has(> input[type="checkbox"]) { list-style: none; margin-inline-start: -1.3rem; }
 .preview li > input[type="checkbox"] { margin-inline-end: .5rem; }
 .preview img { max-width: 100%; border-radius: 6px; }
@@ -318,7 +321,7 @@ dialog .body > :first-child { margin-top: 0; }
   .home h1 { font-size: 2.1rem; }
   /* the margin rule stays inside the screen edge */
   .editor .cm-content { padding: 1.2rem 1rem 30vh; margin-inline-start: .7rem; }
-  .preview { padding: 1.2rem 1rem 30vh; margin-inline-start: .7rem; width: auto; }
+  .preview { padding: 1.2rem 1rem 30vh; margin-inline: .7rem 0; width: auto; } /* no auto margin: it would shrink the text to its longest line */
   .seg button { padding: .25rem .6rem; }
   .filebar .meta { display: none; }
   /* the formatting bar: under the text, above the keyboard */

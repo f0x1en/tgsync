@@ -89,7 +89,12 @@ Same rule as loop 2. Order: what can lose someone's notes first.
 - [ ] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
       flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
       flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.
-- [ ] 19. Persian and English mixed in one note: typing, cursor movement, selection, lists and checkboxes on
+- [x] 19. Persian and English mixed in one note: typing, cursor movement, selection, lists and checkboxes on
       desktop and phone (e2e where it can, a real phone for the rest).
+      Done on a Samsung A23 (Firefox, Persian keyboard driven over adb): the editor was right. The reading view
+      put Persian list items on the left with their bullets on the right, aligned a Persian line after an
+      English one to the left, and on phones shrank to its longest line (fixed). Not checked: selection handles.
 - [ ] 20. Real phone check (Android over adb): keyboard does not hide the text, install as an app, sync.
+      Checked: the keyboard leaves the typed line and the formatting bar in view; 60+ lines typed at a person's
+      speed arrive intact (adb's whole-line bursts can misplace a letter: not seen at human speed). Left: install.
 Later, to discuss first: a Telegram bot as a second backend (maybe no account needed).

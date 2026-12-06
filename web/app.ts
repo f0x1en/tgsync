@@ -201,8 +201,8 @@ function renderMarkdown(text: string): HTMLElement {
       if (c.tagName === "INPUT" && c.getAttribute("type") !== "checkbox") { c.remove(); continue; }
       if (c.tagName === "IMG") { c.setAttribute("data-src", c.getAttribute("src") ?? ""); c.removeAttribute("src"); } // loaded only from the vault, below
       if (BLOCKS.has(c.tagName)) c.setAttribute("dir", "auto");
-      // a table's cells carry their own dir, which dir="auto" on the table skips: take its first letter instead
-      if (c.tagName === "TABLE") c.setAttribute("dir", /^[^A-Za-z\u0590-\u08ff]*[\u0590-\u08ff]/.test(c.textContent ?? "") ? "rtl" : "ltr");
+      // a table's cells (a list's items) carry their own dir, which dir="auto" on the table skips: take its first letter instead
+      if (c.tagName === "TABLE" || c.tagName === "UL" || c.tagName === "OL") c.setAttribute("dir", /^[^A-Za-z\u0590-\u08ff]*[\u0590-\u08ff]/.test(c.textContent ?? "") ? "rtl" : "ltr");
       walk(c);
     }
   };
