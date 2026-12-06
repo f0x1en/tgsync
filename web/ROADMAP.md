@@ -84,7 +84,7 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       Telegram login). Restoring it and pressing Join gets in at once with the old rights. Keys already on a device
       are never replaced if a vault may use them. A second device keeps its own keys: owners let it in with
       "let in as owner" (fewer conflicts than two devices sharing keys; a lost one can be removed alone).
-- [ ] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
+- [x] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
       is needed, wrong API key, flood wait, storage full, browser storage cleared, offline) gets one plain message
       that says what happened and what to do. Start with "cannot reach Telegram". List each case in the commit.
       Done (2026-12-07): can't reach Telegram (sync and login: says check online, VPN, proxy; a login no longer waits
