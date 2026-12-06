@@ -50,7 +50,12 @@ impl Group {
 
     fn descriptor_v2(&mut self, ring: &KeyRing, members: &[Member], proof_epoch: Option<u32>, admins: &[String], key: &[u8; 32]) {
         let mut n = self.n;
-        let signing = descriptor::Signing { admins, owners: None, key };
+        let signing = descriptor::Signing {
+            admins,
+            owners: None,
+            viewers: &[],
+            key,
+        };
         let data = descriptor::build(ring, "a1b2c3d4e5f60718", members, proof_epoch, 1, Some(signing), &mut || {
             n = n.wrapping_add(1);
             [n; 12]

@@ -29,6 +29,9 @@ pub struct Vault {
     pub sent_seq: u64,
 }
 
+/// Why a viewer's device does not push.
+pub const READ_ONLY: &str = "Read-only in this vault: your changes stay on this device";
+
 impl Vault {
     pub fn new(me: Identity, vault_id: Option<String>) -> Self {
         Vault {
@@ -47,6 +50,9 @@ impl Vault {
     pub fn plan_push(&self, disk: &BTreeMap<String, LocalFile>, new_doc: &mut dyn FnMut() -> String) -> Result<(u64, Push)> {
         if self.replica.removed || !self.replica.has_keys() {
             return Err(Error::Crypto("not a member of this vault (no keys)".into()));
+        }
+        if self.replica.read_only() {
+            return Err(Error::Crypto(READ_ONLY.into()));
         }
         let seq = self.next_seq();
         Ok((seq, plan_push(&self.replica, disk, &self.synced, &self.resend, seq, new_doc)?))

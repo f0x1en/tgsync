@@ -42,6 +42,8 @@ pub struct Descriptor {
     pub admins: Option<Vec<String>>,
     /// v2: the admins who may also change admins and owners (PROTOCOL.md section 11). `None` for v1.
     pub owners: Option<Vec<String>>,
+    /// v3: members who may read but not write (never admins). `None` before v3.
+    pub viewers: Option<Vec<String>>,
     pub raw: Value,
 }
 
@@ -135,6 +137,7 @@ fn keycheck(key: &[u8], vault_id: &str, epoch: u32) -> String {
 pub struct Signing<'a> {
     pub admins: &'a [String],
     pub owners: Option<&'a [String]>,
+    pub viewers: &'a [String],
     pub key: &'a [u8; 32],
 }
 
@@ -144,12 +147,15 @@ pub struct Roles<'a> {
     pub members: &'a [Member],
     pub admins: &'a [String],
     pub owners: &'a [String],
+    /// `Some` once the vault has a v3 descriptor: older ones are refused from then on.
+    pub viewers: Option<&'a [String]>,
 }
 
 /// What [`check_v2`] found: the new admins and owners, and whether a plain admin (not an owner) signed.
 struct V2 {
     admins: Vec<String>,
     owners: Vec<String>,
+    viewers: Option<Vec<String>>,
     plain_admin: bool,
 }
 
@@ -222,8 +228,12 @@ pub fn build(
         let mut admins = sg.admins.to_vec();
         admins.sort();
         admins.dedup();
-        body["v"] = Value::from(2);
+        let mut viewers = sg.viewers.to_vec();
+        viewers.sort();
+        viewers.dedup();
+        body["v"] = Value::from(3);
         body["admins"] = Value::from(admins);
+        body["viewers"] = Value::from(viewers);
         if let Some(owners) = sg.owners {
             let mut owners = owners.to_vec();
             owners.sort();
@@ -242,18 +252,21 @@ pub fn build(
     Ok(canon(&body).into_bytes())
 }
 
+/// Start of the error for a descriptor of a version we do not know: the vault needs a newer tgsync.
+pub const NEWER: &str = "This vault uses a newer tgsync. Update tgsync";
+
 pub fn parse(data: &[u8]) -> Result<Value> {
     let d: Value = serde_json::from_slice(data).map_err(|e| err(format!("malformed descriptor: {e}")))?;
     let v = d.get("v").and_then(Value::as_i64);
-    if v != Some(1) && v != Some(2) {
-        return Err(err(format!(
-            "unsupported descriptor version {}",
-            d.get("v").unwrap_or(&Value::Null)
-        )));
+    if !matches!(v, Some(1..=3)) {
+        return Err(err(format!("{NEWER} (descriptor version {})", d.get("v").unwrap_or(&Value::Null))));
     }
     let mut need = vec!["vault_id", "epoch", "members", "roster", "proof", "proof_epoch", "keycheck"];
-    if v == Some(2) {
+    if v >= Some(2) {
         need.extend(["admins", "signer", "sig"]);
+    }
+    if v == Some(3) {
+        need.push("viewers");
     }
     for k in need {
         if d.get(k).is_none() {
@@ -298,6 +311,10 @@ fn check_v2(d: &Value, prev: Option<Roles>, enforce: bool) -> Result<V2> {
     let listed = d.get("owners").map(|o| key_list(o, "owners")).transpose()?;
     let owners = listed.unwrap_or_else(|| prev.map_or_else(|| vec![signer.to_owned()], |p| p.owners.to_vec()));
     let plain_admin = prev.is_some_and(|p| !p.owners.iter().any(|o| o == signer));
+    let viewers = d.get("viewers").map(|v| key_list(v, "viewers")).transpose()?;
+    if viewers.is_none() && prev.is_some_and(|p| p.viewers.is_some()) {
+        return Err(err("descriptor made by an old tgsync in a vault that has viewers (update tgsync)"));
+    }
     if enforce {
         if let (true, Some(p)) = (plain_admin, prev) {
             if !same_set(&owners, p.owners) {
@@ -326,10 +343,14 @@ fn check_v2(d: &Value, prev: Option<Roles>, enforce: bool) -> Result<V2> {
         if !owners.iter().all(|o| admins.contains(o)) {
             return Err(err("an owner is not an admin"));
         }
+        if viewers.iter().flatten().any(|v| admins.contains(v)) {
+            return Err(err("a viewer cannot be an admin"));
+        }
     }
     Ok(V2 {
         admins,
         owners,
+        viewers,
         plain_admin,
     })
 }
@@ -360,7 +381,7 @@ pub fn accept(
     prev: Option<Roles>,
 ) -> Result<Option<Descriptor>> {
     let d = parse(data)?;
-    let v2 = d["v"].as_i64() == Some(2);
+    let v2 = d["v"].as_i64() >= Some(2);
     let vault_id = d["vault_id"]
         .as_str()
         .ok_or_else(|| err("malformed descriptor: vault_id"))?
@@ -457,19 +478,24 @@ pub fn accept(
         })
         .collect::<Result<Vec<_>>>()?;
     if let Some(r) = &roles {
-        if !r.admins.iter().all(|a| members.iter().any(|m| m.signer.as_ref() == Some(a))) {
+        let member = |k: &String| members.iter().any(|m| m.signer.as_ref() == Some(k));
+        if !r.admins.iter().all(member) {
             return Err(err("an admin is not a member"));
+        }
+        if !r.viewers.iter().flatten().all(member) {
+            return Err(err("a viewer is not a member"));
         }
     }
     check_kept_signers(&roles, prev, &members, !trusted)?;
     *ring = candidate;
-    let (admins, owners) = roles.map_or((None, None), |r| (Some(r.admins), Some(r.owners)));
+    let (admins, owners, viewers) = roles.map_or((None, None, None), |r| (Some(r.admins), Some(r.owners), r.viewers));
     Ok(Some(Descriptor {
         vault_id,
         epoch,
         members,
         admins,
         owners,
+        viewers,
         raw: d,
     }))
 }
@@ -481,6 +507,7 @@ pub struct Snapshot {
     pub members: Vec<Member>,
     pub admins: Option<Vec<String>>,
     pub owners: Option<Vec<String>>,
+    pub viewers: Option<Vec<String>>,
 }
 
 impl Snapshot {
@@ -490,7 +517,13 @@ impl Snapshot {
             members: &self.members,
             admins: self.admins.as_deref()?,
             owners: self.owners.as_deref().unwrap_or(&[]),
+            viewers: self.viewers.as_deref(),
         })
+    }
+
+    /// Is this signing key a viewer's (read-only) here?
+    pub fn is_viewer(&self, signer: &str) -> bool {
+        self.viewers.iter().flatten().any(|v| v == signer)
     }
 }
 
@@ -499,7 +532,7 @@ impl Snapshot {
 /// the members and epoch at their position). `prev` = the last snapshot in the history.
 pub fn inspect(data: &[u8], ring: &KeyRing, expected_vault_id: Option<&str>, prev: Option<&Snapshot>) -> Result<Snapshot> {
     let d = parse(data)?;
-    let v2 = d["v"].as_i64() == Some(2);
+    let v2 = d["v"].as_i64() >= Some(2);
     let vault_id = d["vault_id"].as_str().ok_or_else(|| err("malformed descriptor: vault_id"))?;
     if expected_vault_id.is_some_and(|v| !v.is_empty() && v != vault_id) {
         return Err(err("descriptor belongs to a different vault"));
@@ -552,16 +585,21 @@ pub fn inspect(data: &[u8], ring: &KeyRing, expected_vault_id: Option<&str>, pre
         })
         .collect::<Result<Vec<_>>>()?;
     if let Some(r) = &roles {
-        if !r.admins.iter().all(|a| members.iter().any(|m| m.signer.as_ref() == Some(a))) {
+        let member = |k: &String| members.iter().any(|m| m.signer.as_ref() == Some(k));
+        if !r.admins.iter().all(member) {
             return Err(err("an admin is not a member"));
+        }
+        if !r.viewers.iter().flatten().all(member) {
+            return Err(err("a viewer is not a member"));
         }
     }
     check_kept_signers(&roles, prev_roles, &members, true)?;
-    let (admins, owners) = roles.map_or((None, None), |r| (Some(r.admins), Some(r.owners)));
+    let (admins, owners, viewers) = roles.map_or((None, None, None), |r| (Some(r.admins), Some(r.owners), r.viewers));
     Ok(Snapshot {
         epoch,
         members,
         admins,
         owners,
+        viewers,
     })
 }

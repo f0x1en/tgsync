@@ -20,6 +20,10 @@ impl Group {
         let id = self.0.len() as i64 + 1;
         self.0.push((id, 'd', d));
     }
+    fn rec(&mut self, r: Vec<u8>) {
+        let id = self.0.len() as i64 + 1;
+        self.0.push((id, 'r', r));
+    }
     fn n(&mut self) -> impl FnMut() -> [u8; 12] + '_ {
         move || {
             self.1 = self.1.wrapping_add(1);
@@ -294,6 +298,7 @@ fn owners_admins_and_plain_members() {
         let sg = Signing {
             admins,
             owners,
+            viewers: &[],
             key: b.signing.as_ref().unwrap(),
         };
         let msg = build(&rb.keys, "00112233aabbccdd", &rb.members, None, 5, Some(sg), &mut g.n()).unwrap();
@@ -316,6 +321,7 @@ fn owners_admins_and_plain_members() {
     let sg = Signing {
         admins: std::slice::from_ref(&bs),
         owners: Some(std::slice::from_ref(&bs)),
+        viewers: &[],
         key: b.signing.as_ref().unwrap(),
     };
     let msg = build(&ring, "00112233aabbccdd", &keep, Some(2), 6, Some(sg), &mut g.n()).unwrap();
@@ -338,4 +344,101 @@ fn owners_admins_and_plain_members() {
         "only remove plain members",
     );
     refuse(members::take_owner(&rb, "bob", 9, &mut g.n()).unwrap_err(), "last owner");
+}
+
+#[test]
+fn roles_viewers_cannot_write_admins_switch_only_editors_and_viewers() {
+    use std::collections::BTreeMap;
+    use tgsync_core::members::Role;
+    use tgsync_core::sync::LocalFile;
+    use tgsync_core::vault::Vault;
+    let (a, b, c, d) = (person(1), person(2), person(3), person(4));
+    let refuse = |e: tgsync_core::Error, what: &str| assert!(e.to_string().contains(what), "{e}");
+    let mut g = Group(vec![], 0);
+    let msg = members::create(&a, "alice", "00112233aabbccdd", &[5; 32], 1, &mut g.n()).unwrap();
+    g.post(msg);
+    let mut ra = Replica::new(a.clone(), None);
+    g.pull(&mut ra);
+    let msg = members::add_as(&ra, &b.recipient, "bob", b.signer().as_deref(), Role::Admin, 2, &mut g.n()).unwrap();
+    g.post(msg);
+    g.pull(&mut ra);
+    let msg = members::add_as(&ra, &c.recipient, "carol", c.signer().as_deref(), Role::Viewer, 3, &mut g.n()).unwrap();
+    g.post(msg);
+    let (mut rb, mut vc) = (Replica::new(b.clone(), None), Vault::new(c.clone(), None));
+    for r in [&mut ra, &mut rb, &mut vc.replica] {
+        assert!(g.pull(r).problems.is_empty());
+    }
+    assert_eq!(members::role_of(&rb, b.signer().as_deref()), Role::Admin);
+    assert_eq!(members::role_of(&rb, c.signer().as_deref()), Role::Viewer);
+    assert!(vc.replica.read_only() && !rb.read_only());
+
+    // carol's device does not write; a modified client that does is skipped by everyone (its seq counted).
+    let disk: BTreeMap<String, LocalFile> = [("n.md".to_string(), LocalFile::from_bytes("n.md", b"hi".to_vec(), 1.0))].into();
+    refuse(vc.plan_push(&disk, &mut || "0123456789abcdef".into()).unwrap_err(), "Read-only");
+    let mut forged = Vault::new(c.clone(), None);
+    g.pull(&mut forged.replica);
+    forged.replica.viewers = None;
+    let (seq, plan) = forged.plan_push(&disk, &mut || "0123456789abcdef".into()).unwrap();
+    let r = forged.seal_record(seq, &plan, 1.0, &[9; 12]).unwrap();
+    g.rec(r);
+    for r in [&mut ra, &mut rb, &mut vc.replica] {
+        let rep = g.pull(r);
+        assert!(rep.applied.is_empty() && rep.problems[0].1.contains("viewer"), "{:?}", rep.problems);
+        assert!(r.tree.get("n.md").is_none());
+        assert_eq!(r.authors.get(&c.id()), Some(&1));
+    }
+
+    // bob, an admin: switches editors and viewers, nothing more.
+    refuse(
+        members::set_role(&rb, "carol", Role::Admin, 4, &mut g.n()).unwrap_err(),
+        "only an owner",
+    );
+    refuse(
+        members::set_role(&rb, "alice", Role::Viewer, 4, &mut g.n()).unwrap_err(),
+        "only an owner",
+    );
+    refuse(
+        members::add_as(&rb, &d.recipient, "dave", d.signer().as_deref(), Role::Owner, 4, &mut g.n()).unwrap_err(),
+        "only an owner",
+    );
+    refuse(
+        members::set_role(&rb, "carol", Role::Viewer, 4, &mut g.n()).unwrap_err(),
+        "already a viewer",
+    );
+    let msg = members::set_role(&rb, "carol", Role::Editor, 4, &mut g.n()).unwrap();
+    g.post(msg);
+    for r in [&mut ra, &mut rb, &mut vc.replica] {
+        assert!(g.pull(r).problems.is_empty());
+    }
+    assert!(!vc.replica.read_only());
+    let (seq, plan) = vc.plan_push(&disk, &mut || "0123456789abcdef".into()).unwrap();
+    assert_eq!(seq, 2, "after the skipped record");
+    let r = vc.seal_record(seq, &plan, 2.0, &[8; 12]).unwrap();
+    g.rec(r);
+    let rep = g.pull(&mut ra);
+    assert!(rep.problems.is_empty() && ra.tree.get("n.md").is_some(), "{:?}", rep.problems);
+
+    // alice, the owner: the last owner cannot step down; after making bob an owner she can.
+    refuse(
+        members::set_role(&ra, "alice", Role::Editor, 5, &mut g.n()).unwrap_err(),
+        "last owner",
+    );
+    let msg = members::set_role(&ra, "bob", Role::Owner, 5, &mut g.n()).unwrap();
+    g.post(msg);
+    g.pull(&mut ra);
+    let msg = members::set_role(&ra, "alice", Role::Viewer, 6, &mut g.n()).unwrap();
+    g.post(msg);
+    for r in [&mut ra, &mut rb] {
+        assert!(g.pull(r).problems.is_empty());
+    }
+    assert_eq!(members::role_of(&rb, a.signer().as_deref()), Role::Viewer);
+    assert_eq!(members::role_of(&rb, b.signer().as_deref()), Role::Owner);
+    assert!(ra.read_only());
+
+    // A descriptor from a newer tgsync: stop there, read nothing after it, say to update.
+    let cursor = rb.cursor;
+    g.post(br#"{"v":4,"vault_id":"00112233aabbccdd"}"#.to_vec());
+    let rep = g.pull(&mut rb);
+    assert!(rb.needs_update() && rb.cursor == cursor, "{:?}", rep.problems);
+    assert!(rep.problems[0].1.contains("Update tgsync"));
 }
