@@ -115,6 +115,7 @@ key: the vault's owner types theirs once, and invites bring it to new members.
 
 ```bash
 npm run web          # build web/dist/ (any static host works; GitHub Pages publishes it from CI)
+npm run web-dev      # while working: serves web/dist/ and reloads the tab on every save (open the printed address + ?demo)
 npm run web-test     # storage and sync tests in headless Chromium
 npm run web-e2e      # two people in headless Firefox (demo mode): screenshots in web/dist-shots/
 ```
