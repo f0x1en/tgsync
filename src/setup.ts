@@ -13,7 +13,7 @@ import {
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
-import { decodeInvite, type JoinRequest } from "../host/src/protocol.ts";
+import { decodeInvite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
 
@@ -27,8 +27,33 @@ export interface Advanced { apiId: string; apiHash: string; proxy: string; accou
 export interface Waiting { code: string; id: string }
 
 /** A join request with the asker's short code, shown beside their name (two people can share a name). */
-export type Ask = JoinRequest & { code: string };
-export const withCode = (r: JoinRequest): Ask => ({ ...r, code: w.shortCode(r.recipient) });
+/** A join request as shown: their check code, and the role of whoever lets them in (`myRole`). */
+export type Ask = JoinRequest & { code: string; myRole: Role };
+export const withCode = (myRole: Role) => (r: JoinRequest): Ask => ({ ...r, code: w.shortCode(r.recipient), myRole });
+
+/** Each role's name and what it may do. */
+export const ROLE_TEXT: Record<Role, [string, string]> = {
+  owner: ["Owner", "Can do everything, including making owners and admins."],
+  admin: ["Admin", "Lets people in, removes editors and viewers, switches them between the two."],
+  editor: ["Editor", "Reads and changes the notes."],
+  viewer: ["Viewer", "Reads only: their changes are not uploaded."],
+};
+
+/** The roles `me` can give member `m` (theirs included); empty: `me` cannot change it. `owners`: how many there are. */
+export function rolesFor(me: Role, m: { role: Role; you: boolean }, owners: number): Role[] {
+  const plain: Role[] = ["editor", "viewer"];
+  if (me === "owner") return m.you && owners < 2 ? [] : ["owner", "admin", ...plain];
+  if (me === "admin" && m.you) return ["admin", ...plain];
+  if (me === "admin" && plain.includes(m.role)) return plain;
+  return [];
+}
+
+/** The roles `me` can give someone they let in. */
+export const letInRoles = (me: Role): Role[] =>
+  me === "owner" ? ["owner", "admin", "editor", "viewer"] : me === "admin" ? ["editor", "viewer"] : [];
+
+/** The role picked at first when letting `r` in: their own role for another device of theirs, else editor. */
+export const firstRole = (r: Ask): Role => (r.fromMe && letInRoles(r.myRole).includes(r.myRole) ? r.myRole : "editor");
 /** "Name (abcd-1234)". */
 export const named = (name: string, code: string) => `${name || "Someone"} (${code})`;
 
@@ -207,26 +232,19 @@ export class VaultSetup {
     return this.host.use(async (v) => (await v.pull(), {
       admin: v.isAdmin,
       owner: v.isOwner,
+      readOnly: v.readOnly,
       members: v.members.map((m) => ({
         id: m.id!, name: named(m.name, w.shortCode(m.recipient)), admin: !!m.admin, owner: !!m.owner,
-        you: m.recipient === v.me.recipient,
+        role: m.role ?? "editor", you: m.recipient === v.me.recipient,
       })),
-      waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode) : [],
+      waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : [],
     }));
   }
 
   /** Remove a member (by member id): the vault key changes, so they cannot read anything new. */
   remove(id: string): Promise<void> { return this.host.use((v) => v.removeMember(id)); }
-  /** Make a member an admin (by member id). */
-  giveAdmin(id: string): Promise<void> { return this.host.use((v) => v.giveAdmin(id)); }
-  /** Stop being an admin yourself. */
-  dropAdmin(): Promise<void> { return this.host.use((v) => v.dropAdmin()); }
-  /** Owners: take admin (and owner) rights from a member. */
-  takeAdmin(id: string): Promise<void> { return this.host.use((v) => v.takeAdmin(id)); }
-  /** Owners: make a member an owner (and admin). */
-  giveOwner(id: string): Promise<void> { return this.host.use((v) => v.giveOwner(id)); }
-  /** Owners: take owner rights from a member, yourself included; they stay an admin. */
-  takeOwner(id: string): Promise<void> { return this.host.use((v) => v.takeOwner(id)); }
+  /** Give a member (by member id) a role; yourself included (a lower one). */
+  setRole(id: string, role: Role): Promise<void> { return this.host.use((v) => v.setRole(id, role)); }
 
   /** Uploaded versions of a file, newest first (rev, when, who). */
   versions(path: string) {
@@ -264,18 +282,12 @@ export class VaultSetup {
     return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.restoreTo(prefix.trim(), rev, dry); });
   }
 
-  /** Let `req` in (read again first: it may be gone, or found to be posted with two signing keys). */
-  /** `mine` (owners only): another device of mine, so it becomes an owner too. */
-  async accept(req: JoinRequest, mine = false): Promise<void> {
+  /** Let `req` in with `role` (read again first: it may be gone, or found to be posted with two signing keys). */
+  async accept(req: JoinRequest, role: Role = "editor"): Promise<void> {
     await this.host.use(async (v) => {
       const now = (await v.pendingRequests()).find((r) => r.recipient === req.recipient);
       if (!now) throw new SetupError(`${req.name || "This person"} is no longer waiting (already let in?).`);
-      if (mine && !v.isOwner) throw new SetupError("Only owners can let a device in as an owner. Use Let in; an owner can make it an admin or owner later.");
-      await v.acceptRequest(now);
-      if (!mine) return;
-      const id = v.members.find((m) => m.recipient === now.recipient)?.id;
-      if (!id) throw new SetupError("Let in, but not made an owner yet: use Members → Make owner.");
-      await v.giveOwner(id);
+      await v.acceptRequest(now, role);
     });
   }
 }

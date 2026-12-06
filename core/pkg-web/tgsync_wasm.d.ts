@@ -14,7 +14,6 @@ export class Engine {
     beginPass(): void;
     blocked(): boolean;
     cursor(): number;
-    dropAdmin(created: number, seed: Uint8Array | number[]): Uint8Array;
     /**
      * Key epoch new data is sealed with.
      */
@@ -32,8 +31,6 @@ export class Engine {
      * End of a pull: returns the report as JSON and queues our rejected edits for re-sending.
      */
     finishPull(): string;
-    giveAdmin(target: string, created: number, seed: Uint8Array | number[]): Uint8Array;
-    giveOwner(target: string, created: number, seed: Uint8Array | number[]): Uint8Array;
     hasKeys(): boolean;
     static load(secret: string, recipient: string, signing_hex: string | null | undefined, state: Uint8Array | number[]): Engine;
     /**
@@ -111,8 +108,6 @@ export class Engine {
      * JSON `{path: sha}` of what was last synced.
      */
     synced(): string;
-    takeAdmin(target: string, created: number, seed: Uint8Array | number[]): Uint8Array;
-    takeOwner(target: string, created: number, seed: Uint8Array | number[]): Uint8Array;
     /**
      * A note as it was at text sha `sha` (from `finishPull().text_versions`).
      */
@@ -176,13 +171,10 @@ export interface InitOutput {
     readonly engine_beginPass: (a: number) => void;
     readonly engine_blocked: (a: number) => number;
     readonly engine_cursor: (a: number) => number;
-    readonly engine_dropAdmin: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_epoch: (a: number) => number;
     readonly engine_feed: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_fingerprint: (a: number, b: number) => void;
     readonly engine_finishPull: (a: number, b: number) => void;
-    readonly engine_giveAdmin: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly engine_giveOwner: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_hasKeys: (a: number) => number;
     readonly engine_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly engine_materialized: (a: number, b: number, c: number, d: number) => void;
@@ -206,8 +198,6 @@ export interface InitOutput {
     readonly engine_setRole: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly engine_setSentSeq: (a: number, b: number, c: number) => void;
     readonly engine_synced: (a: number, b: number) => void;
-    readonly engine_takeAdmin: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly engine_takeOwner: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_text: (a: number, b: number, c: number, d: number) => void;
     readonly engine_textAt: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_tree: (a: number, b: number) => void;

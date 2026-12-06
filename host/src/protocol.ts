@@ -22,7 +22,8 @@ export const openChunk = (keys: KeyRing, fileId: string, i: number, n: number, b
   keys.open("chunk", chunkCtx(fileId, i, n), blob);
 
 // ------------------------------------------------------------------ people
-export interface Member { recipient: string; name: string; id?: string; signer?: string | null; admin?: boolean; owner?: boolean }
+export type Role = "owner" | "admin" | "editor" | "viewer";
+export interface Member { recipient: string; name: string; id?: string; signer?: string | null; admin?: boolean; owner?: boolean; role?: Role }
 /** `signing`: Ed25519 signing key (64 hex) for vaults with admins and signed records. */
 export interface Identity {
   secret: string; recipient: string; id: string; signing?: string;
@@ -41,4 +42,5 @@ export function decodeInvite(code: string): Invite {
   return { link: d.link, vaultId: d.vault_id, fingerprint: d.fingerprint, api: d.api ?? null };
 }
 
-export interface JoinRequest { vaultId: string; recipient: string; name: string; msgId: number; signer?: string | null; conflict?: boolean }
+/** `fromMe`: posted from the Telegram account this device uses (likely another device of yours). */
+export interface JoinRequest { vaultId: string; recipient: string; name: string; msgId: number; signer?: string | null; conflict?: boolean; fromMe?: boolean }

@@ -15,7 +15,8 @@ import { INTERNAL_DIR, TMP_SUFFIX, makeIgnore, setConfigDir } from "../host/src/
 import { OfflineError } from "../host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { CHOICES, deviceIgnore } from "../src/choices.ts";
-import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/setup.ts";
+import { VaultSetup, withCode, named, ROLE_TEXT, rolesFor, letInRoles, firstRole, type Advanced, type Ask } from "../src/setup.ts";
+import type { Role } from "../host/src/protocol.ts";
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
 import { attachFiles, createEditor, format, freshState, replaceText, savedState } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
@@ -237,6 +238,8 @@ class App {
   settings: Settings = { ...DEFAULTS };
   state: State = "synced";
   lastError = "";
+  /** We are a viewer in the open vault (as of the last sync): nothing we change is uploaded. */
+  readOnly = false;
   activity: [number, string][] = [];
   pending: Ask[] = [];
   /** The open file: its text as last read from or written to the vault (`base`), and unsaved typing. */
@@ -776,7 +779,7 @@ class App {
         save: () => void this.saveNow().then(() => this.sync(true)),
         undo: () => { if (this.walk || !undo(view)) void this.stepVersion(1); return true; },
         redo: () => { if (this.walk) void this.stepVersion(-1); else redo(view); return true; },
-      }, { vim: localStorage.getItem("tgsync-web/vim") === "1", saved: this.histories.get(path) });
+      }, { vim: localStorage.getItem("tgsync-web/vim") === "1", saved: this.histories.get(path), readOnly: this.readOnly });
       (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
       this.editor = view;
     }
@@ -802,7 +805,8 @@ class App {
       }
     }
     const meta = h("span", { class: "meta", dir: "auto" });
-    $("view").replaceChildren(bar([meta, tabs]), body, ...(this.editor ? [formatBar(this.editor)] : []));
+    const ro = this.readOnly && h("p", { class: "readonly", role: "note" }, "Read-only: you are a viewer in this vault. You get the others' changes; an owner or admin can let you write.");
+    $("view").replaceChildren(bar([meta, tabs]), ...(ro ? [ro] : []), body, ...(this.editor && !this.readOnly ? [formatBar(this.editor)] : []));
     if (mode === "edit") this.editor?.focus();
     this.showMeta();
     void this.refreshTree();
@@ -1055,8 +1059,9 @@ class App {
     const n = this.pending.length;
     const s = $("status");
     if (n !== Number(s.dataset.pending ?? 0) && this.host) { s.dataset.pending = String(n); this.renderActions(); }
-    s.textContent = text[state];
-    s.title = state === "error" || state === "offline" ? this.lastError : "Click to sync now";
+    s.textContent = text[state] + (this.readOnly && state === "synced" ? " · read-only" : "");
+    s.title = state === "error" || state === "offline" ? this.lastError
+      : this.readOnly ? "Read-only: you are a viewer in this vault. Click to sync now" : "Click to sync now";
     s.dataset.state = state;
   }
 
@@ -1076,8 +1081,12 @@ class App {
     this.show("syncing");
     try {
       await this.saveNow();
-      const [pushed, pulled, asks] = await host.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
+      const [pushed, pulled, asks, readOnly] = await host.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const);
       if (host !== this.host) return; // switched vaults meanwhile
+      if (readOnly !== this.readOnly) {
+        this.readOnly = readOnly;
+        if (this.open) await this.saveNow().then(() => this.openFile(this.open!.path, this.open!.mode)); // the editor and its banner follow
+      }
       this.record(pushed, pulled);
       this.tell(pushed, pulled, loud);
       if (pulled.written.length || pulled.deleted.length || pushed.conflicts.length || pulled.conflicts.length) {
@@ -1120,12 +1129,12 @@ class App {
     if (!news && Date.now() - this.lastAsk < 10 * 60_000 * this.pace().now()) return;
     this.lastAsk = Date.now();
     try {
-      const reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode) : []));
+      const reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : []));
       const known = new Set(this.pending.map((r) => r.recipient));
       this.pending = reqs.filter((r) => !this.settings.refused.includes(r.recipient));
       this.show(this.state);
       const fresh = this.pending.find((r) => !known.has(r.recipient));
-      if (fresh) toast(`${named(fresh.name, fresh.code)} asks to join. Open Members to let them in.`, 15_000);
+      if (fresh) toast(`${fresh.fromMe ? "Your device" : named(fresh.name, fresh.code)} asks to join. Open Members to let ${fresh.fromMe ? "it" : "them"} in.`, 15_000);
     } catch { /* next time */ }
   }
 
@@ -1162,35 +1171,49 @@ class App {
         const act = (text: string, fn: () => Promise<unknown>, danger = false) => h("button", { class: danger ? "ghost danger" : "ghost",
           onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => { await fn(); await fill(); }) }, text);
         const invite = h("div");
+        // as in the plugin (src/ui.ts): one role per member, from the roles you may give
+        const me: Role = m.members.find((x) => x.you)?.role ?? "editor";
+        const owners = m.members.filter((x) => x.role === "owner").length;
+        const plain = (x: Role) => x === "editor" || x === "viewer";
+        const roles = (can: Role[], value: Role, label: string, onchange?: (r: Role, sel: HTMLSelectElement) => void) => {
+          const sel = h("select", { "aria-label": label, onchange: () => onchange?.(sel.value as Role, sel) },
+            ...can.map((r) => h("option", { value: r, selected: r === value }, ROLE_TEXT[r][0])));
+          return sel;
+        };
+        const change = async (p: (typeof m.members)[number], role: Role, sel: HTMLSelectElement) => {
+          const name = ROLE_TEXT[role][0];
+          if (p.you && !await confirmBox(`Become ${name.toLowerCase()}?`, `${ROLE_TEXT[role][1]} Only an owner can give you your role back.`, "Change")) { sel.value = p.role; return; }
+          sel.disabled = true;
+          try {
+            await this.setup.setRole(p.id, role);
+            toast(`${p.you ? "Your" : `${p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "")}'s`} role is now ${name}.`);
+            await fill();
+          } catch (e) { toast(msg(e), 10_000); sel.value = p.role; sel.disabled = false; }
+        };
         body.replaceChildren(
-          h("ul", { class: "list" }, ...m.members.map((p) => h("li", { class: "row" },
+          h("ul", { class: "list" }, ...m.members.map((p) => {
+            const can = rolesFor(me, p, owners);
+            return h("li", { class: "row" },
             h("span", { class: "grow who" }, h("strong", { dir: "auto" }, p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "")),
               h("span", { class: "hint", title: "Their check code" }, /\(([0-9a-f]{4}-[0-9a-f]{4})\)$/.exec(p.name)?.[1] ?? ""),
-              p.you ? h("span", { class: "pill" }, "You") : null, p.owner ? h("span", { class: "pill" }, "Owner") : p.admin ? h("span", { class: "pill" }, "Admin") : null),
-            // as in the plugin (src/ui.ts): owners make admins and owners; an admin cannot touch another admin
-            m.owner && !p.you && !p.admin && act("Make admin", async () => { await this.setup.giveAdmin(p.id); toast(`${p.name} is now an admin.`); }),
-            m.owner && !p.you && p.admin && !p.owner && act("Make owner", async () => {
-              if (await confirmBox("Make owner", `Make ${p.name} an owner? They can then make and remove admins and owners, you included.`, "Make owner")) {
-                await this.setup.giveOwner(p.id); toast(`${p.name} is now an owner.`);
-              }
-            }),
-            m.owner && !p.you && p.owner && act("Remove owner", async () => { await this.setup.takeOwner(p.id); toast(`${p.name} is an admin now, not an owner.`); }),
-            m.owner && !p.you && p.admin && !p.owner && act("Remove admin", async () => { await this.setup.takeAdmin(p.id); toast(`${p.name} is a plain member now.`); }),
-            p.you && p.owner && m.members.filter((x) => x.owner).length > 1 && act("Stop being owner", () => this.setup.takeOwner(p.id)),
-            p.you && p.admin && !p.owner && act("Stop being admin", async () => {
-              if (await confirmBox("Stop being admin", "You can no longer let people in or remove them. An owner can make you one again.", "Stop")) await this.setup.dropAdmin();
-            }),
-            !p.you && (m.owner || (m.admin && !p.admin)) && act("Remove", async () => {
+              p.you ? h("span", { class: "pill" }, "You") : null, can.length ? null : h("span", { class: "pill", title: ROLE_TEXT[p.role][1] }, ROLE_TEXT[p.role][0])),
+            can.length ? roles(can, p.role, `Role of ${p.name}`, (r, sel) => void change(p, r, sel)) : null,
+            !p.you && (me === "owner" || (me === "admin" && plain(p.role))) && act("Remove", async () => {
               if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new.`, "Remove", true)) await this.setup.remove(p.id);
             }, true),
-          ))),
+          ); })),
+          ...(m.readOnly ? [h("p", { class: "hint" }, "You are a viewer here: you get the others' changes; yours stay on this device.")] : []),
           ...(this.pending.length ? [h("h3", {}, "Asking to join")] : []),
-          ...this.pending.map((r) => h("div", { class: "row" },
-            h("span", { class: "grow", dir: "auto" }, named(r.name, r.code)),
-            act("Let in", async () => { await this.setup.accept(r); toast(`${r.name || "They"} can sync now.`); }),
-            m.owner && act("My device: let in as owner", async () => { await this.setup.accept(r, true); toast(`${r.name || "Your device"} can sync now, as an owner.`); }),
-            act("Refuse", async () => { this.settings.refused.push(r.recipient); this.saveSettings(); }, true))),
-          ...(this.pending.length ? [h("p", { class: "hint" }, "Check the code with the person (in person or on a call) before you let them in.")] : []),
+          ...this.pending.map((r) => {
+            const sel = roles(letInRoles(me), firstRole(r), `Role for ${named(r.name, r.code)}`);
+            return h("div", { class: "row" },
+              h("span", { class: "grow who" }, h("span", { dir: "auto" }, named(r.name, r.code)), r.fromMe ? h("span", { class: "pill", title: "Asked from your own Telegram account" }, "Your device") : null),
+              sel,
+              act("Let in", async () => { const role = sel.value as Role; await this.setup.accept(r, role); toast(`${r.name || "They"} can sync now, as ${ROLE_TEXT[role][0].toLowerCase()}.`); }),
+              act("Refuse", async () => { this.settings.refused.push(r.recipient); this.saveSettings(); }, true));
+          }),
+          ...(this.pending.length ? [h("p", { class: "hint" }, "Check the code with the person (in person or on a call) before you let them in. " +
+            "Editors read and change the notes, viewers only read, admins also let people in, owners can do everything.")] : []),
           h("h3", {}, "Invite someone"),
           h("p", { class: "hint" }, "Send the invite to a friend, or open it on your phone or another computer. It also works in the Obsidian plugin."),
           h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {

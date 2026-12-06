@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, type ExtraButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
-import { named, type Ask } from "./setup.ts";
+import type { Role } from "../host/src/protocol.ts";
+import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
 export function ask(app: App, title: string, desc: string, secret = false): Promise<string> {
@@ -210,22 +211,22 @@ export class AcceptModal extends Modal {
   onClose(): void { AcceptModal.showing.delete(this.req.recipient); }
 
   onOpen(): void {
-    const who = named(this.req.name, this.req.code);
-    this.titleEl.setText(`${who} asks to join this vault`);
-    this.contentEl.createEl("p", { text: "They used an invite to this vault. Let them in only if you know who this is: " +
-      `members can read and change everything in the vault. Their tgsync shows them the code ${this.req.code}; ` +
-      "if two people have the same name, ask which code they see." });
+    const r = this.req, who = named(r.name, r.code);
+    this.titleEl.setText(r.fromMe ? "Your device asks to join this vault" : `${who} asks to join this vault`);
+    this.contentEl.createEl("p", { text: r.fromMe
+      ? `${who} asked from your own Telegram account: likely your other phone or computer. Its tgsync shows the code ${r.code}; check that it matches.`
+      : "They used an invite to this vault. Let them in only if you know who this is. " +
+        `Their tgsync shows them the code ${r.code}; if two people have the same name, ask which code they see.` });
+    let role = firstRole(r);
+    new Setting(this.contentEl).setName("Role").setDesc(ROLE_TEXT[role][1]).addDropdown((d) => {
+      for (const x of letInRoles(r.myRole)) d.addOption(x, ROLE_TEXT[x][0]);
+      d.setValue(role).onChange((x) => { role = x as Role; d.selectEl.closest(".setting-item")?.querySelector(".setting-item-description")?.setText(ROLE_TEXT[role][1]); });
+    });
     new Setting(this.contentEl)
       .addButton((b) => b.setButtonText("Let in").setCta().onClick(() => busy(b, async () => {
-        await this.plugin.setup.accept(this.req);
-        this.plugin.decided(this.req);
-        new Notice(`tgsync: ${who} is in. Their tgsync finishes joining by itself.`);
-        this.close();
-      })))
-      .addButton((b) => b.setButtonText("It's my device: let in as owner").onClick(() => busy(b, async () => {
-        await this.plugin.setup.accept(this.req, true);
-        this.plugin.decided(this.req);
-        new Notice(`tgsync: ${who} is in, as an owner. That device finishes joining by itself.`);
+        await this.plugin.setup.accept(r, role);
+        this.plugin.decided(r);
+        new Notice(`tgsync: ${who} is in, as ${ROLE_TEXT[role][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
         this.close();
       })))
       .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }))
@@ -554,7 +555,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
       } }];
     }
     if (typeof t === "string") return [{ name: "Could not load members", desc: t, searchable: false }];
-    const { admin, owner, members, waiting } = t;
+    const { admin, members, waiting, readOnly } = t;
+    const me: Role = members.find((m) => m.you)?.role ?? "editor";
     const act = (r: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
       r.addButton((b) => {
         b.setButtonText(text).onClick(() => busy(b, async () => {
@@ -565,36 +567,47 @@ export class TgsyncSettingTab extends PluginSettingTab {
         }));
         if (ask) b.setDestructive();
       });
-    const owners = members.filter((m) => m.owner).length;
+    const owners = members.filter((m) => m.role === "owner").length;
+    const plain = (x: Role) => x === "editor" || x === "viewer";
+    const setRole = async (m: (typeof members)[number], role: Role, d: DropdownComponent) => {
+      const name = ROLE_TEXT[role][0];
+      if (m.you && !await confirm(this.app, `Become ${name.toLowerCase()}?`, `${ROLE_TEXT[role][1]} Only an owner can give you your role back.`, "Change")) {
+        d.setValue(m.role);
+        return;
+      }
+      d.setDisabled(true);
+      try {
+        await p.setup.setRole(m.id, role);
+        new Notice(`tgsync: ${m.you ? "your" : `${m.name}'s`} role is now ${name}.`);
+        this.reloadTeam();
+      } catch (e) {
+        new Notice(`tgsync: ${(e as Error).message}`, 10_000);
+        d.setValue(m.role).setDisabled(false);
+      }
+    };
     const out: SettingDefinition[] = members.map((m) => row(m.name + (m.you ? " (you)" : ""),
-      m.owner ? "Owner: can do everything, including making admins and owners." : m.admin ? "Admin: can let people in and remove plain members." : "",
+      `${ROLE_TEXT[m.role][0]}. ${ROLE_TEXT[m.role][1]}`,
       (r) => {
-        if (m.you) {
-          if (m.owner && owners > 1) act(r, "Stop being owner", "", () => p.setup.takeOwner(m.id));
-          if (m.admin && !m.owner) {
-            act(r, "Stop being admin", "", () => p.setup.dropAdmin(),
-              ["Stop being an admin?", "You can no longer let people in or remove them. An owner can make you one again.", "Stop"]);
-          }
-          return;
+        const can = rolesFor(me, m, owners);
+        if (can.length) {
+          r.addDropdown((d) => {
+            for (const x of can) d.addOption(x, ROLE_TEXT[x][0]);
+            d.setValue(m.role).onChange((x) => void setRole(m, x as Role, d));
+          });
         }
-        if (owner) {
-          if (!m.admin) act(r, "Make admin", `${m.name} is now an admin.`, () => p.setup.giveAdmin(m.id));
-          else if (!m.owner) act(r, "Make owner", `${m.name} is now an owner.`, () => p.setup.giveOwner(m.id));
-          if (m.owner) act(r, "Remove owner", `${m.name} is an admin now, not an owner.`, () => p.setup.takeOwner(m.id));
-          else if (m.admin) act(r, "Remove admin", `${m.name} is a plain member now.`, () => p.setup.takeAdmin(m.id));
-        }
-        if (owner || (admin && !m.admin)) {
+        if (!m.you && (me === "owner" || (me === "admin" && plain(m.role)))) {
           act(r, "Remove…", `${m.name} was removed.`, () => p.setup.remove(m.id),
             [`Remove ${m.name}?`, "They keep what they already have, but cannot read anything new: the vault gets a new key.", "Remove"]);
         }
-      }, ["member", "remove member", "admin", "owner"]));
+      }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]));
     for (const r of waiting.filter((r) => !p.settings.refused.includes(r.recipient))) {
-      out.push(row(`${named(r.name, r.code)} asks to join`, "",
+      out.push(row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`, "",
         (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open()))));
     }
     if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Copy invite (at the top) and send it."));
-    if (!admin) out.push(note("Only admins can let people in."));
-    else if (!owner) out.push(note("Only owners can make admins or remove them."));
+    if (readOnly) out.push(note("You are a viewer here: you get the others' changes, yours stay on this device."));
+    if (!admin) out.push(note("Only owners and admins can let people in."));
+    else if (me !== "owner") out.push(note("Only owners can make owners and admins."));
     return out;
   }
 }

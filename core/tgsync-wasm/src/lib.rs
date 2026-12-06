@@ -489,31 +489,6 @@ impl Engine {
         let key = s.key();
         members::remove(&self.vault.replica, target, &key, whole(created, "time")?, &mut || s.nonce()).map_err(js)
     }
-    #[wasm_bindgen(js_name = giveAdmin)]
-    pub fn give_admin(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "give")?;
-        members::give_admin(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = takeAdmin)]
-    pub fn take_admin(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "take")?;
-        members::take_admin(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = giveOwner)]
-    pub fn give_owner(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "owner")?;
-        members::give_owner(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = takeOwner)]
-    pub fn take_owner(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "unowner")?;
-        members::take_owner(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = dropAdmin)]
-    pub fn drop_admin(&self, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "drop")?;
-        members::drop_admin(&self.vault.replica, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
 }
 
 /// A new vault's first descriptor. Returns JSON `{"vault_id", "descriptor": b64}`.

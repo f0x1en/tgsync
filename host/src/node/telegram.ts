@@ -276,16 +276,29 @@ export class TelegramTransport implements Transport {
   }
 
   async *iterAfter(afterId: number): AsyncIterable<Message> {
-    const it = this.tg.iterHistory(this.chat.id, { reverse: true, offset: { id: afterId + 1, date: 0 } })[Symbol.asyncIterator]();
-    for (;;) {
-      const r = await whileReachable(this.tg, it.next());
-      if (r.done) break;
-      const m = r.value;
-      if (m.id <= afterId) continue;
-      const kind = parseCaption(m.text);
-      if (kind && m.media?.type === "document") {
-        this.seen.set(m.id, m);
-        yield { id: m.id, kind };
+    let last = afterId; // after a flood-wait, read on from the last message seen
+    for (let floods = 0; ;) {
+      const it = this.tg.iterHistory(this.chat.id, { reverse: true, offset: { id: last + 1, date: 0 } })[Symbol.asyncIterator]();
+      let r: Awaited<ReturnType<typeof it.next>>;
+      for (;;) {
+        try {
+          r = await whileReachable(this.tg, it.next());
+        } catch (e) {
+          if (!tl.RpcError.is(e, "FLOOD_WAIT_%d") || ++floods >= MAX_FLOOD_RETRIES) throw e;
+          paceOf(this.tg).flood(e.seconds);
+          this.log(`Telegram flood-wait while reading the group: sleeping ${e.seconds}s, then slowing down`);
+          await sleep((e.seconds + 1) * 1000);
+          break;
+        }
+        if (r.done) return;
+        const m = r.value;
+        if (m.id <= last) continue;
+        last = m.id;
+        const kind = parseCaption(m.text);
+        if (kind && m.media?.type === "document") {
+          this.seen.set(m.id, m);
+          yield { id: m.id, kind, mine: m.isOutgoing };
+        }
       }
     }
   }

@@ -30,7 +30,8 @@ export interface EditorHooks {
 }
 
 /** `saved`: an earlier state.toJSON (with its undo history) of this note, used if its text still matches. */
-export interface EditorOptions { vim: boolean; saved?: { doc: string } }
+/** `readOnly`: a viewer's note: it can be read and copied, not changed. */
+export interface EditorOptions { vim: boolean; saved?: { doc: string }; readOnly?: boolean }
 
 /** Which hooks belong to which editor, for Vim's :w (Vim commands are global). */
 const hooksOf = new WeakMap<EditorView, EditorHooks>();
@@ -274,6 +275,10 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
 
   const extensions: Extension[] = [
     opts.vim ? vim({ status: true }) : [], // first, so its keys come before the others
+    // read-only: no typing, and no change from a checkbox, paste, drop or key either; only a sync's new text
+    // (replaceText, kept out of the undo history) comes in
+    opts.readOnly ? [EditorState.readOnly.of(true),
+      EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.annotation(Transaction.addToHistory) !== false ? [] : tr))] : [],
     // the editor's own base styles come in a <style> tag; index.html's CSP lets that one in by this nonce.
     // Notes cannot carry it: their HTML keeps only an allow-list of attributes.
     EditorView.cspNonce.of("tgsync-editor"),

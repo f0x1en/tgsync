@@ -237,20 +237,32 @@ try {
   await B.ev(`__file("Welcome.md")`);
   await B.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "bob sees the picture", 30000);
 
-  step("alice makes bob an admin, then an owner; bob sees it");
+  step("alice makes bob a viewer: he reads, cannot write; then an owner");
+  const bobRole = `dialog[open] select[aria-label^="Role of bob"]`;
   await A.ev(`__btn("Members")`);
-  await A.until(`!!document.querySelector("dialog[open]") && [...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Make admin")`, "members");
-  await A.ev(`__btn("Make admin")`);
-  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Make owner")`, "bob is admin", 30000);
-  await A.ev(`__btn("Make owner")`);
-  await A.until(`document.querySelectorAll("dialog[open]").length === 2`, "confirm box");
-  await A.ev(`__btn("Make owner")`);
-  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Remove owner")`, "bob is owner", 30000);
+  await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members");
+  await A.ev(`__fill(${JSON.stringify(bobRole)}, "viewer")`);
+  await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "viewer" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is a viewer", 30000);
+  await shots(A, "07b-members");
   await A.ev(`__btn("Close")`);
   await B.ev(`__btn("Sync now")`);
-  await B.synced("bob synced");
+  await B.until(`document.getElementById("status").textContent === "Synced · read-only"`, "bob is read-only", 30000);
+  await B.ev(`__btn("Edit")`);
+  await B.until(`!!document.querySelector(".readonly") && document.querySelector(".editor")?.cmView.state.readOnly === true && !document.querySelector(".fmt")`, "bob's note is read-only", 10000);
+  const before = await B.ev(`__text()`);
+  await B.ev(`document.querySelector(".editor").cmView.dispatch({ changes: { from: 0, insert: "viewer typed " } }); document.querySelector(".cm-task")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); true`);
+  if (await B.ev(`__text()`) !== before) throw new Error("a viewer's note changed");
+  await shots(B, "07c-viewer");
+  await A.ev(`__btn("Members")`);
+  await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members again");
+  await A.ev(`__fill(${JSON.stringify(bobRole)}, "owner")`);
+  await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "owner" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is an owner", 30000);
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Sync now")`);
+  await B.synced("bob synced, not read-only");
+  await B.until(`!document.querySelector(".readonly")`, "bob's banner gone");
   await B.ev(`__btn("Members")`);
-  await B.until(`[...document.querySelectorAll("dialog[open] .pill")].filter((p) => p.textContent === "Owner").length === 2 && [...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Stop being owner")`, "bob sees two owners, himself one", 30000);
+  await B.until(`[...document.querySelectorAll("dialog[open] select")].filter((s) => s.value === "owner").length === 2`, "bob sees two owners, himself one", 30000);
   await B.ev(`__btn("Close")`);
 
   step("both edit one note at once; both edits survive");
@@ -345,7 +357,7 @@ try {
   await C.ev(`__btn("Join")`);
   await C.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "in at once, with the notes", 30000);
   await C.ev(`__btn("Members")`);
-  await C.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && l.innerText.includes("Owner"))`, "an owner, as before", 30000);
+  await C.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && l.querySelector("select")?.value === "owner")`, "an owner, as before", 30000);
   await C.ev(`__btn("Close")`);
 
   step("history");

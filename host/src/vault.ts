@@ -6,7 +6,7 @@ import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 import type { Files, Stat } from "./files.ts";
 import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, makeIgnore, normalize } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
-import { DEFAULT_CHUNK, INLINE_MAX, KIND, openChunk, sealChunk, type Identity, type JoinRequest, type Member } from "./protocol.ts";
+import { DEFAULT_CHUNK, INLINE_MAX, KIND, openChunk, sealChunk, type Identity, type JoinRequest, type Member, type Role } from "./protocol.ts";
 import { OfflineError, type Transport } from "./transport.ts";
 import { w } from "./core.ts";
 
@@ -127,6 +127,8 @@ export class Vault {
 
   get vaultId(): string | null { return this.engine.vaultId() ?? null; }
   get removed(): boolean { return this.engine.removed(); }
+  /** We are a viewer here: we read, our changes are not uploaded. */
+  get readOnly(): boolean { return this.engine.readOnly(); }
   get hasKeys(): boolean { return this.engine.hasKeys(); }
   /** Key epoch new data is sealed with (null without keys). */
   get epoch(): number | null { return this.engine.epoch() ?? null; }
@@ -134,6 +136,8 @@ export class Vault {
   fingerprint(): string | null { return this.engine.fingerprint() ?? null; }
   get isAdmin(): boolean { return this.members.some((m) => m.recipient === this.me.recipient && m.admin); }
   get isOwner(): boolean { return this.members.some((m) => m.recipient === this.me.recipient && m.owner); }
+  /** Our role here (editor until we are a member). */
+  get role(): Role { return this.members.find((m) => m.recipient === this.me.recipient)?.role ?? "editor"; }
 
   /** Give a (possibly fresh) engine the last seq this profile posted in this vault. */
   private adoptSeq(): void {
@@ -285,6 +289,9 @@ export class Vault {
       await this.saveEngine();
       await this.state.save();
     }
+    if (this.engine.needsUpdate()) {
+      throw new VaultError("This vault uses a newer tgsync, so syncing stopped. Update tgsync: in Obsidian, Settings → Community plugins → Check for updates; on the web, reload the page.");
+    }
     return rep;
   }
 
@@ -393,6 +400,7 @@ export class Vault {
 
   /** Upload every local change: as many records as needed (500 entries / 4 MiB each). */
   async push(rep: Report, chunkSize = DEFAULT_CHUNK): Promise<void> {
+    if (this.readOnly) return; // a viewer: changes stay on this device (the core refuses them anyway)
     const synced = parse<Synced>(this.engine.synced());
     // Content the group already has as a plain file: a copy or rename re-uses its blob (notes do not).
     const tree = parse<Tree>(this.engine.tree());
@@ -825,19 +833,19 @@ export class Vault {
         // signing key. Two requests for one key with different signing keys: accept neither.
         const prev = found.get(r.recipient);
         const conflict = !!prev && (prev.conflict || (prev.signer ?? null) !== (r.signer ?? null));
-        found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict });
+        found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine });
       }
     }
     return [...found.values()].sort((a, b) => a.msgId - b.msgId);
   }
 
-  /** Let in someone who asked to join (typing their code is the confirmation). */
-  acceptRequest(req: JoinRequest, name?: string): Promise<void> {
+  /** Let in someone who asked to join, with a role (typing their code is the confirmation). */
+  acceptRequest(req: JoinRequest, role: Role = "editor", name?: string): Promise<void> {
     if (req.conflict) {
       return Promise.reject(new VaultError("this person's join request was posted twice with different signing keys, so one of them is not theirs; " +
         "nothing was accepted. Ask them to make a new tgsync profile (`--profile NEW`) and ask to join again"));
     }
-    return this.addMember(req.recipient, name || req.name, req.signer ?? null);
+    return this.postDescriptor(() => this.engine.addMemberAs(req.recipient, name || req.name, req.signer ?? undefined, role, now(), seed()));
   }
 
   /** Remove by name, member id or key; rotates the vault key. */
@@ -845,27 +853,10 @@ export class Vault {
     return this.postDescriptor(() => this.engine.removeMember(target, now(), seed()));
   }
 
-  giveAdmin(target: string): Promise<void> {
-    return this.postDescriptor(() => this.engine.giveAdmin(target, now(), seed()));
-  }
-
-  /** Owners: take admin (and owner) rights from anyone; anyone: from themselves. */
-  takeAdmin(target: string): Promise<void> {
-    return this.postDescriptor(() => this.engine.takeAdmin(target, now(), seed()));
-  }
-
-  /** Owners: make someone an owner (and admin). */
-  giveOwner(target: string): Promise<void> {
-    return this.postDescriptor(() => this.engine.giveOwner(target, now(), seed()));
-  }
-
-  /** Owners: take owner rights from someone (themselves too); they stay an admin. */
-  takeOwner(target: string): Promise<void> {
-    return this.postDescriptor(() => this.engine.takeOwner(target, now(), seed()));
-  }
-
-  dropAdmin(): Promise<void> {
-    return this.postDescriptor(() => this.engine.dropAdmin(now(), seed()));
+  /** Give a member (name, member id or key) a role. Owners: any role; admins: editor or viewer for
+   *  editors and viewers, and a lower role for themselves. The last owner is refused. */
+  setRole(target: string, role: Role): Promise<void> {
+    return this.postDescriptor(() => this.engine.setRole(target, role, now(), seed()));
   }
 }
 
