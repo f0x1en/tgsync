@@ -9,7 +9,7 @@ plugin: wasm ## type check, tests (host + plugin), build main.js
 
 install: ## build and copy the plugin into VAULT=~/path/to/vault
 	@test -n "$(VAULT)" || { echo "usage: make install VAULT=~/path/to/vault"; exit 1; }
-	npm run -s build && mkdir -p "$(VAULT)/.obsidian/plugins/tgsync" && cp main.js manifest.json "$(VAULT)/.obsidian/plugins/tgsync/"
+	npm run -s build && mkdir -p "$(VAULT)/.obsidian/plugins/tgsync" && cp main.js manifest.json styles.css "$(VAULT)/.obsidian/plugins/tgsync/"
 
 live:   ## two-person test on REAL Telegram (accounts default + b logged in); KEEP=1 keeps folders
 	npm run -s live -- $(if $(KEEP),--keep)
@@ -21,8 +21,9 @@ sim:    ## deterministic simulation: many clients, faults, convergence check. SE
 	cd core && cargo run --release -q -p tgsync-sim -- --seeds $(or $(SEEDS),10000)
 
 wasm:   ## Rust core -> WebAssembly (core/pkg-web). Without the wasm32 target, fetches CI's build
-	@if rustc --print target-libdir --target wasm32-unknown-unknown >/dev/null 2>&1 && command -v wasm-bindgen >/dev/null; then \
+	@if rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown && command -v wasm-bindgen >/dev/null; then \
 	  cd core && cargo build --profile wasm -p tgsync-wasm --target wasm32-unknown-unknown && \
 	  wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm && \
+	  sed -i '/^\/\* eslint-disable \*\/$$/d' pkg-web/*.d.ts && ../scripts/core-source-hash.sh > pkg-web/source.sha256 && \
 	  wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm; \
 	else scripts/fetch-wasm.sh; fi

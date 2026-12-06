@@ -26,7 +26,9 @@ start over. The plugin's tests (`test/plugin.test.ts`) do exactly this.
 The Rust core passes them too, plus `spec/vectors_v2.json` (protocol v2), natively and as WebAssembly.
 
 **The host** (`host/src/`): `host/src/vault.ts` lists the folder, moves bytes and talks to the group around the
-WebAssembly `Engine` (`host/src/core.ts` loads `core/pkg-web`, built by `make wasm`). Telegram goes through mtcute
+WebAssembly `Engine` (`host/src/core.ts` loads `core/pkg-web`). `core/pkg-web` is committed, CI's build, so
+`npm run build` works without Rust (the plugin store rebuilds main.js that way). After a change in `core/`: push,
+then `scripts/fetch-wasm.sh` and commit `core/pkg-web` (CI fails until it matches). Telegram goes through mtcute
 (pinned exact version, `host/src/node/telegram.ts`); the login is a session string in `<profile>/mtcute.session`.
 How fast an account may go is its Pace (`host/src/node/pace.ts`, `<profile>/pace.json`): each flood wait doubles a
 slow-down factor, each calm 10 minutes halve it, down to 1; sends, downloads and the plugin's look interval follow it.
@@ -106,9 +108,11 @@ off the old-key rule or the membership rule each fails within two seeds (members
 |---|---|
 | `src/vault.ts` | `Vault`: open/create/join, pull (feed the group's messages to the engine), push (scan the folder, upload big files, post records), materialize (write what the engine plans), status, log, restore, members. No printing, no prompts. |
 | `src/core.ts` | Loads the WebAssembly core (`core/pkg-web`). |
+| `src/platform.ts` | What differs between desktop and phones: a `Store` for keys and logins, `Files`, the lock, mtcute's parts, sandbox groups. Shared code imports no Node module (the plugin would not load on a phone). |
+| `src/node/platform.ts` | Desktop: Node files, keys in the user config dir, TCP or a proxy, the folder lock. Loaded with `import()` only on desktop. Phones: `src/mobile.ts` at the repo root (Obsidian's adapter, `localStorage`, WebSocket). |
 | `src/node/telegram.ts` | Telegram transport (mtcute), login, rate limiting; `src/node/pace.ts` the learned pace. `src/node/sandbox.ts`: folder-on-disk transport. |
 | `src/node/setup.ts`, `host.ts` | Start / join / invite for a folder; a vault kept open by the plugin. |
-| `src/node/home.ts`, `files.ts` | Profiles (age key, signing key, Telegram login), join requests in progress; the folder as `Files`. |
+| `src/node/home.ts`, `files.ts` | Profiles (age key, signing key, Telegram login) in the `Store`, join requests in progress; the folder as `Files` (Node). |
 | `src/protocol.ts`, `crypto.ts`, `paths.ts` | Invite codes and chunk sealing (platform AES-GCM), path rules, ignore rules. |
 | `test/*.test.ts` | Vault behaviour with two people on an in-memory group, WebAssembly vs native vectors, the pace. |
 
@@ -149,7 +153,9 @@ records as needed -> `pull()`. `status`: `fetchChanges()` -> `status()` + `incom
   more than a moment after that mtime) counts as unchanged. A tool that rewrites a file and then sets its
   old mtime back hides the edit; editors and sync tools do not do this. Edits within the same moment are
   detected (the file is hashed again).
-- The Obsidian plugin is desktop only (it uses Node's files and network); phones need Obsidian's file API and mtcute's web build.
+- Phones read a file whole to upload it (Obsidian's adapter has no ranged read), and a big download's modification
+  time is not set (one extra hash at the next scan). `make live` with `-- --web` runs the live test over
+  WebSocket, as phones connect (needs `web.telegram.org` reachable; `NODE_USE_ENV_PROXY=1` for a proxy).
 
 ## How it is tested
 

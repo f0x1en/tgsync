@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// tgsync for Obsidian (desktop): keeps this vault in sync through its private Telegram group, like
+// tgsync for Obsidian (desktop and phones): keeps this vault in sync through its private Telegram group, like
 // Obsidian Sync. The sync engine runs inside the plugin (no separate program). It uploads your
 // changes a few seconds after you stop typing, and downloads others' changes every few seconds (as set; slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
-import { FileSystemAdapter, MarkdownView, Notice, Plugin } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
 import { VaultHost } from "../host/src/node/host.ts";
-import { LockBusy } from "../host/src/node/lock.ts";
 import { Pace } from "../host/src/node/pace.ts";
+import { LockBusy, usePlatform } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
-import type { Report } from "../host/src/vault.ts";
+import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
+import { deviceIgnore } from "./choices.ts";
+import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
-import { AcceptModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, DeletedModal, LogModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
   auto: boolean; // sync automatically
   every: number; // seconds between looks for others' changes, as set; Telegram's Pace may stretch it
   refused: string[]; // join requests refused (their keys): not asked again
+  skip: string[]; // kinds this device does not sync (choices.ts)
+  skipFolders: string; // folders this device does not sync, one per line or comma
 }
 
-const DEFAULTS: Settings = { auto: true, every: 10, apiId: "", apiHash: "", proxy: "", account: "", refused: [] };
+const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: [], skipFolders: "" };
 
 /** What the status bar shows. */
 type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error";
@@ -29,6 +34,12 @@ export default class TgsyncPlugin extends Plugin {
   setup!: VaultSetup;
   state: State = "synced";
   lastError = "";
+  /** When the last sync finished without a problem (ms; 0: not yet since Obsidian started). */
+  lastSync = 0;
+  /** What sync did since Obsidian started, newest last (the Sync log window): [ms, text]. */
+  activity: [number, string][] = [];
+  /** Phones: the problem already shown in a notice (not repeated at every try). */
+  private told: State | null = null;
   /** ms to wait after the last edit before uploading. */
   editDelay = 5_000;
   /** This account's Pace: how much Telegram wants us to slow down now (1 = not at all). */
@@ -44,6 +55,7 @@ export default class TgsyncPlugin extends Plugin {
   private lastAsk = 0;
   /** Admins: people asking to join, until let in or refused (shown in the status bar). */
   pending: Ask[] = [];
+  private tab: TgsyncSettingTab | null = null;
   private bar!: HTMLElement;
   private running: Promise<void> | null = null;
   private again = false;
@@ -51,7 +63,8 @@ export default class TgsyncPlugin extends Plugin {
   private pollTimer: number | null = null;
 
   async onload(): Promise<void> {
-    this.settings = { ...DEFAULTS, ...(await this.loadData()) };
+    setConfigDir(this.app.vault.configDir); // the built-in rules (per-device UI state, this plugin) live there
+    this.settings = { ...DEFAULTS, ...(await this.loadData() as Partial<Settings> | null) };
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
     this.bar.onClickEvent(() => this.clickBar());
@@ -66,9 +79,36 @@ export default class TgsyncPlugin extends Plugin {
         return true;
       },
     });
-    this.addSettingTab(new TgsyncSettingTab(this.app, this));
+    this.addCommand({
+      id: "history", name: "Vault history (go back to an earlier point)",
+      checkCallback: (checking) => {
+        if (!this.host?.cfg()) return false;
+        if (!checking) new HistoryModal(this.app, this).open();
+        return true;
+      },
+    });
+    this.addCommand({ id: "log", name: "Sync log (what synced, and problems)", callback: () => new LogModal(this.app, this).open() });
+    this.addCommand({
+      id: "deleted", name: "Deleted files (bring one back)",
+      checkCallback: (checking) => {
+        if (!this.host?.cfg()) return false;
+        if (!checking) new DeletedModal(this.app, this).open();
+        return true;
+      },
+    });
+    // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
+    this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+      if (!this.host?.cfg() || !(file instanceof TFile)) return;
+      menu.addItem((i) => i.setTitle("Older versions (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
+    }));
+    // Node modules only on desktop: a phone has none, and loading them would stop the plugin there
+    usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
     this.host = new VaultHost(this.folder());
+    await this.host.load();
+    this.host.onNews(() => this.autoSync());
+    this.host.progress = (verb, done, total) => this.showProgress(verb, done, total); // another device changed something: fetch it now, not at the next look
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
+    this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
       this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
     }
@@ -79,25 +119,24 @@ export default class TgsyncPlugin extends Plugin {
   /** Not set up yet: say how, once per start. */
   private async firstRun(): Promise<void> {
     if (this.host?.cfg() || await this.setup.waiting()) return;
-    const n: any = new Notice("tgsync: click here to set up syncing for this vault.", 15_000);
-    n.noticeEl?.addEventListener("click", () => this.openSettings());
+    const n = new Notice(`tgsync: ${Platform.isMobile ? "tap" : "click"} here to set up syncing for this vault.`, 15_000);
+    n.messageEl.addEventListener("click", () => this.openSettings());
   }
 
   openSettings(): void {
-    const s = (this.app as any).setting;
+    const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
     s?.open();
     s?.openTabById(this.manifest?.id ?? "tgsync");
   }
 
-  async onunload(): Promise<void> {
+  onunload(): void {
     this.stopTimers();
-    await this.host?.close();
+    void this.host?.close();
   }
 
   private folder(): string {
     const a = this.app.vault.adapter;
-    if (!(a instanceof FileSystemAdapter)) throw new Error("tgsync needs the desktop app for now");
-    return a.getBasePath();
+    return a instanceof FileSystemAdapter ? a.getBasePath() : this.app.vault.getName(); // phones: files go through the adapter
   }
 
   private stopTimers(): void {
@@ -135,6 +174,16 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   show(state: State): void {
+    // phones have no status bar: say it once when sync stops working, and once when it works again
+    if (Platform.isMobile) {
+      if ((state === "offline" || state === "error") && this.told !== state) {
+        new Notice(state === "offline" ? "tgsync: offline. Your changes upload when you are back online." : `tgsync: ${this.lastError}`, 10_000);
+        this.told = state;
+      } else if (state === "synced" && this.told) {
+        new Notice("tgsync: back in sync.");
+        this.told = null;
+      }
+    }
     this.state = state;
     const text: Record<State, string> = {
       synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused",
@@ -142,7 +191,29 @@ export default class TgsyncPlugin extends Plugin {
     };
     const n = this.pending.length;
     this.bar.setText(text[state] + (n ? ` · ${n} waiting to join` : ""));
+    this.tab?.refreshStatus();
     this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError : "tgsync: click to sync now");
+  }
+
+  /** What syncs changed (settings): save it, write this device's ignore file, sync with the new rules. */
+  async saveChoices(): Promise<void> {
+    await this.save();
+    const host = this.host!;
+    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir)), Date.now()));
+    void this.sync(false);
+  }
+
+  /** Phones: the notice that shows a long upload or download (no status bar there). */
+  private progressNotice: Notice | null = null;
+
+  /** A big upload or download (the first sync, say): "Uploading 120 / 3400 files". Small ones show nothing extra. */
+  private showProgress(verb: string, done: number, total: number): void {
+    if (total < 20) return;
+    const text = `${verb} ${done} / ${total} files`;
+    this.bar.setText(`↻ ${text}`);
+    if (!Platform.isMobile) return;
+    if (!this.progressNotice) this.progressNotice = new Notice(`tgsync: ${text}`, 0);
+    else this.progressNotice.setMessage(`tgsync: ${text}`);
   }
 
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
@@ -153,7 +224,7 @@ export default class TgsyncPlugin extends Plugin {
         this.again = false;
         await this.syncOnce(loud);
       } while (this.again);
-    })().finally(() => { this.running = null; });
+    })().finally(() => { this.running = null; this.progressNotice?.hide(); this.progressNotice = null; });
     return this.running;
   }
 
@@ -164,14 +235,32 @@ export default class TgsyncPlugin extends Plugin {
       await this.saveEditors();
       const [pushed, pulled, asks] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
       this.tell(pushed, pulled, loud);
+      this.record(pushed, pulled);
+      this.warnObsidianSync();
+      this.lastSync = Date.now();
       this.show(this.settings.auto ? "synced" : "paused");
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (e instanceof LockBusy) { this.show(this.settings.auto ? "synced" : "paused"); this.again = false; return; } // a terminal run is busy: next time
       this.lastError = (e as Error).message || String(e);
       this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : "error");
+      this.note(`Problem: ${this.lastError}`);
       if (loud) new Notice(`tgsync: ${this.lastError}`, 10_000);
     }
+  }
+
+  private note(text: string): void {
+    this.activity.push([Date.now(), text]);
+    if (this.activity.length > 500) this.activity.splice(0, 100);
+  }
+
+  /** One line per file a sync touched, for the Sync log. */
+  private record(pushed: Report, pulled: Report): void {
+    for (const p of pushed.pushed_paths) this.note(this.app.vault.getAbstractFileByPath(p) ? `Uploaded ${p}` : `Deleted ${p} (the others get the delete)`);
+    for (const p of pulled.written) this.note(`Downloaded ${p}`);
+    for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
+    for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
+    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
   }
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */
@@ -232,6 +321,20 @@ export default class TgsyncPlugin extends Plugin {
     this.settings.refused.push(r.recipient);
     await this.save();
     this.decided(r);
+  }
+
+  private warnedSync = false;
+
+  /** Obsidian's own Sync also syncing this vault: the two would fight over every file. Say so, once
+   *  per start; change nothing (only reads Obsidian's internals, and not at all if they changed). */
+  warnObsidianSync(): void {
+    if (this.warnedSync) return;
+    let inUse = false;
+    try { const s = (this.app as unknown as { internalPlugins?: { plugins?: { sync?: { enabled?: boolean; instance?: { vaultId?: string } } } } }).internalPlugins?.plugins?.sync; inUse = !!(s?.enabled && s.instance?.vaultId); } catch { /* changed: say nothing */ }
+    if (!inUse) return;
+    this.warnedSync = true;
+    new Notice("tgsync: Obsidian Sync also syncs this vault. Two sync tools on one vault fight over every file: " +
+      "turn one of them off (Settings → Core plugins → Sync, or tgsync's Stop syncing).", 0);
   }
 
   /** Only what needs the user's attention; quiet otherwise (like Obsidian Sync). */

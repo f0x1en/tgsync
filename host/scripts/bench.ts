@@ -12,6 +12,9 @@ import { NodeFiles } from "../src/node/files.ts";
 import { DirTransport, PREFIX } from "../src/node/sandbox.ts";
 import { Vault } from "../src/vault.ts";
 import { w } from "../src/core.ts";
+import { setConfigDir } from "../src/paths.ts";
+
+setConfigDir(".obsidian"); // as in a default Obsidian vault
 
 const mb = Number(process.argv[2] ?? 1024);
 const base = process.argv[3] ?? tmpdir();

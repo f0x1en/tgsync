@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Setting this vault up from inside Obsidian: log in to Telegram, start a vault or join one, invite,
 // let people in. No questions or windows here (ui.ts does those), so the tests can drive it.
-import { resolve } from "node:path";
 import { w } from "../host/src/core.ts";
-import { NodeFiles } from "../host/src/node/files.ts";
-import { checkProfileName, currentProfile, mem, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
+import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
-import { takeLock } from "../host/src/node/lock.ts";
 import {
-  SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
+  CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
-  connect, createGroup, hasLogin, interactiveLogin, loadCreds, parseProxy, saveCreds, type LoginPrompts,
+  connect, createGroup, hasLogin, interactiveLogin, loadCreds, saveCreds, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
+import { platform } from "../host/src/platform.ts";
+import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
 import { decodeInvite, type JoinRequest } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -55,17 +54,22 @@ export class VaultSetup {
     const own: [number, string] | null = adv.apiId.trim() && adv.apiHash.trim() ? [Number(adv.apiId), adv.apiHash.trim()] : null;
     if (own && (!Number.isInteger(own[0]) || own[0] <= 0)) throw new SetupError("The API id is a number (from my.telegram.org → API development tools).");
     const api = own ?? SHARED_API ?? (saved ? [saved.api_id, saved.api_hash] as [number, string] : null);
-    if (!api) throw new SetupError("First fill in your Telegram API id and hash (step 1: my.telegram.org → API development tools).");
+    if (!api) throw new SetupError("Joining a vault? Paste the invite under “Got an invite?” and tap Join: it brings the API key, no need for one. " +
+      "Starting your own vault? First fill in your Telegram API id and hash (my.telegram.org → API development tools).");
     const proxy = adv.proxy.trim() || saved?.proxy || null;
-    try { parseProxy(proxy); } catch (e) { throw new SetupError(`Proxy: ${(e as Error).message}`); }
+    try { platform().mtcute(proxy); } catch (e) { throw new SetupError(`Proxy: ${(e as Error).message}`); }
     const creds = { api_id: api[0], api_hash: api[1], proxy };
     saveCreds(profile, creds);
     return interactiveLogin(profile, creds, ask);
   }
 
   /** Run `fn` with a Telegram connection (null in the sandbox), under the folder's lock. */
-  private async online<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
-    const release = await takeLock(this.dir, 0);
+  private online<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
+    return this.host.exclusive(() => this.onlineNow(fn));
+  }
+
+  private async onlineNow<T>(fn: (tg: TelegramClient | null) => Promise<T>): Promise<T> {
+    const release = await platform().lock(this.dir);
     let tg: TelegramClient | null = null;
     try {
       if (!this.sandbox) tg = await connect(this.profile());
@@ -90,7 +94,7 @@ export class VaultSetup {
       const link = tg ? (await createGroup(tg, title))[1] : newSandboxGroup();
       const tr = await openGroup(link, tg);
       try {
-        const v = await createVault({ folder: this.dir, files: new NodeFiles(this.dir), ident, tr, profile, chat: link, link, name: await this.name(tg) });
+        const v = await createVault({ files: this.host.files, save: (c) => this.host.saveCfg(c), ident, tr, profile, chat: link, link, name: await this.name(tg) });
         v.engine.free(); // syncing opens the vault afresh each time
       } finally { if (!tg) await tr.close(); }
     });
@@ -98,9 +102,11 @@ export class VaultSetup {
 
   /** The join this vault waits on (asked, not let in yet), if any. */
   private joinEntry() {
-    const here = resolve(this.dir);
-    return Object.values(mem().joins ?? {}).find((j) => j.folder === here) ?? null;
+    return Object.values(mem().joins ?? {}).find((j) => j.folder === this.dir) ?? null;
   }
+
+  /** Asked to join here and not let in yet? (No waiting(): this one is instant.) */
+  isWaiting(): boolean { return !!this.joinEntry() && !this.host.cfg(); }
 
   /** Waiting to be let in? null if not. */
   async waiting(): Promise<Waiting | null> {
@@ -108,6 +114,13 @@ export class VaultSetup {
     if (!j || this.host.cfg()) return null;
     const [ident] = await ensureIdentity(j.profile);
     return { code: w.shortCode(ident.recipient), id: ident.id };
+  }
+
+  /** Stop waiting to be let in: this folder no longer asks to join (the owner may still see the old request). */
+  cancelJoin(): void {
+    const m = mem();
+    for (const [id, j] of Object.entries(m.joins ?? {})) if (j.folder === this.dir) delete m.joins![id];
+    memSave(m);
   }
 
   /** Join with an invite line (pasted, or the saved one). -> Waiting until let in; null once joined
@@ -118,13 +131,13 @@ export class VaultSetup {
     let inv;
     try { inv = decodeInvite(code); } catch (e) { throw new SetupError((e as Error).message); }
     const profile = this.profile();
-    const same = await checkJoinFolder(this.dir, inv.vaultId);
+    const same = await checkJoinFolder(this.host.files, this.host.cfg(), inv.vaultId);
     return this.online(async (tg) => {
       const [ident] = await ensureIdentity(profile);
       const tr = await openGroup(inv.link, tg);
       try {
         const r = await joinStep({
-          folder: this.dir, files: async () => new NodeFiles(this.dir), ident, tr, profile, inv, code, same,
+          folder: this.dir, files: this.host.files, save: (c) => this.host.saveCfg(c), ident, tr, profile, inv, code, same,
           who: () => this.name(tg),
         });
         if (r.state === "joined") { r.v.engine.free(); return null; }
@@ -133,17 +146,53 @@ export class VaultSetup {
     });
   }
 
+  /** A new device with an invite: the invite brings the Telegram API key, so log in (phone number and
+   *  code) and ask to join in one go. -> as join(). */
+  async joinNew(line: string, adv: Advanced, ask: LoginPrompts): Promise<Waiting | null> {
+    let inv;
+    try { inv = decodeInvite(line.trim()); } catch (e) { throw new SetupError((e as Error).message); }
+    if (!this.loggedIn()) {
+      if (this.needsApiKey() && !(adv.apiId.trim() && adv.apiHash.trim())) {
+        if (!inv.api) throw new SetupError("This invite carries no Telegram API key (made by an older tgsync). Ask for a new invite, or fill in your own key below.");
+        saveCreds(this.profile(), { api_id: inv.api[0], api_hash: inv.api[1], proxy: adv.proxy.trim() || null });
+      }
+      await this.login(adv, ask);
+    }
+    return this.join(line);
+  }
+
+  /** This device stops syncing this vault, to start or join another one here. The files stay; the group
+   *  and the other members are not touched. tgsync's state for it moves to `.tgsync.was-<time>/` (never synced). */
+  leave(): Promise<void> {
+    return this.host.exclusive(async () => {
+      const release = await platform().lock(this.dir);
+      try {
+        const f = this.host.files, stamp = Math.floor(Date.now() / 1000);
+        for (const src of [CFG_FILE, ENGINE_FILE, LOCAL_FILE]) {
+          if (!(await f.stat(src))) continue;
+          await f.write(`.tgsync.was-${stamp}/${src.slice(src.lastIndexOf("/") + 1)}`, await f.read(src), Date.now());
+          await f.remove(src);
+        }
+      } finally { release(); }
+      await this.host.forget();
+    });
+  }
+
   /** The invite line to send a friend (copied by the settings tab). */
   invite(): Promise<string> {
-    return this.host.use((v) => inviteLine(v, this.dir, this.host.cfg()! as any));
+    const c = loadCreds(this.profile());
+    const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API;
+    return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
   }
 
   /** Members (as the group says now), and people waiting to be let in (only admins can let them in). */
   members() {
     return this.host.use(async (v) => (await v.pull(), {
       admin: v.isAdmin,
+      owner: v.isOwner,
       members: v.members.map((m) => ({
-        id: m.id!, name: named(m.name, w.shortCode(m.recipient)), admin: !!m.admin, you: m.recipient === v.me.recipient,
+        id: m.id!, name: named(m.name, w.shortCode(m.recipient)), admin: !!m.admin, owner: !!m.owner,
+        you: m.recipient === v.me.recipient,
       })),
       waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode) : [],
     }));
@@ -155,15 +204,47 @@ export class VaultSetup {
   giveAdmin(id: string): Promise<void> { return this.host.use((v) => v.giveAdmin(id)); }
   /** Stop being an admin yourself. */
   dropAdmin(): Promise<void> { return this.host.use((v) => v.dropAdmin()); }
+  /** Owners: take admin (and owner) rights from a member. */
+  takeAdmin(id: string): Promise<void> { return this.host.use((v) => v.takeAdmin(id)); }
+  /** Owners: make a member an owner (and admin). */
+  giveOwner(id: string): Promise<void> { return this.host.use((v) => v.giveOwner(id)); }
+  /** Owners: take owner rights from a member, yourself included; they stay an admin. */
+  takeOwner(id: string): Promise<void> { return this.host.use((v) => v.takeOwner(id)); }
 
   /** Uploaded versions of a file, newest first (rev, when, who). */
   versions(path: string) {
     return this.host.use(async (v) => { await v.fetchChanges(); return v.versions(path); });
   }
 
+  /** Files deleted from the vault (newest first) that can come back with restore(). */
+  deleted() {
+    return this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(); });
+  }
+
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
   restore(path: string, rev: string): Promise<void> {
     return this.host.use(async (v) => { await v.pushChanges(); await v.restoreVersion(path, rev); });
+  }
+
+  /** Version `rev` of `path` and the file as it is now, as text (null: not a text file, or gone). */
+  compare(path: string, rev: string): Promise<{ old: string | null; now: string | null }> {
+    return this.host.use(async (v) => {
+      const st = await this.host.files.stat(path);
+      let now: string | null = null;
+      if (st?.type === "file") try { now = new TextDecoder("utf-8", { fatal: true }).decode(await this.host.files.read(path)); } catch { /* binary */ }
+      return { old: await v.versionText(path, rev), now };
+    });
+  }
+
+  /** Who changed what in `prefix` ("" = everywhere), newest first. */
+  history(prefix: string) {
+    return this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200); });
+  }
+
+  /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.
+   *  What is there now is uploaded first, so it stays in the history. */
+  restoreTo(prefix: string, rev: string, dry: boolean) {
+    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.restoreTo(prefix.trim(), rev, dry); });
   }
 
   /** Let `req` in (read again first: it may be gone, or found to be posted with two signing keys). */

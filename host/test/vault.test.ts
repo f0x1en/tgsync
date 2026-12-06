@@ -8,10 +8,12 @@ import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { newIdentity } from "../src/crypto.ts";
-import { makeIgnore, DEFAULT_IGNORE } from "../src/paths.ts";
+import { makeIgnore, defaultIgnore, setConfigDir } from "../src/paths.ts";
+setConfigDir(".obsidian");
 import { NodeFiles } from "../src/node/files.ts";
 import { FakeChannel, OfflineError } from "../src/transport.ts";
-import { Vault } from "../src/vault.ts";
+import { DEVICE_IGNORE_FILE, Vault } from "../src/vault.ts";
+import { deviceIgnore } from "../../src/choices.ts";
 import { w } from "../src/core.ts";
 import { KIND } from "../src/protocol.ts";
 
@@ -57,7 +59,7 @@ async function sync(p: Peer) {
 }
 
 test("ignore rules match Python's", () => {
-  assert.equal(DEFAULT_IGNORE, V.ignore.default);
+  assert.equal(defaultIgnore(".obsidian"), V.ignore.default);
   const ig = makeIgnore(V.ignore.extra);
   for (const c of V.ignore.cases) assert.equal(ig(c.path), c.ignored, c.path);
 });
@@ -263,18 +265,18 @@ test("huge files stream: never read or written whole, verified byte for byte", a
   await rm(tmp, { recursive: true, force: true });
 });
 
-test("only admins change members; admin rights pass on", async () => {
+test("only admins change members; ownership passes on", async () => {
   const { a, b, ch, cleanup } = await pair();
   const ic = await newIdentity();
   await assert.rejects(b.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing)), /only an admin/);
-  await a.vault.giveAdmin("bob");
+  await a.vault.giveOwner("bob");
   await b.vault.pull();
-  assert.ok(b.vault.isAdmin);
+  assert.ok(b.vault.isAdmin && b.vault.isOwner);
   await b.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
   await a.vault.dropAdmin();
   await a.vault.pull();
   assert.ok(!a.vault.isAdmin);
-  assert.deepEqual(a.vault.members.map((m) => [m.name, m.admin]), [["alice", false], ["bob", true], ["carol", false]]);
+  assert.deepEqual(a.vault.members.map((m) => [m.name, m.admin, m.owner]), [["alice", false, false], ["bob", true, true], ["carol", false, false]]);
   const before = ch.sent;
   await assert.rejects(a.vault.removeMember("carol"), /only an admin/);
   assert.equal(ch.sent, before, "nothing was posted");
@@ -565,4 +567,211 @@ test("pushing with nothing changed reads no file; nor do files the last pull wro
   await b.vault.pushChanges();
   assert.equal(nb.reads, 0, "files the pull wrote were read again");
   await cleanup();
+});
+
+test("history: a folder, then the whole vault, back to a point; compare an old version; the other side gets it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("a.md", "one\n");
+  await a.write("sub/b.txt", "bee\n");
+  await sync(a);
+  const point = (await a.vault.log())[0].rev; // newest entry: right after this upload
+  await a.write("a.md", "two\n");
+  await a.write("sub/c.txt", "sea\n");
+  await unlink(join(a.root, "sub", "b.txt"));
+  await sync(a);
+  await sync(b);
+
+  const old = (await a.vault.versions("a.md")).at(-1)!;
+  assert.equal(await a.vault.versionText("a.md", old.rev), "one\n");
+
+  assert.deepEqual(await a.vault.restoreTo("sub", point, true), { restored: ["sub/b.txt"], removed: ["sub/c.txt"], failed: [] });
+  assert.equal(await a.read("sub/c.txt"), "sea\n", "a dry run changes nothing");
+  await a.write("sub/c.txt", "sea, edited\n");
+  await assert.rejects(a.vault.restoreTo("sub", point), /not uploaded yet/);
+  await sync(a);
+
+  await a.vault.restoreTo("sub", point);
+  assert.deepEqual([await a.read("sub/b.txt"), await a.exists("sub/c.txt"), await a.read("a.md")], ["bee\n", false, "two\n"], "only the folder");
+  await sync(a);
+  await a.vault.restoreTo("", point);
+  assert.equal(await a.read("a.md"), "one\n", "the whole vault");
+  await sync(a);
+  await sync(b);
+  assert.deepEqual(await b.files(), ["a.md", "sub/b.txt"]);
+  assert.equal(await b.read("a.md"), "one\n");
+  assert.ok((await a.vault.versions("sub/c.txt")).length >= 2, "removed files stay in the history");
+  await cleanup();
+});
+
+test("ignored files: the tgsync plugin is never synced; a file synced before and ignored now is neither deleted nor overwritten", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  await a.write(".obsidian/plugins/tgsync/main.js", "desktop build");
+  await b.write(".obsidian/plugins/tgsync/main.js", "phone build");
+  await a.write("keep/x.txt", "one\n");
+  await sync(a);
+  await sync(b);
+  assert.deepEqual([await a.read(".obsidian/plugins/tgsync/main.js"), await b.read(".obsidian/plugins/tgsync/main.js")], ["desktop build", "phone build"]);
+  assert.equal(await b.read("keep/x.txt"), "one\n");
+
+  await a.write(".tgsyncignore", "keep/\n"); // alice now ignores keep/ (bob's rules still the old ones)
+  const again = await Vault.open(new NodeFiles(a.root), a.vault.me, ch.transport());
+  a.vault.engine.free(); a.vault = again;
+  await sync(a);
+  await b.write("keep/x.txt", "two\n");
+  await sync(b);
+  await sync(a);
+  assert.equal(await b.read("keep/x.txt"), "two\n", "not deleted for bob");
+  assert.equal(await a.read("keep/x.txt"), "one\n", "alice's ignored copy is left alone");
+  assert.deepEqual((await a.vault.pendingChanges()).filter((c) => c.path.startsWith("keep/")), []);
+  await cleanup();
+});
+
+test("what this device syncs: kinds left out are not downloaded (nor deleted for others); turned back on, they come down", async () => {
+  const ig = makeIgnore(deviceIgnore(["images", "settings"], "Archive, /Old/", ".obsidian"));
+  assert.equal(makeIgnore(deviceIgnore(["hotkeys"], "", ".config-x"))(".config-x/hotkeys.json"), true, "a renamed config folder");
+  assert.deepEqual(["a/b.PNG", ".obsidian/app.json", ".obsidian/hotkeys.json", "Archive/x.md", "Old/y.md", "Notes/Archive/z.md", "n.md"].map(ig),
+    [true, true, false, true, true, false, false]);
+
+  const { a, b, ch, cleanup } = await pair();
+  const reopen = async (p: Peer) => { const v = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport()); p.vault.engine.free(); p.vault = v; };
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["images"], "", ".obsidian"));
+  await reopen(b);
+  await a.write("pic.png", "img");
+  await a.write("n.md", "note\n");
+  await sync(a);
+  await sync(b);
+  assert.deepEqual([await b.exists("pic.png"), await b.read("n.md")], [false, "note\n"]);
+  await sync(a);
+  assert.equal(await a.read("pic.png"), "img", "not deleted for alice");
+
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], "", ".obsidian"));
+  await reopen(b);
+  await sync(b);
+  assert.equal(await b.read("pic.png"), "img");
+  await cleanup();
+});
+
+test("progress: each file uploaded or downloaded is counted against the total", async () => {
+  const { a, b, cleanup } = await pair();
+  for (let i = 0; i < 25; i++) await a.write(`n${i}.md`, `note ${i}\n`);
+  const seen: string[] = [];
+  a.vault.progress = (verb, done, total) => seen.push(`${verb} ${done}/${total}`);
+  b.vault.progress = a.vault.progress;
+  await sync(a);
+  await sync(b);
+  for (const verb of ["Uploading", "Downloading"]) { // each run counts 0..total-1, and covers the 25 notes
+    const runs = seen.filter((x) => x.startsWith(verb)).map((x) => x.split(" ")[1].split("/").map(Number));
+    const big = runs.filter(([, t]) => t >= 25);
+    assert.deepEqual(big.map(([d]) => d), [...Array(big[0][1]).keys()], `${verb}: ${seen.join(", ")}`);
+  }
+  await cleanup();
+});
+
+test("deleted files: listed with their last version, which brings them back; gone from the list once back", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("gone.md", "v1\n");
+  await sync(a);
+  await a.write("gone.md", "v2\n");
+  await sync(a);
+  await unlink(join(a.root, "gone.md"));
+  await sync(a);
+  await sync(b);
+  const [d] = await b.vault.deleted();
+  assert.equal(d.path, "gone.md");
+  await b.vault.restoreVersion(d.path, d.rev);
+  assert.equal(await b.read("gone.md"), "v2\n");
+  await sync(b);
+  assert.deepEqual(await b.vault.deleted(), []);
+  await cleanup();
+});
+
+// ---------------------------------------------------------------- nothing lost: real-life races
+async function trio() {
+  const { a, b, ch, cleanup } = await pair();
+  const c = new Peer(join(dirname(a.root), "carol"));
+  const ic = await newIdentity();
+  await mkdir(c.root);
+  await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
+  c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport(), a.vault.vaultId!);
+  return { a, b, c, cleanup };
+}
+const allText = async (p: Peer) => (await Promise.all((await p.files()).filter((f) => f.endsWith(".md")).map((f) => p.read(f)))).join("\n");
+
+test("nothing lost: one device renames a note while another edits it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("old.md", "first line\n");
+  await sync(a); await sync(b);
+  await rename(join(a.root, "old.md"), join(a.root, "new.md"));
+  await b.write("old.md", "first line\nbob's edit\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.ok((await allText(p)).includes("bob's edit"), `${p.root}: ${await p.files()}`);
+  assert.deepEqual(await a.files(), await b.files());
+  await cleanup();
+});
+
+test("nothing lost: one device deletes a folder while another adds a note in it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Proj/one.md", "one\n");
+  await sync(a); await sync(b);
+  await rm(join(a.root, "Proj"), { recursive: true });
+  await b.write("Proj/two.md", "two\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.equal(await p.read("Proj/two.md"), "two\n");
+  assert.deepEqual(await a.files(), await b.files());
+  await cleanup();
+});
+
+test("nothing lost: the same new note made on two devices", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Daily/2026-11-30.md", "alice's morning\n");
+  await b.write("Daily/2026-11-30.md", "bob's evening\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) {
+    const t = await allText(p);
+    assert.ok(t.includes("alice's morning") && t.includes("bob's evening"), t);
+  }
+  assert.deepEqual(await a.files(), await b.files());
+  await cleanup();
+});
+
+test("nothing lost: a device offline for a while edits a note the others changed many times", async () => {
+  const { a, b, c, cleanup } = await trio();
+  await a.write("n.md", "top\n\nmiddle\n\nbottom\n");
+  await sync(a); await sync(b); await sync(c);
+  await c.write("n.md", "top\n\nmiddle\n\nbottom\ncarol, offline\n"); // carol is offline: no sync
+  for (let i = 0; i < 5; i++) {
+    await a.write("n.md", (await a.read("n.md")).replace("top", `top ${i}`));
+    await sync(a); await sync(b);
+    await b.write("n.md", (await b.read("n.md")).replace("middle", `middle ${i}`));
+    await sync(b); await sync(a);
+  }
+  await sync(c); await sync(a); await sync(b);
+  const want = await a.read("n.md");
+  assert.ok(want.includes("top 4") && want.includes("middle 4") && want.includes("carol, offline"), want);
+  for (const p of [b, c]) assert.equal(await p.read("n.md"), want);
+  await cleanup();
+});
+
+test("joining: the vault's Obsidian settings replace the device's own (no conflict copies); phone UI state is not synced", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "tgsync-ts-"));
+  const ch = new FakeChannel();
+  const a = new Peer(join(tmp, "alice")), b = new Peer(join(tmp, "bob"));
+  const ib = await newIdentity();
+  await mkdir(a.root); await mkdir(b.root);
+  a.vault = await Vault.create(new NodeFiles(a.root), await newIdentity(), ch.transport(), "alice");
+  await a.write(".obsidian/app.json", "vault's");
+  await a.write(".obsidian/workspace-mobile.json", "alice's open tabs");
+  await a.vault.pushChanges();
+  await a.vault.addMember(ib.recipient, "bob", w.signerOf(ib.signing));
+  await b.write(".obsidian/app.json", "bob's own");
+  await b.write(".obsidian/hotkeys.json", "only bob has this");
+  await b.write(".obsidian/workspace-mobile.json", "bob's open tabs");
+  b.vault = await Vault.join(new NodeFiles(b.root), ib, ch.transport(), a.vault.vaultId!);
+  const r = await sync(b);
+  await sync(a);
+  assert.deepEqual(r.conflicts, []);
+  assert.equal(await b.read(".obsidian/app.json"), "vault's");
+  assert.equal(await a.read(".obsidian/hotkeys.json"), "only bob has this", "the device's other settings are shared");
+  assert.deepEqual([await a.read(".obsidian/workspace-mobile.json"), await b.read(".obsidian/workspace-mobile.json")], ["alice's open tabs", "bob's open tabs"]);
+  await rm(tmp, { recursive: true, force: true });
 });

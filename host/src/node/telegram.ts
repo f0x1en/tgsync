@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Telegram through mtcute (MTProto, your own user account). Files are documents with a `tgs1:<kind>` caption, sends are paced, flood waits slow us down.
-// The login is a session string in the profile folder (`mtcute.session`); nothing native.
+// The login is a session string in the profile (`mtcute.session`); nothing native. Node or web: platform().mtcute.
 import { BaseTelegramClient, TelegramClient } from "@mtcute/core/client.js";
 import { InputMedia, Long, MemoryStorage, MtArgumentError, MtPeerNotFoundError, networkMiddlewares, tl, type Chat, type Message as TgMessage } from "@mtcute/core";
-import { HttpProxyTcpTransport, NodePlatform, SocksProxyTcpTransport, TcpTransport } from "@mtcute/node";
-import { NodeCryptoProvider } from "@mtcute/node/utils.js";
-import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
-import wasmSimd from "@mtcute/wasm/mtcute-simd.wasm";
-import wasmPlain from "@mtcute/wasm/mtcute.wasm";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { caption, parseCaption } from "../protocol.ts";
 import { TransportError, type Message, type Transport } from "../transport.ts";
+import { env, platform } from "../platform.ts";
 import { watchConnection, whileReachable } from "./reachable.ts";
-import { appDir } from "./home.ts";
+import { checkProfileName } from "./home.ts";
 import { Pace } from "./pace.ts";
 
 // Telegram does not publish exact limits. Folklore: ~20 messages/minute and ~1/second per chat.
@@ -31,62 +25,35 @@ export class NotLoggedIn extends TransportError {}
 // ------------------------------------------------------------------ credentials (telegram.json, shared with Python)
 export interface Creds { api_id: number; api_hash: string; proxy: string | null }
 
-const credsPath = (profile: string) => join(appDir(profile), "telegram.json");
+const credsKey = (profile: string) => `${checkProfileName(profile)}/telegram.json`;
 
 export function loadCreds(profile: string): Creds | null {
-  const p = credsPath(profile);
-  if (!existsSync(p)) return null;
-  const d = JSON.parse(readFileSync(p, "utf8"));
+  const t = platform().store.get(credsKey(profile));
+  if (t === null) return null;
+  const d = JSON.parse(t) as { api_id: unknown; api_hash: unknown; proxy?: string | null };
   return { api_id: Number(d.api_id), api_hash: String(d.api_hash), proxy: d.proxy ?? null };
 }
 
 export function saveCreds(profile: string, c: Creds): void {
-  writePrivate(credsPath(profile), JSON.stringify(c));
-}
-
-function writePrivate(path: string, text: string): void {
-  writeFileSync(path, text, { mode: 0o600 });
-  try { chmodSync(path, 0o600); } catch { /* Windows: per-user ACLs */ }
-}
-
-/** 'socks5://host:port' / 'http://host:port' (optionally user:pass@). A "mixed" port works with either. */
-export function parseProxy(url: string | null | undefined) {
-  url = url || process.env.TGSYNC_PROXY;
-  if (!url) return null;
-  let u: URL;
-  try { u = new URL(url.includes("://") ? url : "socks5://" + url); } catch { u = new URL("bad://"); }
-  const scheme = ({ "socks5:": "socks5", "socks5h:": "socks5", "socks4:": "socks4", "http:": "http", "https:": "http" } as const)[u.protocol as "http:"];
-  if (!scheme || !u.hostname || !u.port) throw new TransportError(`bad proxy '${url}'; use e.g. socks5://127.0.0.1:10808`);
-  const auth = { user: decodeURIComponent(u.username) || undefined, password: decodeURIComponent(u.password) || undefined };
-  const host = u.hostname.replace(/^\[|\]$/g, ""), port = Number(u.port);
-  return scheme === "http"
-    ? new HttpProxyTcpTransport({ host, port, ...auth })
-    : new SocksProxyTcpTransport({ host, port, version: scheme === "socks4" ? 4 : 5, ...auth });
+  platform().store.set(credsKey(profile), JSON.stringify(c));
 }
 
 // ------------------------------------------------------------------ client and login
-const sessionPath = (profile: string) => join(appDir(profile), "mtcute.session");
+const sessionKey = (profile: string) => `${checkProfileName(profile)}/mtcute.session`;
 
 /** Has this profile an API key and a saved Telegram login? (The login may still have been revoked.) */
-export const hasLogin = (profile: string) => existsSync(sessionPath(profile)) && existsSync(credsPath(profile));
-
-/** mtcute's crypto, with its wasm inside our bundle instead of looked up in node_modules (one-file plugin). */
-class Crypto extends NodeCryptoProvider {
-  override async initialize(): Promise<void> {
-    initSync(SIMD_AVAILABLE ? wasmSimd : wasmPlain);
-  }
-}
+export const hasLogin = (profile: string) => platform().store.get(sessionKey(profile)) !== null && loadCreds(profile) !== null;
 
 function makeClient(creds: Creds, profile: string): TelegramClient {
-  const pace = Pace.of(profile);
+  const pace = Pace.of(profile), m = platform().mtcute(creds.proxy);
   const base = new BaseTelegramClient({
     apiId: creds.api_id, apiHash: creds.api_hash,
     storage: new MemoryStorage(),
-    crypto: new Crypto(),
-    platform: new NodePlatform(),
-    transport: parseProxy(creds.proxy) ?? new TcpTransport(),
+    crypto: m.crypto,
+    platform: m.platform,
+    transport: m.transport,
     // tgsync reports one clear error instead of mtcute's connection chatter; TGSYNC_DEBUG=1 shows every call
-    logLevel: process.env.TGSYNC_DEBUG ? 4 : 0,
+    logLevel: env("TGSYNC_DEBUG") ? 4 : 0,
     updates: false,
     // the default middlewares; a flood wait (also a short one mtcute waits out itself) slows the account down
     network: { middlewares: networkMiddlewares.basic({ floodWaiter: { onBeforeWait: (_ctx, s) => pace.flood(s) } }) },
@@ -101,7 +68,7 @@ function unreachable(profile: string, creds: Creds, e: unknown): TransportError 
   const why = (e as Error)?.message ?? String(e);
   if (creds.proxy) {
     return new TransportError(`Can't reach Telegram through the proxy ${creds.proxy} (${why}).\n` +
-      `Is the proxy running? Start it and run the same command again.\n(The proxy is saved in ${credsPath(profile)}.)`);
+      "Is the proxy running? Start it and try again.\n(The proxy is set in tgsync's settings, Advanced.)");
   }
   return new TransportError(`Can't reach Telegram (${why}). Check your internet, or use a proxy: ` +
     "set a Proxy in tgsync's settings (Advanced), then log in again.");
@@ -129,7 +96,7 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
   try {
     let where = "";
     const me = await tg.start({
-      phone: ask.phone, code: () => ask.code(where), password: ask.password, invalidCodeCallback: () => {},
+      phone: () => ask.phone(), code: () => ask.code(where), password: () => ask.password(), invalidCodeCallback: () => {},
       codeSentCallback: (sent) => {
         if (sent.type === "email_required") {
           throw new TransportError("Telegram wants this account to have a login email first. Open Telegram on your phone, " +
@@ -138,7 +105,7 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
         where = codeWhere(sent.type);
       },
     }).catch((e) => { throw wrapConnect(profile, creds, e); });
-    writePrivate(sessionPath(profile), await tg.exportSession());
+    platform().store.set(sessionKey(profile), await tg.exportSession());
     return `${me.firstName ?? ""} (@${me.username ?? me.id})`;
   } finally {
     await tg.destroy();
@@ -148,8 +115,8 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
 /** Network trouble becomes "can't reach Telegram"; anything else keeps its own message. */
 function wrapConnect(profile: string, creds: Creds, e: unknown): Error {
   if (e instanceof TransportError) return e;
-  const net = /^E(CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|HOSTUNREACH|NETUNREACH|AI_AGAIN|PIPE)$/.test((e as any)?.code ?? "") ||
-    /ProxyConnectionError|timed? ?out|socket|connection/i.test(`${(e as any)?.name} ${(e as Error)?.message}`);
+  const net = /^E(CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|HOSTUNREACH|NETUNREACH|AI_AGAIN|PIPE)$/.test((e as { code?: string } | null)?.code ?? "") ||
+    /ProxyConnectionError|timed? ?out|socket|connection/i.test(`${(e as Error | null)?.name} ${(e as Error | null)?.message}`);
   return net && !tl.RpcError.is(e) ? unreachable(profile, creds, e) : new TransportError(`Telegram: ${(e as Error)?.message ?? e}`);
 }
 
@@ -157,10 +124,11 @@ function wrapConnect(profile: string, creds: Creds, e: unknown): Error {
 export async function connect(profile: string): Promise<TelegramClient> {
   const creds = loadCreds(profile);
   if (!creds) throw new NotLoggedIn("not logged in to Telegram yet; log in from tgsync's settings");
-  if (!existsSync(sessionPath(profile))) throw new NotLoggedIn("not logged in to Telegram yet; log in from tgsync's settings");
+  const session = platform().store.get(sessionKey(profile));
+  if (session === null) throw new NotLoggedIn("not logged in to Telegram yet; log in from tgsync's settings");
   const tg = makeClient(creds, profile);
   try {
-    await tg.importSession(readFileSync(sessionPath(profile), "utf8").trim());
+    await tg.importSession(session.trim());
     await whileReachable(tg, (async () => { await tg.connect(); await tg.getMe(); })());
   } catch (e) {
     await tg.destroy();
@@ -247,12 +215,22 @@ class RateLimiter {
   }
 }
 
-const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+/** Does this push from Telegram say the group `channelId` has a message we did not send ourselves? */
+export function newIn(u: tl.TypeUpdates, channelId: number, mine: Set<number>): boolean {
+  const list = u._ === "updates" || u._ === "updatesCombined" ? u.updates : u._ === "updateShort" ? [u.update] : [];
+  return list.some((x) =>
+    (x._ === "updateNewChannelMessage" && x.message.peerId?._ === "peerChannel" && x.message.peerId.channelId === channelId && !mine.has(x.message.id)) ||
+    (x._ === "updateChannelTooLong" && x.channelId === channelId));
+}
+
+const sleep = (ms: number) => new Promise((ok) => window.setTimeout(ok, ms));
 
 export class TelegramTransport implements Transport {
   private sendRl: RateLimiter;
   private fetchRl: RateLimiter;
   private seen = new Map<number, TgMessage>();
+  /** Ids this program sent: Telegram also pushes those back, and they are no news. */
+  private mine = new Set<number>();
   log: (s: string) => void = () => {};
 
   constructor(public tg: TelegramClient, public chat: Chat) {
@@ -285,7 +263,16 @@ export class TelegramTransport implements Transport {
     await this.sendRl.wait();
     const msg = await this.retry(() => this.tg.sendMedia(this.chat.id,
       InputMedia.document(data, { fileName: "x.bin", caption: caption(kind) })));
+    this.mine.add(msg.id);
     return msg.id;
+  }
+
+  onNew(fn: () => void): () => void {
+    const p = this.chat.inputPeer;
+    if (p._ !== "inputPeerChannel") return () => {};
+    const h = (u: tl.TypeUpdates) => { if (newIn(u, p.channelId, this.mine)) fn(); };
+    this.tg.onServerUpdate.add(h);
+    return () => this.tg.onServerUpdate.remove(h);
   }
 
   async *iterAfter(afterId: number): AsyncIterable<Message> {

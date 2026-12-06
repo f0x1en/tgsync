@@ -1,0 +1,75 @@
+# tgsync web roadmap
+
+Goal: a simple notes app in the browser with the best UI/UX we can make, that works as well on a phone
+as on a computer. Vaults sync through Telegram and stay compatible with the Obsidian plugin.
+
+Work top to bottom. An item is done only when its check passes in Firefox (desktop and phone width),
+`npm run web-test` passes, and the screenshots were looked at.
+
+## Done when all of these are ticked
+
+- [x] 0. Checks in the repo: `web/e2e.mjs` (headless Firefox, demo mode): two people, start, invite, join, let in,
+      both edit one note, move a file, pictures render; saves screenshots (desktop + phone, light + dark).
+- [x] 1. Live preview editor (CodeMirror 6): Markdown styled while typing, pictures shown inline, [[links]]
+      clickable, checkboxes tickable, RTL lines right-to-left. Reading view stays.
+- [x] 2. Paste or drop a picture into a note: saved next to the note (or the vault's attachment folder),
+      `![[name.png]]` inserted.
+- [x] 3. Vim mode: a switch in Settings (off by default); normal/insert/visual, :w and the usual motions; the
+      mode shows at the bottom of the editor; the e2e drives it with keys.
+- [x] 4. Phone polish: big enough tap targets, the keyboard does not hide the text, install as an app (PWA)
+      works, ☰ for the file list. Toasts must not cover the text on phones (seen in e2e shots).
+      Not verified on a real phone: the keyboard resize (`interactive-widget=resizes-content` and `100dvh`)
+      and installing on iOS; Chromium reports the app installable with no errors.
+- [x] 5. UX review pass, screen by screen (home, setup, vault, note, each dialog, errors, empty states; desktop
+      and phone, light and dark): clear hierarchy, consistent spacing and wording, feedback for every action,
+      nothing that needs explaining. Fix what is found; list the fixes in the commit.
+- [x] 6. Accessibility and speed pass: keyboard-only use works, focus visible, a 2,000-file vault opens
+      and searches without freezing.
+      Measured in headless Firefox, 2,000 notes in 40 folders (longest main-thread stall in brackets):
+      import 3.9 s (22 ms), start and first upload 6.2 s (107 ms), open a note 118 ms (98 ms), filter while
+      typing 239 ms (29 ms), search inside notes 1.8 s (27 ms), sync with nothing new 3.5 s (100 ms),
+      reopen the vault 256 ms (75 ms). axe-core (WCAG 2.1 A/AA) finds nothing on 9 screens, light and dark.
+      Not verifiable headless: Enter/Space on buttons (key actions do not activate even a bare button) and the
+      focus ring itself (the window never has focus); the e2e checks every control is a native one instead,
+      and that the :focus-visible rule is there.
+
+## Out of scope (for now)
+
+Obsidian extras: quick switcher, link rewriting on move, backlinks, tags, outline (dropped by the user,
+2026-12-02). Plugins, canvas, graph view, tabs/split panes.
+
+## Loop 2 (2026-12-03): from a working app to a very good one, bottom up
+
+Same rule: an item is done only when `npm test` (where it touches host/ or src/), `npm run web-test` and
+`npm run web-e2e` pass, the screenshots were looked at, and it is committed and pushed (`git push origin web`).
+Colours: the desktop palette (neutral greys, amber for links/focus/highlights, no blue). Fonts: Estedad, Plex Mono.
+
+- [x] 7. Bottom: `npm test` (host and plugin) passes; CI (`ci.yml`, `web.yml`) is green on GitHub. Fix what fails.
+- [x] 8. Live: the GitHub Pages site (https://f0x1en.github.io/tgsync/) deploys from `web`, and `?demo` works
+      there (checked in headless Firefox against the live address, not only locally).
+      Done: CI ran the browser tests with a missing browser and raced Chrome on cleanup (fixed); the
+      github-pages environment now lets `web` deploy. `E2E_URL=https://f0x1en.github.io/tgsync/?demo node
+      web/e2e.mjs` passes against the live site.
+- [x] 9. Tidy: no dead files or code from the old look (Vazirmatn, old screenshots in docs/), no unused
+      dependencies, `npm audit` reviewed, `.gitignore` covers build output.
+- [x] 10. Writing a note: when and by whom it was last changed; a small formatting bar on phones
+      (bold, list, checkbox, link, picture); a key for a new note, Ctrl/Cmd+S save and sync, shown in Settings.
+      Done: "Changed 5 min ago by bob" in the note's bar (from the local log, nothing fetched; hidden on phones);
+      the bar under the editor on phones; Alt+N new note (browsers keep Ctrl+N for a new window), Ctrl/Cmd+S.
+- [x] 11. Home and first run: vaults as notebook covers (name, files, last sync), a clear first step for a new
+      person, demo mode explained in one line; toasts merge into one line instead of piling up.
+      Done: covers show files and last sync (saved at each sync); "Name a vault, then start it or join a
+      friend's"; one message line, messages of the same moment joined. Demo note kept at two lines: it says how.
+- [x] 12. Look again as a user, every screen, desktop and phone, light and dark, Persian and English: fix what
+      feels slow, unclear or ugly. List the fixes in the commit.
+      Done: search inside notes is a visible row while typing (was only Enter); Edit/Preview shows which is on in
+      dark; one font in "Changed … by …"; the last vault's menu left on the home page (fixed with item 11).
+- [x] 13. GitHub page a friend can read: README opens with what it is, a "Try it in your browser" link to the
+      live demo, fresh screenshots of the web app (light, dark, phone, Persian), then install and details.
+      Repo description and homepage set. A "Use it" part: open the link on any device (Android, iPhone,
+      computer), install it as an app, start or join a vault; where Telegram is blocked, a VPN is needed.
+      Decided (2026-12-03): no server of our own, no friends hosting in shifts, no LAN hosting. The site is
+      static and Telegram is the backend, so GitHub Pages is enough; a LAN address over http would lose the
+      private storage and offline mode (both need https or localhost).
+      Done on `web`: README opens with the demo link, four web screenshots and "Use it in your browser"; the
+      plugin part follows. Homepage and description set. GitHub shows `main`'s README: it needs `web` merged.

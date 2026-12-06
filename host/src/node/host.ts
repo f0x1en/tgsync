@@ -3,52 +3,80 @@
 // connection for its whole life; the vault itself is opened fresh, under the folder lock, for each
 // operation, so another window's run in between is never overwritten by stale state.
 import type { TelegramClient } from "@mtcute/core/client.js";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { INTERNAL_DIR } from "../paths.ts";
+import type { Files } from "../files.ts";
+import { platform } from "../platform.ts";
 import { OfflineError, TransportError, type Transport } from "../transport.ts";
 import { Vault } from "../vault.ts";
-import { NodeFiles } from "./files.ts";
-import { loadIdentity } from "./home.ts";
-import { takeLock } from "./lock.ts";
-import { DirTransport, PREFIX } from "./sandbox.ts";
+import { isSandboxLink, loadIdentity } from "./home.ts";
+import { CFG_FILE, type Cfg } from "./setup.ts";
 import { TelegramTransport, connect, resolveChat, savedPeer } from "./telegram.ts";
-
-interface Cfg { chat: string; chat_peer?: string; profile?: string; [k: string]: unknown }
 
 export class VaultHost {
   private tg: TelegramClient | null = null;
   private tr: Transport | null = null;
+  private conf: Cfg | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private news: (() => void) | null = null;
+  /** Passed on to every vault opened here (Vault.progress). */
+  progress: Vault["progress"] = () => {};
+  readonly files: Files;
 
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string) { this.files = platform().files(dir); }
 
-  private cfgPath() { return join(this.dir, INTERNAL_DIR, "config.json"); }
+  /** Read the folder's config (once at start; saveCfg keeps it current). -> cfg(). */
+  async load(): Promise<Cfg | null> {
+    try { this.conf = JSON.parse(new TextDecoder().decode(await this.files.read(CFG_FILE))) as Cfg; } catch { this.conf = null; }
+    return this.conf;
+  }
 
   /** null if this folder is not a tgsync vault. */
-  cfg(): Cfg | null {
-    try { return JSON.parse(readFileSync(this.cfgPath(), "utf8")); } catch { return null; }
+  cfg(): Cfg | null { return this.conf; }
+
+  async saveCfg(cfg: Cfg): Promise<void> {
+    await this.files.write(CFG_FILE, new TextEncoder().encode(JSON.stringify(cfg, null, 2)), Date.now());
+    this.conf = cfg;
   }
 
   private async transport(cfg: Cfg): Promise<Transport> {
     if (this.tr) return this.tr;
     const chat = String(cfg.chat);
-    if (chat.startsWith(PREFIX)) return (this.tr = new DirTransport(chat));
+    if (isSandboxLink(chat)) return (this.tr = platform().sandboxGroup(chat));
     this.tg ??= await connect(cfg.profile ?? "default");
     const t = new TelegramTransport(this.tg, await resolveChat(this.tg, chat, cfg.chat_peer));
     const peer = savedPeer(t.chat); // find the group without its link next time
-    if (peer && cfg.chat_peer !== peer) writeFileSync(this.cfgPath(), JSON.stringify({ ...cfg, chat_peer: peer }, null, 2));
+    if (peer && cfg.chat_peer !== peer) await this.saveCfg({ ...cfg, chat_peer: peer });
+    if (this.news) t.onNew(this.news);
     return (this.tr = t);
   }
 
-  /** Run `fn` on the vault, under the folder lock (LockBusy if another tgsync holds it). A lost
+  /** Call `fn` when another device or member posts to the vault (while connected). */
+  onNews(fn: () => void): void {
+    this.news = fn;
+    this.tr?.onNew?.(fn);
+  }
+
+  /** One job at a time from this program (sync, the settings page, setup): the others wait their turn
+   *  instead of finding the folder locked. */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  /** Run `fn` on the vault, under the folder lock (LockBusy if another program holds it). A lost
    *  connection is dropped, so the next call connects again. */
-  async use<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+  use<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+    return this.exclusive(() => this.useNow(fn));
+  }
+
+  private async useNow<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
     const cfg = this.cfg();
     if (!cfg) throw new TransportError("this folder is not a tgsync vault");
-    const release = await takeLock(this.dir, 0);
+    const release = await platform().lock(this.dir);
     try {
       const tr = await this.transport(cfg);
-      const v = await Vault.open(new NodeFiles(this.dir), await loadIdentity(cfg.profile ?? "default"), tr);
+      const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
+      v.progress = this.progress;
       return await fn(v);
     } catch (e) {
       if (e instanceof OfflineError || e instanceof TransportError) await this.close();
@@ -56,6 +84,12 @@ export class VaultHost {
     } finally {
       release();
     }
+  }
+
+  /** Not a vault any more (leave): forget the config and the connection. */
+  async forget(): Promise<void> {
+    this.conf = null;
+    await this.close();
   }
 
   async close(): Promise<void> {

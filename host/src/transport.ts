@@ -9,6 +9,8 @@ export interface Transport {
   iterAfter(afterId: number): AsyncIterable<Message>;
   fetch(id: number): Promise<Uint8Array>;
   close(): Promise<void>;
+  /** Call `fn` when someone else posts in the group, as it happens (Telegram pushes it). -> stop listening. */
+  onNew?(fn: () => void): () => void;
 }
 
 export class TransportError extends Error {}

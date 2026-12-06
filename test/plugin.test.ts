@@ -3,12 +3,21 @@
 // use Obsidian with the plugin, each with their own tgsync account (the Account setting).
 // `npm test` bundles this file with `obsidian` aliased to ./obsidian-stub.ts.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
+import { w } from "../host/src/core.ts";
+import { newIdentity } from "../host/src/crypto.ts";
+import { NodeFiles } from "../host/src/node/files.ts";
+import { LockBusy } from "../host/src/platform.ts";
+import { FakeChannel } from "../host/src/transport.ts";
+import { Vault } from "../host/src/vault.ts";
+import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
+import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
+import { decodeInvite } from "../host/src/protocol.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
@@ -21,8 +30,8 @@ const editor = new MarkdownView();
 async function start(folder: string, settings: object = {}) {
   const edits: (() => void)[] = []; // what Obsidian calls when a file changes
   const app: any = {
-    vault: { adapter: new FileSystemAdapter(folder), on: (_ev: string, f: () => void) => { edits.push(f); return {}; } },
-    workspace: { onLayoutReady: () => {}, getLeavesOfType: () => [{ view: editor }], getActiveFile: () => null },
+    vault: { configDir: ".obsidian", adapter: new FileSystemAdapter(folder), getAbstractFileByPath: (p: string) => (existsSync(join(folder, p)) ? {} : null), on: (_ev: string, f: () => void) => { edits.push(f); return {}; } },
+    workspace: { onLayoutReady: () => {}, getLeavesOfType: () => [{ view: editor }], getActiveFile: () => null, on: () => ({}) },
   };
   const p: any = new TgsyncPlugin(app);
   await p.saveData(settings);
@@ -95,6 +104,7 @@ test("sync downloads others' changes and uploads yours; quiet unless asked", asy
     assert.equal(b.bars[0].text, "✓ Synced");
     assert.deepEqual(notices, []); // automatic syncs say nothing
     assert.ok(editor.saved > 0, "open notes are saved before syncing");
+    assert.ok(b.activity.some(([, t]: [number, string]) => t === "Downloaded from-alice.md"), "the sync log says what came down");
 
     writeFileSync(join(B, "from-bob.md"), "hi alice\n");
     await b.sync(true);
@@ -199,17 +209,185 @@ test("a refused request is not asked about again", async () => {
   });
 });
 
-test("admins make others admin and remove members", async () => {
+test("the settings page and a sync at the same moment: both finish (no 'another tgsync is running')", async () => {
+  await both(async (a) => {
+    writeFileSync(join(A, "at-once.md"), "uploaded while the settings page loads\n");
+    const slow = a.host.use(async (v: any) => { await new Promise((ok) => setTimeout(ok, 500)); return v.members; }); // as slow as Telegram
+    const [m] = await Promise.all([slow, a.sync(false)]);
+    assert.ok(m.length >= 1);
+    assert.equal(a.state, "synced", a.lastError);
+    assert.deepEqual(await a.host.use((v: any) => v.pendingChanges()), [], "the sync did run (it was not skipped as busy)");
+  });
+});
+
+test("Obsidian's own Sync is never changed; in use in a synced vault: one warning", async () => {
+  await both(async (a) => {
+    const sync = (vaultId: string | null) => ({ enabled: true, instance: { vaultId }, disable() { this.enabled = false; } });
+    a.app.internalPlugins = { plugins: { sync: sync(null) } };
+    notices.length = 0;
+    await a.sync(false);
+    assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "not set up: left alone");
+    assert.deepEqual(notices, []);
+    a.app.internalPlugins = { plugins: { sync: sync("abc") } };
+    await a.sync(false);
+    await a.sync(false);
+    assert.equal(a.app.internalPlugins.plugins.sync.enabled, true, "in use: not touched");
+    assert.equal(notices.filter((n) => n.includes("Obsidian Sync also syncs this vault")).length, 1, notices.join("\n"));
+  });
+});
+
+test("a new device joins with only the invite: it brings the inviter's API key; the device logs in and asks to join", async () => {
+  await both(async (a) => {
+    const b = await start(join(tmp, "carol"), { account: "carol" });
+    saveCreds("alice", { api_id: 4242, api_hash: "0123456789abcdef0123456789abcdef", proxy: null });
+    const line = await a.setup.invite();
+    assert.deepEqual(decodeInvite(line).api, [4242, "0123456789abcdef0123456789abcdef"], "the invite carries the key");
+    let logins = 0;
+    b.setup.loggedIn = () => logins > 0; // a fresh device: no key, no login (the sandbox needs none)
+    b.setup.login = async () => { logins++; return "Bob"; };
+    const adv = { apiId: "", apiHash: "", proxy: "", account: "carol" };
+    assert.ok(b.setup.needsApiKey());
+    const w = await b.setup.joinNew(line, adv, {} as any);
+    assert.equal(logins, 1, "logged in once");
+    assert.deepEqual(loadCreds("carol"), { api_id: 4242, api_hash: "0123456789abcdef0123456789abcdef", proxy: null }, "key saved from the invite");
+    assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asked to join");
+    await b.onunload();
+  });
+});
+
+test("stop syncing a vault: files stay, its state moves aside (never synced), and the vault can join another", async () => {
+  await both(async (a) => {
+    const D = join(tmp, "dora");
+    mkdirSync(D, { recursive: true });
+    writeFileSync(join(D, "mine.md"), "dora's note\n");
+    const d = await start(D, { account: "dora" });
+    try {
+      await d.setup.create();
+      assert.ok(d.host.cfg());
+      await d.setup.leave();
+      assert.equal(d.host.cfg(), null, "not a vault any more");
+      assert.equal(readFileSync(join(D, "mine.md"), "utf8"), "dora's note\n", "files stay");
+      assert.ok(readdirSync(D).some((n) => n.startsWith(".tgsync.was-")), "old state kept aside");
+      const w = await d.setup.join(await a.setup.invite());
+      assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asks to join another vault");
+    } finally { await d.onunload(); }
+  });
+});
+
+test("owners make admins and owners; an admin cannot touch the owner", async () => {
   await both(async (a, b) => {
-    const bob = (await a.setup.members()).members.find((m: any) => !m.you);
+    const list = await a.setup.members();
+    assert.ok(list.owner, "the vault's creator is its owner");
+    const bob = list.members.find((m: any) => !m.you), alice = list.members.find((m: any) => m.you);
     await a.setup.giveAdmin(bob.id);
     assert.ok((await b.setup.members()).admin, "bob is an admin now");
+    await assert.rejects(b.setup.remove(alice.id), /only remove plain members/);
+    await assert.rejects(b.setup.takeAdmin(alice.id), /only an owner/);
+    await a.setup.takeAdmin(bob.id);
+    assert.ok(!(await b.setup.members()).admin, "the owner took it back");
+    await a.setup.giveOwner(bob.id);
+    assert.ok((await b.setup.members()).owner, "two owners");
+    await b.setup.takeOwner(bob.id);
     await b.setup.dropAdmin();
-    assert.ok(!(await b.setup.members()).admin, "bob stopped being one");
+    assert.ok(!(await b.setup.members()).admin, "bob stepped down");
     await a.setup.remove(bob.id);
     assert.equal((await a.setup.members()).members.length, 1);
     await b.sync(false);
     assert.equal(b.state, "error");
     assert.match(b.lastError, /removed/);
   });
+});
+
+// ---------------------------------------------------------------------------------- phones
+/** Obsidian's DataAdapter as the phone app behaves: full vault paths in list(), stat() null when
+ *  missing, rename() refuses to replace a file. On a real folder, so the test can look at it. */
+class PhoneAdapter {
+  constructor(private root: string) {}
+  private abs = (p: string) => join(this.root, p === "/" ? "" : p);
+  async list(p: string) {
+    const files: string[] = [], folders: string[] = [];
+    for (const e of readdirSync(this.abs(p), { withFileTypes: true })) {
+      const rel = p === "/" ? e.name : `${p}/${e.name}`;
+      (e.isDirectory() ? folders : files).push(rel);
+    }
+    return { files, folders };
+  }
+  async stat(p: string) {
+    try { const s = statSync(this.abs(p)); return { type: s.isDirectory() ? "folder" : "file", size: s.size, mtime: s.mtimeMs, ctime: s.ctimeMs }; } catch { return null; }
+  }
+  async exists(p: string) { return existsSync(this.abs(p)); }
+  async readBinary(p: string) { const b = readFileSync(this.abs(p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); }
+  async writeBinary(p: string, d: ArrayBuffer, o?: { mtime?: number }) {
+    writeFileSync(this.abs(p), new Uint8Array(d));
+    if (o?.mtime) utimesSync(this.abs(p), o.mtime / 1000, o.mtime / 1000);
+  }
+  async appendBinary(p: string, d: ArrayBuffer) { appendFileSync(this.abs(p), new Uint8Array(d)); }
+  async rename(a: string, b: string) {
+    if (existsSync(this.abs(b))) throw new Error("Destination file already exists!");
+    renameSync(this.abs(a), this.abs(b));
+  }
+  async remove(p: string) { unlinkSync(this.abs(p)); }
+  async mkdir(p: string) { mkdirSync(this.abs(p), { recursive: true }); }
+  async rmdir(p: string, _recursive: boolean) { rmdirSync(this.abs(p)); }
+}
+
+test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, folders, big files, deletes, merges)", async () => {
+  const ch = new FakeChannel();
+  const D = join(tmp, "desk"), P = join(tmp, "phone");
+  mkdirSync(D); mkdirSync(P);
+  const id = await newIdentity(), ip = await newIdentity();
+  const desk = await Vault.create(new NodeFiles(D), id, ch.transport(), "desk");
+  await desk.addMember(ip.recipient, "phone", w.signerOf(ip.signing));
+  const phone = await Vault.join(new AdapterFiles(new PhoneAdapter(P) as any), ip, ch.transport(), desk.vaultId!);
+  const sync = async (v: Vault, chunk?: number) => { await v.pushChanges(chunk); return v.pullChanges(); };
+
+  mkdirSync(join(D, "sub"));
+  writeFileSync(join(D, "sub", "a.md"), "line one\n");
+  const big = new Uint8Array(300_000).map((_, i) => (i * 7) % 253); // 3 chunks of 100 KB: the writer path
+  writeFileSync(join(D, "big.bin"), big);
+  await sync(desk, 100_000);
+  await sync(phone);
+  assert.equal(readFileSync(join(P, "sub", "a.md"), "utf8"), "line one\n");
+  assert.ok(Buffer.from(big).equals(readFileSync(join(P, "big.bin"))), "big file arrives whole");
+  assert.ok(!existsSync(join(P, "big.bin.tgsync-tmp")));
+
+  writeFileSync(join(P, "sub", "a.md"), "line one\nfrom the phone\n"); // the phone edits, both edit one note
+  writeFileSync(join(D, "sub", "a.md"), "from the desk\nline one\n");
+  mkdirSync(join(P, "pics"));
+  writeFileSync(join(P, "pics", "p.bin"), new Uint8Array([1, 2, 3]));
+  await sync(phone);
+  const r = await sync(desk);
+  await sync(phone);
+  assert.deepEqual(r.conflicts, [], "notes merge");
+  const merged = "from the desk\nline one\nfrom the phone\n";
+  assert.equal(readFileSync(join(D, "sub", "a.md"), "utf8"), merged);
+  assert.equal(readFileSync(join(P, "sub", "a.md"), "utf8"), merged, "the phone file is replaced in place");
+  assert.deepEqual([...readFileSync(join(D, "pics", "p.bin"))], [1, 2, 3]);
+
+  unlinkSync(join(D, "big.bin"));
+  unlinkSync(join(D, "sub", "a.md"));
+  await sync(desk);
+  await sync(phone);
+  assert.ok(!existsSync(join(P, "big.bin")) && !existsSync(join(P, "sub", "a.md")), "deletes reach the phone");
+  assert.ok(existsSync(join(P, "sub")), "the desk still has the empty folder: so does the phone");
+  assert.deepEqual((await phone.status()).pending, [], "nothing left to upload");
+  desk.engine.free(); phone.engine.free();
+});
+
+test("phones: keys in the Keychain (older ones moved over from localStorage), a lock in memory", async () => {
+  const m = new Map<string, string>();
+  const old = new Map([["tgsync/p/telegram.json", "creds"]]);
+  const s = keychainStore({ getSecret: (k) => m.get(k) ?? null, setSecret: (k, v) => { m.set(k, v); } }, { getItem: (k) => old.get(k) ?? null });
+  assert.equal(s.add("p/signing.key", "x"), true);
+  assert.equal(s.add("p/signing.key", "y"), false, "never replaces a key");
+  assert.equal(s.get("p/signing.key"), "x");
+  assert.ok([...m.keys()].every((k) => /^[a-z0-9-]{1,64}$/.test(k)), "Keychain ids: lowercase letters, digits, dashes, at most 64");
+  assert.equal(s.get("p/telegram.json"), "creds", "a key from an older version is found");
+  assert.equal(m.size, 2, "and moved into the Keychain");
+  assert.equal(s.get("p/none"), null);
+  const lock = memoryLock();
+  const release = await lock("v");
+  await assert.rejects(lock("v"), LockBusy);
+  release();
+  (await lock("v"))();
 });

@@ -5,6 +5,7 @@ import ignore from "ignore";
 export const INTERNAL_DIR = ".tgsync";
 export const TMP_SUFFIX = ".tgsync-tmp";
 const MAX_PATH_LEN = 240;
+// eslint-disable-next-line no-control-regex -- control characters are not allowed in file names on Windows
 const BAD_CHARS = /[<>:"|?*\x00-\x1f\\]/;
 const RESERVED = new Set(["CON", "PRN", "AUX", "NUL",
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((i) => [`COM${i}`, `LPT${i}`])]);
@@ -28,11 +29,20 @@ export function normalize(rel: string): string {
   return parts.join("/");
 }
 
-/** Built-in ignore rules; checked against spec/vectors.json. */
-export const DEFAULT_IGNORE = "\n# tgsync ignore rules (gitignore syntax)\n.tgsync/\n.git/\n*.tgsync-tmp\n.DS_Store\nThumbs.db\ndesktop.ini\n# editor scratch files (vim/nvim swap + backup, emacs locks/autosaves, nvim's write probe)\n*.swp\n*.swo\n*.swx\n*~\n.#*\n\\#*#\n4913\n.netrwhist\n# Obsidian: per-device UI state churns constantly and conflicts for no reason\n.obsidian/workspace.json\n.obsidian/workspaces.json\n.obsidian/cache\n.trash/\n# the tgsync plugin's own settings are per device (program path)\n.obsidian/plugins/tgsync/data.json\n";
+/** The vault's Obsidian config folder (Vault#configDir): the plugin sets it at start. */
+let config = "";
+export function setConfigDir(dir: string): void { config = dir.replace(/\/+$/, ""); }
+export function configDir(): string {
+  if (!config) throw new Error("tgsync: setConfigDir() was not called");
+  return config;
+}
+
+/** Built-in ignore rules, `@/` being the config folder (with ".obsidian": checked against spec/vectors.json). */
+const IGNORE_RULES = "\n# tgsync ignore rules (gitignore syntax)\n.tgsync/\n.tgsync.was-*/\n.git/\n*.tgsync-tmp\n.DS_Store\nThumbs.db\ndesktop.ini\n# editor scratch files (vim/nvim swap + backup, emacs locks/autosaves, nvim's write probe)\n*.swp\n*.swo\n*.swx\n*~\n.#*\n\\#*#\n4913\n.netrwhist\n# Obsidian: per-device UI state churns constantly and conflicts for no reason\n@/workspace.json\n@/workspace-mobile.json\n@/workspaces.json\n@/cache\n.trash/\n# the tgsync plugin itself: each device has its own (phones need their build; settings are per device)\n@/plugins/tgsync/\n";
+export const defaultIgnore = (dir = configDir()): string => IGNORE_RULES.replaceAll("@/", `${dir}/`);
 
 /** gitignore matcher for the built-in rules plus a vault's .tgsyncignore text. Folders end with "/". */
 export function makeIgnore(extra = ""): (rel: string) => boolean {
-  const ig = ignore().add(DEFAULT_IGNORE).add(extra);
+  const ig = ignore().add(defaultIgnore()).add(extra);
   return (rel) => ig.ignores(rel);
 }

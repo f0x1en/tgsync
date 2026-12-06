@@ -4,7 +4,7 @@
 // and moves bytes. No printing, no prompts.
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 import type { Files, Stat } from "./files.ts";
-import { INTERNAL_DIR, PathError, TMP_SUFFIX, makeIgnore, normalize } from "./paths.ts";
+import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, makeIgnore, normalize } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
 import { DEFAULT_CHUNK, INLINE_MAX, KIND, openChunk, sealChunk, type Identity, type JoinRequest, type Member } from "./protocol.ts";
 import { OfflineError, type Transport } from "./transport.ts";
@@ -15,6 +15,8 @@ const HASH_PIECE = 4 * 1024 * 1024;
 const RACY_MS = 2000; // a file modified this close to when we hashed it is hashed again
 export const ENGINE_FILE = ".tgsync/engine.json";
 export const LOCAL_FILE = ".tgsync/local.json";
+/** This device's own extra ignore rules (what it chose not to sync); never synced. */
+export const DEVICE_IGNORE_FILE = ".tgsync/ignore";
 
 export class VaultError extends Error {}
 
@@ -57,10 +59,23 @@ interface Local {
 /** What a big-file upload has posted so far. `parts`: sha256 (hex) of each posted chunk's plain bytes. */
 interface Upload { size: number; mtime: number; chunkSize: number; epoch: number | null; fileId: string; ids: number[]; parts: string[] }
 
+// Shapes of the core's JSON answers (core/src).
+const parse = <T>(s: string): T => JSON.parse(s) as T;
+type Synced = { [p: string]: string };
+type Tree = { [p: string]: { sha: string; doc: string | null } };
+interface Blob { inline?: [number, number]; payload_msg: number; chunks?: number[]; chunk_size?: number; file_id: string }
+interface Op { op: "write" | "delete" | "mkdir" | "rmdir"; path: string; sha: string; mtime: number; text: string | null; blob: Blob }
+interface Pulled {
+  applied: [number, number, number, string, [string, string, string | null]][];
+  text_versions: [number, number, string, string][];
+  problems: [number, string][];
+}
+interface Joining { vault_id: string; recipient: string; name: string; signer?: string | null }
+
 const REMOVED_MSG = "you were removed from this vault; local files are left untouched; to ask to come back, join again with an invite";
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const seed = () => globalThis.crypto.getRandomValues(new Uint8Array(32));
+const seed = () => crypto.getRandomValues(new Uint8Array(32));
 const hexOf = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const now = () => Math.floor(Date.now() / 1000);
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -82,7 +97,7 @@ class LocalState {
   static async load(files: Files): Promise<LocalState> {
     const empty: Local = { stat: {}, log: [], versions: {}, problems: [] };
     if (!(await files.stat(LOCAL_FILE))) return new LocalState(files, empty);
-    return new LocalState(files, { ...empty, ...JSON.parse(dec.decode(await files.read(LOCAL_FILE))) });
+    return new LocalState(files, { ...empty, ...parse<Partial<Local>>(dec.decode(await files.read(LOCAL_FILE))) });
   }
 
   async save(): Promise<void> {
@@ -100,6 +115,8 @@ export class Vault {
   /** Join requests seen by pull() so far (new ones: someone may be waiting to be let in). */
   asks = 0;
   notify: (msg: string) => void = () => {};
+  /** How far an upload or download is (files done of total), for a progress display. */
+  progress: (verb: "Uploading" | "Downloading", done: number, total: number) => void = () => {};
   private busy: Promise<unknown> = Promise.resolve();
   private cache = new Map<number, Uint8Array>();
 
@@ -116,6 +133,7 @@ export class Vault {
   /** The vault key fingerprint, to compare out of band. */
   fingerprint(): string | null { return this.engine.fingerprint() ?? null; }
   get isAdmin(): boolean { return this.members.some((m) => m.recipient === this.me.recipient && m.admin); }
+  get isOwner(): boolean { return this.members.some((m) => m.recipient === this.me.recipient && m.owner); }
 
   /** Give a (possibly fresh) engine the last seq this profile posted in this vault. */
   private adoptSeq(): void {
@@ -124,7 +142,7 @@ export class Vault {
   }
 
   private refreshMembers(): void {
-    this.members = JSON.parse(this.engine.members()).members;
+    this.members = parse<{ members: Member[] }>(this.engine.members()).members;
   }
 
   private static signing(me: Identity): string {
@@ -136,7 +154,8 @@ export class Vault {
   static async open(files: Files, me: Identity, transport: Transport): Promise<Vault> {
     const signing = Vault.signing(me);
     const state = await LocalState.load(files);
-    const ig = await files.stat(".tgsyncignore") ? dec.decode(await files.read(".tgsyncignore")) : "";
+    const text = async (p: string) => await files.stat(p) ? dec.decode(await files.read(p)) : "";
+    const ig = `${await text(".tgsyncignore")}\n${await text(DEVICE_IGNORE_FILE)}`;
     let engine: w.Engine;
     if (await files.stat(ENGINE_FILE)) {
       engine = w.Engine.load(me.secret, me.recipient, signing, await files.read(ENGINE_FILE));
@@ -151,7 +170,7 @@ export class Vault {
   /** The vault keys for big-file chunks, sealed and opened with the platform's AES-GCM (much faster
    * than AES in WebAssembly; same format, PROTOCOL.md section 6). Read fresh: keys rotate. */
   private chunkKeys(): KeyRing {
-    const keys: { [e: string]: string } = JSON.parse(this.engine.vaultKeys());
+    const keys = parse<{ [e: string]: string }>(this.engine.vaultKeys());
     const hexBytes = (h: string) => Uint8Array.from(h.match(/../g)!, (b) => parseInt(b, 16));
     return new KeyRing(new Map(Object.entries(keys).map(([e, k]) => [Number(e), hexBytes(k)])));
   }
@@ -171,7 +190,7 @@ export class Vault {
   static async create(files: Files, me: Identity, transport: Transport, name = ""): Promise<Vault> {
     const v = await Vault.open(files, me, transport);
     if (v.vaultId) throw new VaultError("this folder is already a tgsync vault");
-    const c = JSON.parse(w.createVault(me.secret, me.recipient, Vault.signing(me), name, now(), seed()));
+    const c = parse<{ vault_id: string; descriptor: string }>(w.createVault(me.secret, me.recipient, Vault.signing(me), name, now(), seed()));
     await transport.send(KIND.descriptor, unb64(c.descriptor));
     v.engine.free();
     v.engine = new w.Engine(me.secret, me.recipient, Vault.signing(me), c.vault_id);
@@ -189,7 +208,7 @@ export class Vault {
       if (m.kind !== KIND.descriptor) continue;
       let data: Uint8Array;
       let vid: unknown;
-      try { data = await transport.fetch(m.id); vid = JSON.parse(dec.decode(data)).vault_id; } catch (e) {
+      try { data = await transport.fetch(m.id); vid = parse<{ vault_id?: unknown }>(dec.decode(data)).vault_id; } catch (e) {
         if (e instanceof OfflineError) throw e; // not "no vault here"
         continue;
       }
@@ -218,6 +237,11 @@ export class Vault {
       throw new VaultError(v.removed ? "you were removed from that vault"
         : "you are not a member of that vault (ask a member to approve you)");
     }
+    // Obsidian's settings: the vault's replace this device's own, instead of a conflict copy of each file
+    const tree = parse<Tree>(v.engine.tree());
+    for (const [p, n] of Object.entries(tree)) {
+      if (p.startsWith(`${configDir()}/`) && n.sha !== "dir" && !v.ignores(p) && (await files.stat(p))?.type === "file") await files.remove(p);
+    }
     await v.initFiles(false); // the vault's own .tgsyncignore comes down with the files
     return v;
   }
@@ -245,11 +269,11 @@ export class Vault {
       }
       if (!(this.engine.blocked() && this.engine.hasKeys())) break;
     }
-    const r = JSON.parse(this.engine.finishPull());
+    const r = parse<Pulled>(this.engine.finishPull());
     for (const [id, i, ts, who, [op, path, copy]] of r.applied) {
       rep.applied_remote++;
       this.state.d.log.push([id, i, ts, who, op === "text" ? "put" : op, path, copy]);
-      if (op === "conflict") rep.conflicts.push([path, copy]);
+      if (op === "conflict" && copy !== null) rep.conflicts.push([path, copy]);
     }
     for (const [id, i, doc, sha] of r.text_versions) this.state.d.versions[`${id}.${i}`] = [doc, sha];
     for (const [id, what] of r.problems) {
@@ -265,6 +289,8 @@ export class Vault {
   }
 
   // ------------------------------------------------------------- local scan
+  ignores(p: string): boolean { return this.ignored(p) || this.ignored(p + "/"); }
+
   /** Non-ignored files and empty folders under the vault. */
   private async *walk(dir = ""): AsyncGenerator<[string, "file" | "emptydir"]> {
     const { files, dirs } = await this.files.list(dir);
@@ -306,14 +332,16 @@ export class Vault {
       if (kind === "emptydir") { files.set(rel, { sha: "dir", st: null, raw }); continue; }
       const st = await this.files.stat(raw);
       if (!st || st.type !== "file") { rep.skipped.push(`${rel}: not a regular file`); unreadable.add(rel); continue; }
-      try { files.set(rel, { sha: await this.shaOf(rel, raw, st), st, raw }); } catch (e) { rep.skipped.push(`${rel}: ${e}`); unreadable.add(rel); }
+      try { files.set(rel, { sha: await this.shaOf(rel, raw, st), st, raw }); } catch (e) { rep.skipped.push(`${rel}: ${String(e)}`); unreadable.add(rel); }
     }
+    // Synced once, ignored now (the rules changed): left as it is, like an unreadable file; never sent as a delete.
+    for (const p of Object.keys(parse<Synced>(this.engine.synced()))) if (!files.has(p) && this.ignores(p)) unreadable.add(p);
     return { files, unreadable };
   }
 
   /** Local changes not uploaded yet (no content read beyond hashing). */
   async pendingChanges(rep = newReport()): Promise<Change[]> {
-    const synced: { [p: string]: string } = JSON.parse(this.engine.synced());
+    const synced = parse<Synced>(this.engine.synced());
     const { files, unreadable } = await this.scan(rep);
     const out: Change[] = [];
     for (const [p, { sha }] of files) {
@@ -334,7 +362,7 @@ export class Vault {
     const uploads = (this.state.d.uploads ??= {});
     const prev = uploads[rel];
     const same = prev && prev.size === size && prev.mtime === mtime && prev.chunkSize === chunkSize && prev.epoch === this.epoch;
-    const up: Upload = same ? prev : { size, mtime, chunkSize, epoch: this.epoch, fileId: hexOf(globalThis.crypto.getRandomValues(new Uint8Array(8))), ids: [], parts: [] };
+    const up: Upload = same ? prev : { size, mtime, chunkSize, epoch: this.epoch, fileId: hexOf(crypto.getRandomValues(new Uint8Array(8))), ids: [], parts: [] };
     uploads[rel] = up;
     if (size >= BIG_FILE) {
       this.notify(up.ids.length ? `resuming the upload of ${rel} (${up.ids.length} of ${count} parts were sent before)`
@@ -347,7 +375,7 @@ export class Vault {
       if (i >= count) break;
       h.update(part);
       total += part.length;
-      const digest = hexOf(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", part as Uint8Array<ArrayBuffer>)));
+      const digest = hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", part as Uint8Array<ArrayBuffer>)));
       if (up.parts[i] !== digest) { // not sent yet, or the bytes changed since: send (again) from here
         up.ids.length = up.parts.length = i;
         up.ids.push(await this.transport.send(KIND.chunk, await sealChunk(ring, up.fileId, i, count, part)));
@@ -365,9 +393,9 @@ export class Vault {
 
   /** Upload every local change: as many records as needed (500 entries / 4 MiB each). */
   async push(rep: Report, chunkSize = DEFAULT_CHUNK): Promise<void> {
-    const synced: { [p: string]: string } = JSON.parse(this.engine.synced());
+    const synced = parse<Synced>(this.engine.synced());
     // Content the group already has as a plain file: a copy or rename re-uses its blob (notes do not).
-    const tree = JSON.parse(this.engine.tree()) as { [p: string]: { sha: string; doc: string | null } };
+    const tree = parse<Tree>(this.engine.tree());
     const known = new Set(Object.values(tree).filter((n) => !n.doc && n.sha !== "dir").map((n) => n.sha));
     const { files, unreadable } = await this.scan(rep);
     const disk: { [p: string]: object } = {};
@@ -377,10 +405,13 @@ export class Vault {
       rep.skipped.push(`${rel}: ${why}`);
       if (synced[rel]) disk[rel] = { sha: synced[rel], size: 0, mtime: 0, keep: true };
     };
+    const changed = [...files].filter(([rel, f]) => f.sha !== "dir" && synced[rel] !== f.sha).length;
+    let done = 0;
     for (const [rel, { sha, st, raw }] of files) {
       if (sha === "dir") { disk[rel] = { sha, size: 0, mtime: 0, dir: true }; continue; }
       const base = { sha, size: st!.size, mtime: st!.mtime / 1000 };
       if (synced[rel] === sha) { disk[rel] = { ...base, keep: true }; continue; }
+      this.progress("Uploading", done++, changed);
       try {
         if (st!.size <= INLINE_MAX) {
           const data = await this.files.read(raw);
@@ -408,8 +439,8 @@ export class Vault {
     for (;;) {
       const plan = this.engine.planPush(listing, seed());
       listing = undefined; // the engine keeps it for the next records
-      if (plan === null) break;
-      const p = JSON.parse(plan as string);
+      if (plan === undefined) break;
+      const p = parse<{ done: [string, string | null][] }>(plan);
       const body = this.engine.sealRecord(Date.now() / 1000, seed());
       await this.saveEngine(); // the seq is used now (write-ahead), in the folder and with the profile
       if (this.vaultId) this.me.seqs?.set(this.vaultId, this.engine.sentSeq());
@@ -417,7 +448,7 @@ export class Vault {
       this.engine.pushed();
       await this.saveEngine();
       rep.pushed += p.done.length;
-      rep.pushed_paths.push(...p.done.map((d: [string, string | null]) => d[0]));
+      rep.pushed_paths.push(...p.done.map((d) => d[0]));
     }
     delete this.state.d.uploads; // all posted: nothing to resume
     await this.state.save();
@@ -433,7 +464,7 @@ export class Vault {
   }
 
   /** Write one file the core asked for: verified before it replaces anything; big files stream. */
-  private async writeFile(path: string, sha: string, mtimeS: number, text: string | null, blob: any): Promise<void> {
+  private async writeFile(path: string, sha: string, mtimeS: number, text: string | null, blob: Blob): Promise<void> {
     let mtime = Math.round(mtimeS * 1000);
     const st = await this.files.stat(path);
     if (st && st.mtime === mtime) mtime += 1; // never keep the same (size, mtime) as the old version
@@ -480,17 +511,20 @@ export class Vault {
     const { files, unreadable } = await this.scan(rep);
     const shas: { [p: string]: string } = {};
     for (const [p, { sha }] of files) shas[p] = sha;
-    const before: { [p: string]: string } = JSON.parse(this.engine.synced());
+    const before = parse<Synced>(this.engine.synced());
     // Unreadable files count as unchanged for planning; any op on them is dropped below.
     for (const p of unreadable) if (before[p]) shas[p] = before[p];
-    const tree: { [p: string]: { sha: string } } = JSON.parse(this.engine.tree());
-    const plan = JSON.parse(this.engine.planMaterialize(JSON.stringify(shas)));
-    const synced: { [p: string]: string } = plan.synced;
+    const tree = parse<Tree>(this.engine.tree());
+    const plan = parse<{ synced: Synced; ops: Op[] }>(this.engine.planMaterialize(JSON.stringify(shas)));
+    const synced = plan.synced;
     const onDisk = (p: string) => files.get(p)?.raw ?? p; // the file's own name (Unicode form) if it exists
     const undo = (p: string) => { if (before[p] === undefined) delete synced[p]; else synced[p] = before[p]; };
     let offline: OfflineError | null = null;
+    let done = 0;
     for (const op of plan.ops) {
+      this.progress("Downloading", done++, plan.ops.length);
       if (offline) { undo(op.path); continue; } // not done: stays as it was, for the next pull
+      if (this.ignores(op.path)) { undo(op.path); continue; } // ignored here: this device keeps its own (say the tgsync plugin)
       if (unreadable.has(op.path)) { // never write over (or delete) a file we could not read
         rep.skipped.push(`${op.path}: could not read your copy; left alone`);
         undo(op.path);
@@ -582,8 +616,8 @@ export class Vault {
 
   /** Others' changes that are not in your folder yet; `also_local`: you changed that file too. */
   async incoming(): Promise<Incoming[]> {
-    const synced: { [p: string]: string } = JSON.parse(this.engine.synced());
-    const tree: { [p: string]: { sha: string } } = JSON.parse(this.engine.tree());
+    const synced = parse<Synced>(this.engine.synced());
+    const tree = parse<Tree>(this.engine.tree());
     const local = new Set((await this.pendingChanges()).map((c) => c.path));
     const names = this.memberNames();
     const who = (path: string) => {
@@ -610,7 +644,7 @@ export class Vault {
       epoch: this.epoch,
       fingerprint: this.fingerprint(),
       members: this.members.map((m) => [m.name, m.recipient] as [string, string]),
-      tracked: Object.keys(JSON.parse(this.engine.tree())).length,
+      tracked: Object.keys(parse<Tree>(this.engine.tree())).length,
       pending: changes.map((c) => [c.op, c.path] as [string, string]),
       skipped: rep.skipped,
       problems: this.state.d.problems.slice(-10),
@@ -627,7 +661,22 @@ export class Vault {
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
     }
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([, , ts, a, op, p, other]) => ({ ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
+      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
+  }
+
+  /** Files deleted and not back since, newest first, each with its last uploaded version
+   *  (`rev`, for restoreVersion()). A renamed file shows here under its old name. */
+  async deleted(limit = 200) {
+    const names = this.memberNames();
+    const tree = parse<Tree>(this.engine.tree());
+    const del = new Map<string, LogRow>(), put = new Map<string, LogRow>();
+    for (const r of [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      if (r[4] === "delete") del.set(r[5], r);
+      else if (r[4] === "put") put.set(r[5], r);
+    }
+    return [...del].filter(([p]) => !tree[p] && put.has(p))
+      .sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
+      .map(([p, [, , ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), rev: `${v[0]}.${v[1]}` }; });
   }
 
   /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */
@@ -638,30 +687,93 @@ export class Vault {
       .map(([msg, i, ts, a]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8) }));
   }
 
+  /** Where version `rev` of `path` is: a note's text, or the uploaded file to download. */
+  private async findVersion(path: string, rev: string): Promise<{ text: string } | { sha: string; blob: Blob }> {
+    const m = /^(\d+)\.(\d+)$/.exec(rev);
+    const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[5] === path && r[4] === "put");
+    if (!row) throw new VaultError(`${rev} is not a version of ${path}`);
+    const ver = this.state.d.versions[rev];
+    if (ver) {
+      const text = this.engine.textAt(ver[0], ver[1]);
+      if (text === undefined || text === null) throw new VaultError(`${rev}: that version of the note is not available`);
+      return { text };
+    }
+    const entry = parse<{ entries: { op: string; sha: string; blob: Omit<Blob, "payload_msg"> }[] }>(this.engine.openRecord(await this.transport.fetch(row[0]))).entries[row[1]];
+    if (entry.op === "text") { // a note edit carries Loro operations, not the file: needs its saved version
+      throw new VaultError(`${rev}: that version of the note is not available here (it was merged before this folder kept versions)`);
+    }
+    return { sha: entry.sha, blob: { payload_msg: row[0], ...entry.blob } };
+  }
+
+  private async putVersion(path: string, v: { text: string } | { sha: string; blob: Blob }): Promise<void> {
+    if ("text" in v) await this.files.write(path, enc.encode(v.text), Date.now());
+    else await this.writeFile(path, v.sha, Date.now() / 1000, null, v.blob);
+  }
+
+  /** Version `rev` of `path` as text, to compare with the current one; null if it is not a small text file. */
+  versionText(path: string, rev: string): Promise<string | null> {
+    return this.exclusive(async () => {
+      const v = await this.findVersion(path, rev);
+      if ("text" in v) return v.text;
+      if (!v.blob.inline) return null;
+      const [off, len] = v.blob.inline;
+      const data = (await this.payloadOf(v.blob.payload_msg)).slice(off, off + len);
+      if (hexOf(nobleSha256(data)) !== v.sha) throw new Error("content hash mismatch after decryption");
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(data); } catch { return null; }
+    });
+  }
+
   /** Put an older version of `path` into the folder (the next push shares it). */
   restoreVersion(path: string, rev: string): Promise<void> {
     return this.exclusive(async () => {
       this.checkMember();
-      const m = /^(\d+)\.(\d+)$/.exec(rev);
-      const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[5] === path && r[4] === "put");
-      if (!row) throw new VaultError(`${rev} is not a version of ${path}`);
       const st = await this.files.stat(path);
-      const synced: { [p: string]: string } = JSON.parse(this.engine.synced());
+      const synced = parse<Synced>(this.engine.synced());
       if (st?.type === "file" && await this.hashFile(path) !== synced[path]) {
         throw new VaultError(`${path} has changes not uploaded yet; sync first so they stay in the history`);
       }
-      const ver = this.state.d.versions[rev];
-      if (ver) {
-        const text = this.engine.textAt(ver[0], ver[1]);
-        if (text === undefined || text === null) throw new VaultError(`${rev}: that version of the note is not available`);
-        await this.files.write(path, enc.encode(text), Date.now());
-        return;
+      await this.putVersion(path, await this.findVersion(path, rev));
+    });
+  }
+
+  /** Put `prefix` (a folder or file; "" = the whole vault) back as it was right after log entry `rev`
+   *  (see log()): files changed since get that version back, files made since are removed. Nothing
+   *  leaves the history; the next push shares it. `dry`: only say what would change. */
+  restoreTo(prefix: string, rev: string, dry = false) {
+    return this.exclusive(async () => {
+      this.checkMember();
+      const m = /^(\d+)\.(\d+)$/.exec(rev);
+      if (!m) throw new VaultError(`${rev} is not a point in the history`);
+      const dir = prefix.replace(/\/+$/, "");
+      const under = (p: string) => !dir || p === dir || p.startsWith(dir + "/");
+      if (!dry && (await this.pendingChanges()).some((c) => under(c.path))) {
+        throw new VaultError("there are changes not uploaded yet; sync first so they stay in the history");
       }
-      const entry = JSON.parse(this.engine.openRecord(await this.transport.fetch(row[0]))).entries[row[1]];
-      if (entry.op === "text") { // a note edit carries Loro operations, not the file: needs its saved version
-        throw new VaultError(`${rev}: that version of the note is not available here (it was merged before this folder kept versions)`);
+      // per path: the version it had then and has now (null: no file); conflict copies count as made at their entry
+      const then = new Map<string, string | null>(), now = new Map<string, string | null>();
+      const rows = [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const [msg, i, , , op, path, copy] of rows) {
+        const early = msg < +m[1] || (msg === +m[1] && i <= +m[2]);
+        const [p, has] = op === "conflict" ? [copy, "copy"] : op === "put" ? [path, `${msg}.${i}`] : op === "delete" ? [path, null] : [null, null];
+        if (!p || !under(p)) continue;
+        now.set(p, has);
+        if (early) then.set(p, has);
+        else if (!then.has(p)) then.set(p, null);
       }
-      await this.writeFile(path, entry.sha, Date.now() / 1000, null, { payload_msg: row[0], ...entry.blob });
+      const changes = [...then].filter(([p, r]) => r !== "copy" && now.get(p) !== r);
+      const out = { restored: changes.filter(([, r]) => r).map(([p]) => p), removed: changes.filter(([, r]) => !r).map(([p]) => p), failed: [] as string[] };
+      if (dry) return out;
+      const tree = parse<Tree>(this.engine.tree());
+      for (const [p, r] of changes) {
+        try {
+          if (r) await this.putVersion(p, await this.findVersion(p, r));
+          else if (await this.files.stat(p)) { await this.files.remove(p); await this.pruneEmpty(parentOf(p), tree); }
+        } catch (e) {
+          if (!(e instanceof VaultError)) throw e;
+          out.failed.push(`${p}: ${e.message}`);
+        }
+      }
+      return out;
     });
   }
 
@@ -703,8 +815,8 @@ export class Vault {
     const found = new Map<string, JoinRequest>();
     for await (const m of this.transport.iterAfter(0)) {
       if (m.kind !== KIND.join) continue;
-      let r: any = null;
-      try { r = JSON.parse(w.decodeJoinRequest(await this.transport.fetch(m.id))); } catch (e) {
+      let r: Joining | null = null;
+      try { r = parse<Joining>(w.decodeJoinRequest(await this.transport.fetch(m.id))); } catch (e) {
         if (e instanceof OfflineError) throw e; // not "no requests"
         continue;
       }
@@ -735,6 +847,21 @@ export class Vault {
 
   giveAdmin(target: string): Promise<void> {
     return this.postDescriptor(() => this.engine.giveAdmin(target, now(), seed()));
+  }
+
+  /** Owners: take admin (and owner) rights from anyone; anyone: from themselves. */
+  takeAdmin(target: string): Promise<void> {
+    return this.postDescriptor(() => this.engine.takeAdmin(target, now(), seed()));
+  }
+
+  /** Owners: make someone an owner (and admin). */
+  giveOwner(target: string): Promise<void> {
+    return this.postDescriptor(() => this.engine.giveOwner(target, now(), seed()));
+  }
+
+  /** Owners: take owner rights from someone (themselves too); they stay an admin. */
+  takeOwner(target: string): Promise<void> {
+    return this.postDescriptor(() => this.engine.takeOwner(target, now(), seed()));
   }
 
   dropAdmin(): Promise<void> {

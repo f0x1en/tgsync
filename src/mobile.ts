@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Phones (Android, iOS): no Node. Vault files through Obsidian's adapter, keys in the app's
+// localStorage (this device only, never in the vault), Telegram over WebSocket (as web.telegram.org).
+import { WebCryptoProvider, WebPlatform, WebSocketTransport } from "@mtcute/web";
+import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
+import { sha256 } from "@noble/hashes/sha2.js";
+import wasmSimd from "@mtcute/wasm/mtcute-simd.wasm";
+import wasmPlain from "@mtcute/wasm/mtcute.wasm";
+import type { App, DataAdapter, SecretStorage } from "obsidian";
+import type { Files, Stat, Writer } from "../host/src/files.ts";
+import { TMP_SUFFIX } from "../host/src/paths.ts";
+import { LockBusy, type Platform, type Store } from "../host/src/platform.ts";
+
+const buf = (d: Uint8Array): ArrayBuffer => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer;
+const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+
+/** The vault through Obsidian's DataAdapter (paths are vault-relative with "/", as in Files). */
+export class AdapterFiles implements Files {
+  constructor(private a: DataAdapter) {}
+
+  async list(dir: string) {
+    const r = await this.a.list(dir || "/");
+    return { files: r.files.map(nameOf), dirs: r.folders.map(nameOf) };
+  }
+
+  async stat(path: string): Promise<Stat | null> {
+    const s = await this.a.stat(path).catch(() => null);
+    return s && { type: s.type === "folder" ? "dir" : "file", size: s.size, mtime: s.mtime };
+  }
+
+  async read(path: string): Promise<Uint8Array> { return new Uint8Array(await this.a.readBinary(path)); }
+
+  // shortcut: the adapter has no ranged read, so a file is read whole once; fine for notes and photos,
+  // upgrade if phones must sync files bigger than their memory.
+  async *readChunks(path: string, size: number): AsyncIterable<Uint8Array> {
+    const all = await this.read(path);
+    for (let i = 0; i < all.length; i += size) yield all.subarray(i, i + size);
+  }
+
+  private async parent(path: string): Promise<void> {
+    const d = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    if (d && !(await this.a.exists(d))) await this.a.mkdir(d);
+  }
+
+  /** The adapter's rename does not replace an existing file: remove it first. */
+  private async replace(tmp: string, path: string): Promise<void> {
+    if (await this.a.exists(path)) await this.a.remove(path);
+    await this.a.rename(tmp, path);
+  }
+
+  async writer(path: string): Promise<Writer> {
+    const tmp = path + TMP_SUFFIX;
+    await this.parent(path);
+    await this.a.writeBinary(tmp, new ArrayBuffer(0));
+    return {
+      write: (data) => this.a.appendBinary(tmp, buf(data)),
+      finish: () => this.replace(tmp, path), // keeps the time of the last append: the next scan hashes it once more
+      abort: async () => { await this.a.remove(tmp).catch(() => {}); },
+    };
+  }
+
+  async write(path: string, data: Uint8Array, mtime: number): Promise<void> {
+    const tmp = path + TMP_SUFFIX;
+    await this.parent(path);
+    try {
+      await this.a.writeBinary(tmp, buf(data), { mtime });
+      await this.replace(tmp, path);
+    } catch (e) {
+      await this.a.remove(tmp).catch(() => {});
+      throw e;
+    }
+  }
+
+  remove(path: string): Promise<void> { return this.a.remove(path); }
+  mkdir(path: string): Promise<void> { return this.a.mkdir(path); }
+
+  async rmdirIfEmpty(path: string): Promise<boolean> {
+    const r = await this.a.list(path).catch(() => null);
+    if (!r || r.files.length || r.folders.length) return false;
+    await this.a.rmdir(path, false);
+    return true;
+  }
+}
+
+/** Keys and logins in Obsidian's Keychain: encrypted, this vault's own. Versions before 0.3.14 kept them in
+ *  localStorage (`old`), shared by the app's vaults: a key found only there is moved over when first read. */
+export function keychainStore(secrets: Pick<SecretStorage, "getSecret" | "setSecret">, old: Pick<Storage, "getItem"> | null): Store {
+  // Keychain ids: lowercase letters, digits and dashes, at most 64 characters
+  const id = (k: string) => "tgsync-" + Array.from(sha256(new TextEncoder().encode(k)).subarray(0, 20), (b) => b.toString(16).padStart(2, "0")).join("");
+  const s: Store = {
+    get: (k) => {
+      const v = secrets.getSecret(id(k));
+      if (v !== null) return v;
+      const was = old?.getItem("tgsync/" + k) ?? null;
+      if (was !== null) secrets.setSecret(id(k), was);
+      return was;
+    },
+    set: (k, t) => secrets.setSecret(id(k), t),
+    add: (k, t) => { if (s.get(k) !== null) return false; s.set(k, t); return true; },
+  };
+  return s;
+}
+
+/** One app process on a phone: a lock in memory is enough. */
+export function memoryLock(): Platform["lock"] {
+  const held = new Set<string>();
+  return async (dir) => {
+    if (held.has(dir)) throw new LockBusy(0);
+    held.add(dir);
+    return () => { held.delete(dir); };
+  };
+}
+
+/** mtcute's crypto, with its wasm inside our bundle instead of fetched from a URL. */
+class Crypto extends WebCryptoProvider {
+  override async initialize(): Promise<void> {
+    initSync(SIMD_AVAILABLE ? wasmSimd : wasmPlain);
+  }
+}
+
+/** mtcute over WebSocket (also usable on desktop, for tests). */
+export function webMtcute(proxy: string | null) {
+  if (proxy) throw new Error("phones connect without a proxy here; leave Proxy empty and use a VPN app if Telegram is blocked");
+  return { platform: new WebPlatform(), crypto: new Crypto(), transport: new WebSocketTransport() };
+}
+
+const noSandbox = (): never => { throw new Error("sandbox vaults work only on desktop"); };
+
+export function phonePlatform(app: App): Platform {
+  const files = new AdapterFiles(app.vault.adapter);
+  return {
+    store: keychainStore(app.secretStorage, window.localStorage),
+    files: () => files,
+    lock: memoryLock(),
+    mtcute: webMtcute,
+    sandboxRoot: () => null,
+    newSandboxGroup: noSandbox,
+    sandboxGroup: noSandbox,
+  };
+}

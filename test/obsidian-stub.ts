@@ -2,6 +2,7 @@
 // Just enough of the `obsidian` module to load the plugin in Node and watch what it does.
 export const notices: string[] = [];
 export class Notice { constructor(msg: string) { notices.push(msg); } }
+export const Platform = { isMobile: false };
 export class FileSystemAdapter { constructor(private base: string) {} getBasePath() { return this.base; } }
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
@@ -29,7 +30,7 @@ export class Plugin {
   async loadData() { return this.data; }
   async saveData(d: unknown) { this.data = d; }
 }
-export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} }
+export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
 export class Setting { constructor(_el: unknown) {} setName() { return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; } addButton() { return this; } }
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
 export type ButtonComponent = any;

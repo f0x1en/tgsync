@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Sandbox group: a folder plays the Telegram group (same format the old
 // Python CLI used). Each message is a file `<id, 8 digits>.<kind>`.
-import { randomBytes } from "node:crypto";
-import { link, readFile, readdir, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { TransportError, type Message, type Transport } from "../transport.ts";
+import { PREFIX } from "./home.ts";
+// Node's modules: only Obsidian's desktop window has require() (this file is loaded on desktop only)
+const { randomBytes } = window.require?.("node:crypto") as typeof import("node:crypto");
+const { link, readFile, readdir, unlink, writeFile } = window.require?.("node:fs/promises") as typeof import("node:fs/promises");
+const { join } = window.require?.("node:path") as typeof import("node:path");
 
-export const PREFIX = "sandbox:";
+export { PREFIX };
 
 export class DirTransport implements Transport {
   dir: string;

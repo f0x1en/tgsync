@@ -2,13 +2,13 @@
 // One tgsync run per vault folder: `.tgsync/lock` holds the process id. Two runs in one folder at
 // once (say the Obsidian plugin and a terminal) would both post with the same record number, and
 // readers would drop one of them. A lock left by a process that is gone is taken over.
-import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { INTERNAL_DIR } from "../paths.ts";
+import { LockBusy } from "../platform.ts";
+// Node's modules: only Obsidian's desktop window has require() (this file is loaded on desktop only)
+const { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } = window.require?.("node:fs") as typeof import("node:fs");
+const { join } = window.require?.("node:path") as typeof import("node:path");
 
-export class LockBusy extends Error {
-  constructor(public pid: number) { super(`another tgsync is running in this folder (process ${pid})`); }
-}
+export { LockBusy };
 
 /** Take the folder's lock, waiting up to `waitMs` for a live holder (`onWait` is told once).
  *  Returns the function that releases it. */
@@ -36,7 +36,7 @@ export async function takeLock(dir: string, waitMs: number, onWait: (pid: number
     }
     if (!said) { onWait(pid); said = true; }
     if (Date.now() > until) throw new LockBusy(pid);
-    await new Promise((ok) => setTimeout(ok, 200));
+    await new Promise((ok) => window.setTimeout(ok, 200));
   }
   return () => {
     try { if (readFileSync(p, "utf8") === String(process.pid)) unlinkSync(p); } catch { /* gone */ }

@@ -7,16 +7,24 @@
 //
 //   npm run -s live                                  # accounts: default (owner) and b (friend)
 //   npm run -s live -- --owner me --friend you [--keep]
+//   npm run -s live -- --web                         # Telegram over WebSocket, as on phones
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { VaultHost } from "../src/node/host.ts";
+import { nodePlatform } from "../src/node/platform.ts";
+import { usePlatform } from "../src/platform.ts";
+import { webMtcute } from "../../src/mobile.ts";
 import { connect, resolveChat } from "../src/node/telegram.ts";
 import { VaultSetup } from "../../src/setup.ts";
+import { setConfigDir } from "../src/paths.ts";
 
-const { values: a } = parseArgs({ options: { owner: { type: "string", default: "default" }, friend: { type: "string", default: "b" }, keep: { type: "boolean" } } });
+setConfigDir(".obsidian"); // as in a default Obsidian vault
+
+const { values: a } = parseArgs({ options: { owner: { type: "string", default: "default" }, friend: { type: "string", default: "b" }, keep: { type: "boolean" }, web: { type: "boolean" } } });
+usePlatform(a.web ? { ...nodePlatform, mtcute: () => webMtcute(null) } : nodePlatform); // --web: the saved proxy is for TCP
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-live-"));
 const A = join(tmp, "owner"), B = join(tmp, "friend");
 const hostA = new VaultHost(A), hostB = new VaultHost(B);
@@ -45,6 +53,14 @@ try {
   await hostB.use((v) => v.pushChanges());
   await hostA.use((v) => v.pullChanges());
   assert.equal(readFileSync(join(A, "from-friend.md"), "utf8"), "hi\n");
+
+  step("owner hears the friend's next change at once (Telegram pushes it)");
+  const heard = new Promise<void>((ok) => hostA.onNews(ok));
+  writeFileSync(join(B, "push.md"), "now\n");
+  const t0 = Date.now();
+  await hostB.use((v) => v.pushChanges());
+  await Promise.race([heard, new Promise((_, no) => setTimeout(() => no(new Error("no push from Telegram within 20 s")), 20_000))]);
+  console.log(`   heard ${((Date.now() - t0) / 1000).toFixed(1)} s after the friend started uploading`);
 
   step("owner removes the friend");
   const them = (await owner.members()).members.find((m) => !m.you)!;
