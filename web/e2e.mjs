@@ -148,7 +148,7 @@ try {
 
   step("alice: import notes and a picture, start the vault");
   await A.ev(`__pick(${JSON.stringify({
-    "Welcome.md": "# Welcome\n\nThis vault syncs through a private Telegram group.\n\n![[cover.png|240]]\n\n- [x] Make the vault\n- [ ] Invite the team\n\nSee [[Plans/Sprint]] and [[Ideas]].\n",
+    "Welcome.md": "# Welcome\n\nThis vault syncs through a private Telegram group.\n\n![[cover.png|240]]\n\n- [x] Make the vault\n- [ ] Invite the team\n\nSee [[Plans/Sprint]] and [[Ideas]]. The [whole plan](Plans/Sprint.md#Tasks).\n",
     "Plans/Sprint.md": "# برنامه اسپرینت\n\nاین هفته نمودارهای **use case** را تمام می‌کنیم.\n\n| کار | مسئول |\n|---|---|\n| نمودار کلاس | مسعود |\n| requirements | آرش |\n\nThis week: finish the diagrams.\n",
     "Ideas.md": "# Ideas\n\n1. Offline first\n2. Search inside notes\n",
     "Daily/2026-12-01.md": "# Monday\n",
@@ -338,6 +338,23 @@ try {
   await A.ev(`__btn("Sync now")`); await A.synced("alice pushed move");
   await B.ev(`__btn("Sync now")`);
   await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md") && ![...document.querySelectorAll(".file")].some((b) => b.title === "Daily/2026-12-01.md")`, "moved at bob", 30000);
+
+  step("alice renames a note and a picture: the links to them follow");
+  const rename = async (from, to) => {
+    await A.ev(`__file(${JSON.stringify(from)})`); await A.until(`!!document.querySelector(".filebar .menu summary")`, "file open");
+    await A.ev(`document.querySelector(".filebar .menu summary").click(); __btn("Rename")`);
+    await A.until(`!!document.querySelector("dialog[open] input")`, "rename dialog");
+    await A.ev(`__fill("dialog[open] input", ${JSON.stringify(to)}); __btn("Rename")`);
+    await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === ${JSON.stringify(to)})`, `renamed to ${to}`);
+  };
+  await rename("Plans/Sprint.md", "Archive/Sprint plan.md");
+  await A.until(`document.getElementById("toasts").innerText.includes("Updated links in 1 note")`, "links updated");
+  await rename("attachments/cover.png", "attachments/cover art.png");
+  await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".cm-content")`, "welcome editor");
+  const welcome = await A.ev(`__text()`);
+  for (const want of ["See [[Sprint plan]] and [[Ideas]].", "[whole plan](Archive/Sprint%20plan.md#Tasks)", "![[cover art.png|240]]"])
+    if (!welcome.includes(want)) throw new Error(`Welcome.md lacks ${want}:\n${welcome}`);
+  await A.until(`[...document.querySelectorAll(".cm-picture img")].some((i) => i.naturalWidth > 0)`, "the renamed picture still shows");
 
   step("alice downloads a key backup (restored at the end)");
   await A.ev(`const o = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => { window.__backup = t; }); return o.call(URL, b); }; __btn("Settings")`);

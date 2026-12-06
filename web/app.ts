@@ -171,11 +171,46 @@ function joinPath(dir: string, rel: string): string | null {
 }
 
 /** `[[name]]` -> the vault path it means (exact path, else the file with that name), or null. */
-function resolveLink(name: string): string | null {
+function resolveLink(name: string, paths = allPaths): string | null {
   const n = name.trim();
-  for (const c of [n, `${n}.md`]) if (allPaths.includes(c)) return c;
+  for (const c of [n, `${n}.md`]) if (paths.includes(c)) return c;
   const want = [n, `${n}.md`].map((x) => baseName(x).toLowerCase());
-  return allPaths.find((p) => want.includes(baseName(p).toLowerCase())) ?? null;
+  return paths.find((p) => want.includes(baseName(p).toLowerCase())) ?? null;
+}
+
+/** The text of a note that was at `was` and is now at `now`, after files moved (`moved`: old path -> new path;
+ *  `before`/`after`: the vault's files): each [[link]] and Markdown link that no longer finds its file points to
+ *  where it went. [[links]] take the shortest form that finds it (as Obsidian does); #heading, |alias, |size stay.
+ *  shortcut: links inside code blocks are rewritten too; skip fenced code if someone needs them kept. */
+function relink(text: string, was: string, now: string, moved: Map<string, string>, before: string[], after: string[]): string {
+  const find = (raw: string, wiki: boolean, note: string, paths: string[]) => {
+    const near = wiki ? null : joinPath(dirOf(note), raw); // a Markdown link: next to the note first
+    return near && paths.includes(near) ? near : resolveLink(raw, paths);
+  };
+  const fix = (raw: string, wiki: boolean): string | null => { // -> the new target, or null: leave the link
+    const old = find(raw, wiki, was, before);
+    if (!old) return null;
+    const to = moved.get(old) ?? old;
+    if (find(raw, wiki, now, after) === to) return null;
+    if (!wiki) return to;
+    const short = to.replace(/\.md$/i, "");
+    return resolveLink(baseName(short), after) === to ? baseName(short) : short;
+  };
+  return text
+    .replace(/(!?)\[\[([^\]|#^\n]+)([#^][^\]|\n]*)?(\|[^\]\n]*)?\]\]/g, (all, bang: string, t: string, sub = "", alias = "") => {
+      const to = fix(t, true);
+      return to === null ? all : `${bang}[[${to}${sub}${alias}]]`;
+    })
+    .replace(/(!?\[[^\]\n]*\]\()(<[^>\n]+>|[^()\s]+)\)/g, (all, head: string, t: string) => {
+      const angle = t.startsWith("<"), inner = angle ? t.slice(1, -1) : t;
+      const hash = inner.indexOf("#"), path = hash < 0 ? inner : inner.slice(0, hash), tail = hash < 0 ? "" : inner.slice(hash);
+      if (!path || /^[a-z]+:/i.test(path)) return all;
+      let raw = path;
+      try { raw = decodeURIComponent(path); } catch { /* as written */ }
+      const to = fix(raw, false);
+      if (to === null) return all;
+      return `${head}${angle ? `<${to}${tail}>` : to.replace(/[ ()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`) + tail})`;
+    });
 }
 
 /** Markdown -> safe DOM: only an allow-list of tags and attributes stays (CSP blocks scripts as well). */
@@ -1034,6 +1069,8 @@ class App {
     await this.saveNow();
     const st = await f.stat(from);
     if (!st) return;
+    const before = await this.listFiles();
+    const moved = new Map((st.type === "file" ? [from] : await this.listFiles(from, true)).map((p) => [p, to + p.slice(from.length)]));
     if (st.type === "file") {
       await f.write(to, await f.read(from), Date.now());
       await f.remove(from);
@@ -1045,6 +1082,14 @@ class App {
       for (const d of dirs.reverse()) await f.rmdirIfEmpty(d);
       await f.rmdirIfEmpty(from);
     }
+    const after = await this.listFiles(), back = new Map([...moved].map(([a, b]) => [b, a]));
+    let n = 0;
+    for (const p of after.filter((x) => /\.md$/i.test(x))) {
+      const text = new TextDecoder().decode(await f.read(p));
+      const out = relink(text, back.get(p) ?? p, p, moved, before, after);
+      if (out !== text) { await f.write(p, new TextEncoder().encode(out), Date.now()); n++; }
+    }
+    if (n) toast(`Updated links in ${n} ${n === 1 ? "note" : "notes"}.`);
     if (dirOf(to)) localStorage.setItem(`tgsync-web/open/${this.vault}/${dirOf(to)}`, "1"); // show where it went
     if (this.open && (this.open.path === from || this.open.path.startsWith(`${from}/`))) this.open.path = to + this.open.path.slice(from.length);
     this.edited();

@@ -106,7 +106,11 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       core tests, plugin and web tests, e2e (viewer banner and read-only editor), real Telegram (`npm run -s live`:
       viewer's change stays local, then syncs as editor; a request from the owner's own account is marked).
       Real Obsidian 1.15 (over CDP): "Your device asks to join" with Owner picked, let in as Editor, then Viewer from the Members dropdown.
-- [ ] 17. Moving or renaming a note rewrites the [[links]] to it (web; the plugin gets this from Obsidian).
+- [x] 17. Moving or renaming a note rewrites the [[links]] to it (web; the plugin gets this from Obsidian).
+      Done (2026-12-07, the user's choices): rename, move and drag rewrite at once, with "Updated links in N notes".
+      [[links]] take the shortest form that finds the file (as Obsidian does); #heading, |alias and |size stay.
+      Markdown links ([text](path.md), ![](pic.png)) get the new path. A moved note's own relative links follow it.
+      Not done: links inside code blocks are rewritten too. e2e: a note and a picture renamed, Welcome.md follows.
 - [ ] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
       flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
       flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.
