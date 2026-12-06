@@ -78,8 +78,12 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
 
 Same rule as loop 2. Order: what can lose someone's notes first.
 
-- [ ] 14. Keys survive a lost device: export a device's keys (owners and admins included, with their rights) and
+- [x] 14. Keys survive a lost device: export a device's keys (owners and admins included, with their rights) and
       import them on another device, in the plugin and on web. Also "add this device" from one that has access.
+      Done: a password-locked key backup (age passphrase; keys, record numbers, API key, the vault's invite; never the
+      Telegram login). Restoring it and pressing Join gets in at once with the old rights. Keys already on a device
+      are never replaced if a vault may use them. A second device keeps its own keys: owners let it in with
+      "let in as owner" (fewer conflicts than two devices sharing keys; a lost one can be removed alone).
 - [ ] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
       is needed, wrong API key, flood wait, storage full, browser storage cleared, offline) gets one plain message
       that says what happened and what to do. Start with "cannot reach Telegram". List each case in the commit.

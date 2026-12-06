@@ -2,6 +2,7 @@
 // Setting this vault up from inside Obsidian: log in to Telegram, start a vault or join one, invite,
 // let people in. No questions or windows here (ui.ts does those), so the tests can drive it.
 import { w } from "../host/src/core.ts";
+import { makeBackup, readBackup, restoreBackup, type BackupVault } from "../host/src/node/backup.ts";
 import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
 import {
@@ -185,6 +186,22 @@ export class VaultSetup {
     return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
   }
 
+  /** A password-locked backup of this device's keys, with this vault's invite line. */
+  async keyBackup(password: string): Promise<string> {
+    const vaults = this.host.cfg() ? [{ name: this.dir.split(/[\\/]/).pop() || "vault", code: await this.invite() }] : [];
+    return makeBackup(this.profile(), password, vaults);
+  }
+
+  /** Put a backup's keys on this device (before this vault is set up). `inUse`: keys already here may be
+   *  in use by a vault (always so in Obsidian: other vaults share them), so other keys are refused.
+   *  -> the vaults in the backup; join() with their invite line reconnects one, no one has to let you in. */
+  async restoreKeys(text: string, password: string, inUse = true): Promise<BackupVault[]> {
+    if (this.host.cfg()) throw new SetupError("This vault is already set up. Restore a key backup before setting a vault up.");
+    const b = await readBackup(text, password);
+    await restoreBackup(this.profile(), b, inUse);
+    return b.vaults;
+  }
+
   /** Members (as the group says now), and people waiting to be let in (only admins can let them in). */
   members() {
     return this.host.use(async (v) => (await v.pull(), {
@@ -248,11 +265,17 @@ export class VaultSetup {
   }
 
   /** Let `req` in (read again first: it may be gone, or found to be posted with two signing keys). */
-  async accept(req: JoinRequest): Promise<void> {
+  /** `mine` (owners only): another device of mine, so it becomes an owner too. */
+  async accept(req: JoinRequest, mine = false): Promise<void> {
     await this.host.use(async (v) => {
       const now = (await v.pendingRequests()).find((r) => r.recipient === req.recipient);
       if (!now) throw new SetupError(`${req.name || "This person"} is no longer waiting (already let in?).`);
+      if (mine && !v.isOwner) throw new SetupError("Only owners can let a device in as an owner. Use Let in; an owner can make it an admin or owner later.");
       await v.acceptRequest(now);
+      if (!mine) return;
+      const id = v.members.find((m) => m.recipient === now.recipient)?.id;
+      if (!id) throw new SetupError("Let in, but not made an owner yet: use Members → Make owner.");
+      await v.giveOwner(id);
     });
   }
 }

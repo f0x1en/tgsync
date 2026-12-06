@@ -212,6 +212,12 @@ export class AcceptModal extends Modal {
         new Notice(`tgsync: ${who} is in. Their tgsync finishes joining by itself.`);
         this.close();
       })))
+      .addButton((b) => b.setButtonText("It's my device: let in as owner").onClick(() => busy(b, async () => {
+        await this.plugin.setup.accept(this.req, true);
+        this.plugin.decided(this.req);
+        new Notice(`tgsync: ${who} is in, as an owner. That device finishes joining by itself.`);
+        this.close();
+      })))
       .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }))
       .addButton((b) => b.setButtonText("Not now").onClick(() => this.close()));
   }
@@ -227,7 +233,7 @@ const note = (desc: string): SettingDefinition => ({ name: "", searchable: false
 
 export class TgsyncSettingTab extends PluginSettingTab {
   /** Not set up yet: the path picked on the first screen (null: not picked). */
-  private path: "join" | "start" | null = null;
+  private path: "join" | "start" | "restore" | null = null;
   /** The invite pasted on the join path (kept across redraws). */
   private invite = "";
   /** Members: null until loaded (when the Members rows are drawn); a string: why they could not load. */
@@ -257,6 +263,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (s.isWaiting()) return [this.waiting()];
     if (this.path === "join") return [this.joinSteps(), this.advanced()];
     if (this.path === "start") return [this.startSteps(), this.advanced()];
+    if (this.path === "restore") return [this.restoreSteps(), this.advanced()];
     return [{
       type: "group", heading: "Set up syncing", items: [
         note("tgsync keeps this vault in a private Telegram group, encrypted: free storage that only the vault's members can read. " +
@@ -265,6 +272,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (r) => r.addButton((b) => b.setButtonText("Join a vault").setCta().onClick(() => this.go("join"))), ["join", "invite"]),
         row("Start a new vault", "Sync this vault for the first time. Then invite your other devices or other people.",
           (r) => r.addButton((b) => b.setButtonText("Start a vault").onClick(() => this.go("start"))), ["start", "telegram"]),
+        row("I have a key backup", "Your old device is lost: bring back its keys, then reconnect its vault with the same rights.",
+          (r) => r.addButton((b) => b.setButtonText("Restore keys").onClick(() => this.go("restore"))), ["backup", "restore", "lost", "keys"]),
       ],
     }, this.advanced()];
   }
@@ -288,7 +297,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (key === "auto" || key === "every") p.schedule();
   }
 
-  private go(path: "join" | "start" | null): void {
+  private go(path: "join" | "start" | "restore" | null): void {
     this.path = path;
     this.update();
   }
@@ -330,6 +339,32 @@ export class TgsyncSettingTab extends PluginSettingTab {
             this.invite = "";
             this.update();
           }))), ["invite", "join"]),
+      ],
+    };
+  }
+
+  /** "I have a key backup": paste it, type its password; then join its vault (no one has to let you in). */
+  private restoreSteps(): SettingDefinitionItem {
+    const s = this.plugin.setup;
+    let text = "", password = "";
+    return {
+      type: "group", heading: "Restore keys from a backup", extraButtons: [this.back()], items: [
+        row("Paste the backup", "The text that starts with -----BEGIN AGE ENCRYPTED FILE-----.", (r) => r.addTextArea((t) => {
+          t.setPlaceholder("-----BEGIN AGE ENCRYPTED FILE-----").onChange((v) => { text = v; });
+        })),
+        row("Its password", "Then press Restore. Stop using the old device if you still have it: two devices with the same keys get in each other's way.", (r) => r
+          .addText((t) => { t.inputEl.type = "password"; t.onChange((v) => { password = v.trim(); }); })
+          .addButton((b) => b.setButtonText("Restore").setCta().onClick(() => busy(b, async () => {
+            const vaults = await s.restoreKeys(text, password);
+            if (vaults.length) {
+              this.invite = vaults[0].code;
+              new Notice(`tgsync: keys restored. Press Join to reconnect ${vaults[0].name}: you are in at once, with your old rights.`, 15_000);
+              this.go("join");
+            } else {
+              new Notice("tgsync: keys restored. Join your vault with its invite: you are in at once, with your old rights.", 15_000);
+              this.go(null);
+            }
+          }))), ["backup", "restore"]),
       ],
     };
   }
@@ -461,6 +496,17 @@ export class TgsyncSettingTab extends PluginSettingTab {
       ],
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
+    }, {
+      type: "group", heading: "Key backup", items: [
+        row("Back up this device's keys", "If this device is lost, the backup lets a new one take its place, with your rights in this vault " +
+          "(Settings → tgsync → I have a key backup). It is locked with a password you choose: keep both, for example in a password manager.", (r) => r
+          .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
+            const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
+            if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
+            await navigator.clipboard.writeText(await s.keyBackup(pw));
+            new Notice("tgsync: key backup copied. Paste it somewhere safe off this device, for example a password manager or an email to yourself.", 15_000);
+          }))), ["backup", "keys", "lost device", "export"]),
+      ],
     }, this.advanced(), {
       type: "group", heading: "Stop syncing", items: [
         row("Stop syncing this vault on this device", "Your files stay here. The Telegram group and the other members are not touched. " +

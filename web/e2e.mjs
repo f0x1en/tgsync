@@ -319,6 +319,33 @@ try {
   await B.ev(`__btn("Sync now")`);
   await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md") && ![...document.querySelectorAll(".file")].some((b) => b.title === "Daily/2026-12-01.md")`, "moved at bob", 30000);
 
+  step("alice downloads a key backup; a new device restores it and is back in at once, as an owner");
+  await A.ev(`const o = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => { window.__backup = t; }); return o.call(URL, b); }; __btn("Settings")`);
+  await A.until(`!!document.querySelector("dialog[open] input[type=password]")`, "settings");
+  await A.ev(`__fill("[aria-label='Backup password']", "long password"); __fill("[aria-label='Backup password again']", "long password"); __btn("Download key backup")`);
+  await A.until(`(window.__backup ?? "").startsWith("-----BEGIN AGE ENCRYPTED FILE-----")`, "backup made", 30000).catch(async (e) => { throw new Error(e.message + "\nTOASTS: " + await A.ev(`document.getElementById("toasts").innerText`)); });
+  const backup = await A.ev(`window.__backup`);
+  await A.ev(`__btn("Close")`);
+  const C = await tab("alice's new device", false);
+  await C.size(1280, 800);
+  await C.go(URL0);
+  await C.ev(`__btn("All vaults")`).catch(() => {});
+  await C.until(`!!document.querySelector("#view form input")`, "new device home");
+  await C.ev(`__fill("#view form input", "Team (new device)"); document.querySelector("#view form").requestSubmit(); true`);
+  await C.until(`document.body.innerText.includes("Two steps")`, "new device setup");
+  await C.ev(`__fill("details.more input", "alicenew")`);
+  await C.until(`document.body.innerText.includes("Two steps")`, "new device setup again");
+  await C.ev(`__btn("Join a friend's vault"); [...document.querySelectorAll("details.more")].find((d) => d.innerText.includes("Restore keys")).open = true; __fill("[aria-label='Key backup']", ${JSON.stringify(backup)}); __fill("[aria-label='Backup password']", "wrong password"); __btn("Restore")`);
+  await C.until(`document.body.innerText.includes("Wrong password")`, "wrong password refused", 30000);
+  await C.ev(`__fill("[aria-label='Backup password']", "long password"); __btn("Restore")`);
+  await C.until(`document.querySelector(".panel textarea").value.startsWith("tgsync")`, "the invite filled in", 30000);
+  await C.shot("08b-restored");
+  await C.ev(`__btn("Join")`);
+  await C.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "in at once, with the notes", 30000);
+  await C.ev(`__btn("Members")`);
+  await C.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && l.innerText.includes("Owner"))`, "an owner, as before", 30000);
+  await C.ev(`__btn("Close")`);
+
   step("history");
   await A.ev(`__btn("History")`);
   await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Go back here")`, "history rows");

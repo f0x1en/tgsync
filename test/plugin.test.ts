@@ -298,6 +298,34 @@ test("owners make admins and owners; an admin cannot touch the owner", async () 
   });
 });
 
+test("my second device is let in as an owner; a key backup brings a lost device back with its rights", async () => {
+  await both(async (a) => {
+    const P = join(tmp, "alice-phone"), N = join(tmp, "alice-new"), O = join(tmp, "other");
+    for (const d of [P, N, O]) mkdirSync(d, { recursive: true });
+    const phone = await start(P, { account: "alicephone" }), lost = await start(N, { account: "alicenew" }), other = await start(O, { account: "bob" });
+    try {
+      const w = await phone.setup.join(await a.setup.invite());
+      const ask = (await requests(a)).find((r) => r.code === w.code);
+      await a.setup.accept(ask, true);
+      await phone.sync(false);
+      assert.equal(phone.state, "synced", phone.lastError);
+      assert.ok((await phone.setup.members()).owner, "the second device is an owner at once");
+
+      const text = await a.setup.keyBackup("long password");
+      await assert.rejects(a.setup.restoreKeys(text, "long password"), /already set up/);
+      await assert.rejects(other.setup.restoreKeys(text, "long password"), /already uses other keys/);
+      await assert.rejects(lost.setup.restoreKeys(text, "wrong password"), /Wrong password/);
+      const vaults = await lost.setup.restoreKeys(text, "long password");
+      assert.deepEqual(vaults.map((v: any) => v.name), ["alice"]);
+      assert.equal(await lost.setup.join(vaults[0].code), null, "in at once: no one has to let it in");
+      const t = await lost.setup.members();
+      assert.ok(t.owner, "with the old device's rights");
+      assert.equal(t.members.find((m: any) => m.you).id, (await a.setup.members()).members.find((m: any) => m.you).id, "as the same member");
+      assert.ok(existsSync(join(N, "welcome.md")), "the files came down");
+    } finally { await phone.onunload(); await lost.onunload(); await other.onunload(); }
+  });
+});
+
 // ---------------------------------------------------------------------------------- phones
 /** Obsidian's DataAdapter as the phone app behaves: full vault paths in list(), stat() null when
  *  missing, rename() refuses to replace a file. On a real folder, so the test can look at it. */

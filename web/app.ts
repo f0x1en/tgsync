@@ -422,7 +422,7 @@ class App {
     const panels = {
       join: h("div", { class: "panel" },
         h("p", { class: "hint" }, "A member sends you an invite. Paste it and ask to join; one of the vault's admins then lets you in."),
-        invite, loginFirst,
+        invite, this.restoreBox(invite), loginFirst,
         go("Join", async () => {
           const w = await this.setup.join(invite.value);
           await this.render();
@@ -466,6 +466,27 @@ class App {
           h("div", { class: "seg", role: "tablist" }, ...tabs),
           holder)),
     ));
+  }
+
+  /** "Restore keys from a backup": the old device's keys come here, and `invite` gets its vault's invite
+   *  line, so Join reconnects at once with the old rights. */
+  private restoreBox(invite: HTMLTextAreaElement): HTMLElement {
+    const text = h("textarea", { rows: 3, placeholder: "-----BEGIN AGE ENCRYPTED FILE-----", spellcheck: false, "aria-label": "Key backup" });
+    const file = h("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Key backup file", onchange: async () => {
+      const f = file.files?.[0];
+      if (f) text.value = await f.text();
+    } });
+    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Its password", "aria-label": "Backup password" });
+    return h("details", { class: "more" }, h("summary", {}, "Restore keys from a backup"),
+      h("p", { class: "hint" }, "Your old device is lost? Its key backup brings it back here. Stop using the old device if you still have it."),
+      file, text, pw,
+      h("div", { class: "row end" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        const others = (await vaultNames()).filter((n) => n !== this.vault).length;
+        const vaults = await this.setup.restoreKeys(text.value, pw.value, others > 0);
+        const v = vaults.find((x) => x.name === this.vault) ?? vaults[0];
+        if (v) invite.value = v.code;
+        toast(v ? `Keys restored. ${this.setup.loggedIn() ? "Press" : "Log in, then press"} Join to reconnect ${v.name}: you are in at once.` : "Keys restored. Paste your vault's invite and press Join: you are in at once.", 15_000);
+      }) }, "Restore")));
   }
 
   /** Who is logged in to Telegram here, with Log in / Log out. `keys`: where a first login finds its API
@@ -1162,6 +1183,7 @@ class App {
           ...this.pending.map((r) => h("div", { class: "row" },
             h("span", { class: "grow", dir: "auto" }, named(r.name, r.code)),
             act("Let in", async () => { await this.setup.accept(r); toast(`${r.name || "They"} can sync now.`); }),
+            m.owner && act("My device: let in as owner", async () => { await this.setup.accept(r, true); toast(`${r.name || "Your device"} can sync now, as an owner.`); }),
             act("Refuse", async () => { this.settings.refused.push(r.recipient); this.saveSettings(); }, true))),
           ...(this.pending.length ? [h("p", { class: "hint" }, "Check the code with the person (in person or on a call) before you let them in.")] : []),
           h("h3", {}, "Invite someone"),
@@ -1302,6 +1324,20 @@ class App {
         void this.host.use((v) => v.status()).then((st) => {
           status.textContent = `Fingerprint: ${st.fingerprint}\nFiles tracked: ${st.tracked}\nNot uploaded yet: ${st.pending.length}\nMembers: ${st.members.length}${st.problems.length ? `\nProblems: ${st.problems.join("; ")}` : ""}`;
         }, (e) => { status.textContent = msg(e); });
+        const pw = h("input", { type: "password", autocomplete: "new-password", placeholder: "Password, at least 8 characters", "aria-label": "Backup password" });
+        const pw2 = h("input", { type: "password", autocomplete: "new-password", placeholder: "The same password again", "aria-label": "Backup password again" });
+        body.append(h("h3", {}, "Key backup"),
+          h("p", { class: "hint" }, "If this device is lost, the backup lets a new one take its place, with your rights in this vault: on its setup page, " +
+            "under Join, pick “Restore keys from a backup”. Keep the file and the password, for example in a password manager."),
+          h("div", { class: "row" }, pw, pw2),
+          h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            if (pw.value !== pw2.value) throw new Error("The two passwords differ.");
+            const text = await this.setup.keyBackup(pw.value);
+            const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: `tgsync-keys-${this.vault}.txt` });
+            a.click();
+            pw.value = pw2.value = "";
+            toast("Key backup downloaded. Keep it off this device.");
+          }) }, "Download key backup"));
         body.append(h("h3", {}, "Telegram account"), this.accountBody(),
           h("details", { class: "more" }, h("summary", {}, "Sync details, for troubleshooting"), status),
           h("h3", {}, "Leave this vault"),
