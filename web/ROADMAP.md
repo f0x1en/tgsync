@@ -73,3 +73,23 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
       private storage and offline mode (both need https or localhost).
       Done on `web`: README opens with the demo link, four web screenshots and "Use it in your browser"; the
       plugin part follows. Homepage and description set. GitHub shows `main`'s README: it needs `web` merged.
+
+## Loop 3 (2026-12-06): trust and safety, from the user's answers. Covers the plugin, the core and web.
+
+Same rule as loop 2. Order: what can lose someone's notes first.
+
+- [ ] 14. Keys survive a lost device: export a device's keys (owners and admins included, with their rights) and
+      import them on another device, in the plugin and on web. Also "add this device" from one that has access.
+- [ ] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
+      is needed, wrong API key, flood wait, storage full, browser storage cleared, offline) gets one plain message
+      that says what happened and what to do. Start with "cannot reach Telegram". List each case in the commit.
+- [ ] 16. Read-only members: the owner or an admin decides per member whether they can write; read-only members
+      sync down and cannot change anything (enforced by the core, not only hidden in the UI).
+- [ ] 17. Moving or renaming a note rewrites the [[links]] to it (web; the plugin gets this from Obsidian).
+- [ ] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
+      flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
+      flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.
+- [ ] 19. Persian and English mixed in one note: typing, cursor movement, selection, lists and checkboxes on
+      desktop and phone (e2e where it can, a real phone for the rest).
+- [ ] 20. Real phone check (Android over adb): keyboard does not hide the text, install as an app, sync.
+Later, to discuss first: a Telegram bot as a second backend (maybe no account needed).
