@@ -1,8 +1,8 @@
-# tgsync protocol, versions 1 and 2
+# tgsync protocol, versions 1 to 3
 
 What two tgsync programs must agree on to share a vault. Sections 1-10 are version 1 (the original
 Python CLI wrote it). Sections 11-13 add version 2: admins, signed records, notes merged
-with Loro; the Rust core (`core/`) is its reference and also reads and writes version 1 vaults
+with Loro; section 11 also has descriptor version 3 (viewers, who read only); the Rust core (`core/`) is its reference and also reads and writes version 1 vaults
 (section 14). `spec/vectors.json` holds fixed examples; the TypeScript and Rust code
 test against them. `spec/vectors_v2.json` is a fixed v2 log with the state each
 person must reach from it (regenerate with `cargo run -p tgsync-sim --bin make_vectors_v2`).
@@ -259,7 +259,27 @@ members.
   rotates the key; plain admins: plain members or themselves only); owners only: **give admin**,
   **take admin** (also takes owner; anyone may take their own), **give owner** (also makes admin),
   **take owner** (they stay admin). Refused when it would leave no admin or no owner.
-- Records are unchanged: any member writes files.
+- Records are unchanged: any member writes files (but see viewers below).
+
+**Viewers (descriptor `v: 3`).** Every descriptor a client builds is `v: 3`: a `v: 2` descriptor plus
+`viewers`, a sorted list of signer public keys of members who may read but not write. Rules, on top of
+the `v: 2` ones:
+- each viewer belongs to a member in the roster, and no viewer is an admin ("a viewer cannot be an admin");
+- a plain admin may change `viewers` freely (switch members between editor and viewer); everything else
+  stays as for `v: 2` (owners and admins unchanged, or the admin drops themselves);
+- after a vault's first `v: 3` descriptor, `v: 2` (and `v: 1`) descriptors for it are rejected
+  ("descriptor made by an old tgsync in a vault that has viewers").
+
+So each member has one **role**: owner (in `owners`), admin (in `admins`, not `owners`), viewer (in
+`viewers`) or editor (none of these). Operations: let someone in with a role in one descriptor (only an
+owner may let someone in as owner or admin), and **set role**: owners any role for anyone (the last
+owner is refused); a plain admin switches editors and viewers, and may take a lower role themselves.
+
+A descriptor whose `v` a client does not know (above 3) stops its sync there: nothing after it is read,
+and the client says "This vault uses a newer tgsync. Update tgsync" instead of skipping it. (Clients
+before `v: 3` do skip a `v: 3` descriptor, as "unsupported descriptor version", and keep syncing with
+the roster they had: they do not see people let in later, and they apply viewers' records. Everyone
+must update; newer clients still read the records older clients write.)
 
 ## 12. Signed records and membership history (vaults with admins; Rust core only)
 
@@ -286,6 +306,8 @@ epoch key), so every client builds the same history.
 - if that entry is `v: 1` (no admins): no check (section 9 as before);
 - unsigned record: skip it (problem "unsigned record in a vault that has admins");
 - no member has both id == `author` and signer == `signer`: skip (problem "record not signed by a member");
+- `signer` is in that entry's `viewers` (section 11, `v: 3`): skip, but count its `seq` (problem "written
+  by a viewer (read-only member): skipped"). A viewer's own client does not write records.
 - sealed with an epoch below the entry's epoch: skip, but count its `seq` (problem "record sealed with a
   key that was already replaced"). If we are its author, upload its entries again with the next push:
   same content (read from the old record, which we can still open) and same `base`. Nothing is lost.

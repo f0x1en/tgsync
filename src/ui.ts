@@ -214,7 +214,7 @@ export class AcceptModal extends Modal {
     const r = this.req, who = named(r.name, r.code);
     this.titleEl.setText(r.fromMe ? "Your device asks to join this vault" : `${who} asks to join this vault`);
     this.contentEl.createEl("p", { text: r.fromMe
-      ? `${who} asked from your own Telegram account: likely your other phone or computer. Its tgsync shows the code ${r.code}; check that it matches.`
+      ? `${r.name || "It"} asked from your own Telegram account: likely your other phone or computer. Its tgsync shows the code ${r.code}; check that it matches.`
       : "They used an invite to this vault. Let them in only if you know who this is. " +
         `Their tgsync shows them the code ${r.code}; if two people have the same name, ask which code they see.` });
     let role = firstRole(r);

@@ -87,8 +87,14 @@ Same rule as loop 2. Order: what can lose someone's notes first.
 - [ ] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
       is needed, wrong API key, flood wait, storage full, browser storage cleared, offline) gets one plain message
       that says what happened and what to do. Start with "cannot reach Telegram". List each case in the commit.
-- [ ] 16. Read-only members: the owner or an admin decides per member whether they can write; read-only members
-      sync down and cannot change anything (enforced by the core, not only hidden in the UI).
+- [x] 16. Roles: one per member, picked from a dropdown (Owner, Admin, Editor, Viewer), also when letting someone in
+      (default Editor). Viewers sync down and cannot change anything: every client skips their records (the core,
+      descriptor v3). A join request from your own Telegram account shows as "Your device", with your role picked.
+      Older tgsync must update: a newer descriptor stops the sync with "Update tgsync".
+      Done (2026-12-07): replaces the "let in as owner" button and the Make/Remove admin and owner buttons. Checked:
+      core tests, plugin and web tests, e2e (viewer banner and read-only editor), real Telegram (`npm run -s live`:
+      viewer's change stays local, then syncs as editor; a request from the owner's own account is marked).
+      Real Obsidian 1.15 (over CDP): "Your device asks to join" with Owner picked, let in as Editor, then Viewer from the Members dropdown.
 - [ ] 17. Moving or renaming a note rewrites the [[links]] to it (web; the plugin gets this from Obsidian).
 - [ ] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
       flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of

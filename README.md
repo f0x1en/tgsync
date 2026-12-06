@@ -74,8 +74,13 @@ Starting (you, the owner):
 4. **Copy invite** and send it to a friend (or to yourself, for your phone or another computer).
 
 Joining (the new device): **Join a vault** → paste the invite → **Join** → phone number → code.
-No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"* →
-**Let in**. The new device's vault fills up by itself.
+No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
+a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
+Telegram account shows as *"Your device"*, with your role picked.
+
+Roles (Settings → tgsync → Members, one dropdown per person): **Owner** can do everything; **Admin**
+lets people in, removes editors and viewers, switches them between the two; **Editor** reads and
+changes notes; **Viewer** only reads (their changes stay on their device; everyone's tgsync skips them).
 
 The code next to a name tells two Sams apart: ask your friend which code they see.
 
@@ -125,7 +130,8 @@ npm run web-e2e      # two people in headless Firefox (demo mode): screenshots i
 * Telegram (and anyone in the group without a key) cannot read or forge content. A malicious or
   compromised **member** has the vault key and can read everything and write anything until removed;
   records are signed, so the history shows who wrote what.
-* Only admins can add or remove members (descriptors are signed; PROTOCOL.md section 11). In vaults
+* Only admins can add or remove members, and viewers cannot write: every tgsync skips their changes
+  (descriptors and records are signed; PROTOCOL.md sections 11 and 12). In vaults
   made by older versions (v1) any member can, as before. Anyone who can post in the group can still
   post junk; it is skipped and reported.
 * Telegram can delete or withhold messages. Dropped messages in an author's sequence are reported;
