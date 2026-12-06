@@ -663,7 +663,7 @@ class App {
   private welcome(): void {
     $("view").replaceChildren(h("div", { class: "page" },
       h("h1", { dir: "auto" }, this.vault ?? ""),
-      h("p", { class: "hint" }, allPaths.length ? `${allPaths.length} files. Open one from the list, or start a new note.` : "The vault is empty. Write the first note, or bring in notes you already have."),
+      h("p", { class: "hint" }, allPaths.length ? `${allPaths.length} ${allPaths.length === 1 ? "file" : "files"}. Open one from the list, or start a new note.` : "The vault is empty. Write the first note, or bring in notes you already have."),
       h("div", { class: "tools-line" },
         h("button", { onclick: () => void this.newNote() }, "New note"),
         !allPaths.length && h("button", { class: "quiet", onclick: () => this.pickFiles(true) }, "Import a folder"),

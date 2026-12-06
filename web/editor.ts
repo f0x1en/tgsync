@@ -365,7 +365,7 @@ export function replaceText(view: EditorView, text: string): void {
   let a = 0, b = 0; // change only the middle that differs, so the undo history of the rest still fits
   while (a < old.length && a < text.length && old[a] === text[a]) a++;
   while (b < old.length - a && b < text.length - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
-  const { from, to } = view.state.selection.main;
-  view.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) }, selection: { anchor: Math.min(from, text.length), head: Math.min(to, text.length) },
+  // no selection given: CodeMirror moves the cursor with the text around it (a change above it shifts it)
+  view.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) },
     annotations: Transaction.addToHistory.of(false) }); // a sync, not typing: Ctrl+Z must not take a friend's change out
 }
