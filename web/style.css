@@ -90,7 +90,7 @@ button:where(:not(.file):has(> svg.ic)), .menu > summary:where(:has(> svg.ic)) {
 button.small { font-size: .85rem; padding: .25rem .6rem; }
 button.quiet.danger-text { color: var(--danger); }
 .pill { display: inline-block; margin-inline-start: .4rem; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 99px; font-size: .75rem; font-weight: 600; color: var(--muted); vertical-align: .1em; }
-.who .hint { margin-inline-start: .5rem; font-size: .8rem; }
+.who .hint { margin-inline-start: .5rem; font-size: .8rem; white-space: nowrap; } /* a check code never breaks at its dash */
 dialog h3:first-child { margin-top: 0; }
 dialog details.more { margin: .8rem 0; }
 dialog details.more > summary { color: var(--ink); font-weight: 600; font-size: 1rem; }

@@ -237,6 +237,22 @@ try {
   await B.ev(`__file("Welcome.md")`);
   await B.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "bob sees the picture", 30000);
 
+  step("alice makes bob an admin, then an owner; bob sees it");
+  await A.ev(`__btn("Members")`);
+  await A.until(`!!document.querySelector("dialog[open]") && [...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Make admin")`, "members");
+  await A.ev(`__btn("Make admin")`);
+  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Make owner")`, "bob is admin", 30000);
+  await A.ev(`__btn("Make owner")`);
+  await A.until(`document.querySelectorAll("dialog[open]").length === 2`, "confirm box");
+  await A.ev(`__btn("Make owner")`);
+  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Remove owner")`, "bob is owner", 30000);
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Sync now")`);
+  await B.synced("bob synced");
+  await B.ev(`__btn("Members")`);
+  await B.until(`[...document.querySelectorAll("dialog[open] .pill")].filter((p) => p.textContent === "Owner").length === 2 && [...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Stop being owner")`, "bob sees two owners, himself one", 30000);
+  await B.ev(`__btn("Close")`);
+
   step("both edit one note at once; both edits survive");
   await A.ev(`__file("Ideas.md")`); await A.until(`!!document.querySelector(".seg")`, "alice open");
   await A.ev(`__btn("Edit")`); await A.until(`!!document.querySelector(".editor")`, "alice editor");

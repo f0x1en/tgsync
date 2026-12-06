@@ -1141,11 +1141,22 @@ class App {
             h("span", { class: "grow who" }, h("strong", { dir: "auto" }, p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "")),
               h("span", { class: "hint", title: "Their check code" }, /\(([0-9a-f]{4}-[0-9a-f]{4})\)$/.exec(p.name)?.[1] ?? ""),
               p.you ? h("span", { class: "pill" }, "You") : null, p.owner ? h("span", { class: "pill" }, "Owner") : p.admin ? h("span", { class: "pill" }, "Admin") : null),
-            m.admin && !p.you && act("Remove", async () => {
+            // as in the plugin (src/ui.ts): owners make admins and owners; an admin cannot touch another admin
+            m.owner && !p.you && !p.admin && act("Make admin", async () => { await this.setup.giveAdmin(p.id); toast(`${p.name} is now an admin.`); }),
+            m.owner && !p.you && p.admin && !p.owner && act("Make owner", async () => {
+              if (await confirmBox("Make owner", `Make ${p.name} an owner? They can then make and remove admins and owners, you included.`, "Make owner")) {
+                await this.setup.giveOwner(p.id); toast(`${p.name} is now an owner.`);
+              }
+            }),
+            m.owner && !p.you && p.owner && act("Remove owner", async () => { await this.setup.takeOwner(p.id); toast(`${p.name} is an admin now, not an owner.`); }),
+            m.owner && !p.you && p.admin && !p.owner && act("Remove admin", async () => { await this.setup.takeAdmin(p.id); toast(`${p.name} is a plain member now.`); }),
+            p.you && p.owner && m.members.filter((x) => x.owner).length > 1 && act("Stop being owner", () => this.setup.takeOwner(p.id)),
+            p.you && p.admin && !p.owner && act("Stop being admin", async () => {
+              if (await confirmBox("Stop being admin", "You can no longer let people in or remove them. An owner can make you one again.", "Stop")) await this.setup.dropAdmin();
+            }),
+            !p.you && (m.owner || (m.admin && !p.admin)) && act("Remove", async () => {
               if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new.`, "Remove", true)) await this.setup.remove(p.id);
             }, true),
-            m.admin && !p.you && !p.admin && act("Make admin", () => this.setup.giveAdmin(p.id)),
-            m.owner && !p.you && p.admin && !p.owner && act("Take admin", () => this.setup.takeAdmin(p.id)),
           ))),
           ...(this.pending.length ? [h("h3", {}, "Asking to join")] : []),
           ...this.pending.map((r) => h("div", { class: "row" },
