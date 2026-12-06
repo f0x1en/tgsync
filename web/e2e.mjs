@@ -339,6 +339,8 @@ try {
   await C.until(`document.body.innerText.includes("Wrong password")`, "wrong password refused", 30000);
   await C.ev(`__fill("[aria-label='Backup password']", "long password"); __btn("Restore")`);
   await C.until(`document.querySelector(".panel textarea").value.startsWith("tgsync")`, "the invite filled in", 30000);
+  await C.ev(`__fill("details.more input", "alicenew")`); // the page is drawn again (as after logging in): the invite stays
+  await C.until(`document.querySelector(".panel textarea")?.value.startsWith("tgsync")`, "the invite kept after a redraw", 10000);
   await C.shot("08b-restored");
   await C.ev(`__btn("Join")`);
   await C.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "in at once, with the notes", 30000);

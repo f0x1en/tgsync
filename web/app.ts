@@ -256,6 +256,8 @@ class App {
   private lastJoinTry = 0;
   private blobs: string[] = [];
   private filter = "";
+  /** The invite typed or restored on the setup page (kept when the page is drawn again, as after logging in). */
+  private inviteDraft = "";
 
   async start(): Promise<void> {
     applyTheme();
@@ -320,6 +322,7 @@ class App {
 
   async openVault(name: string): Promise<void> {
     await this.closeVault();
+    this.inviteDraft = "";
     this.vault = name;
     localStorage.setItem(LAST, name);
     history.replaceState(null, "", `?${DEMO ? "demo&" : ""}vault=${encodeURIComponent(name)}`);
@@ -412,7 +415,9 @@ class App {
     }
     this.show("not set up");
     const loggedIn = this.setup.loggedIn();
-    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite here", spellcheck: false, "aria-label": "Invite" });
+    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite here", spellcheck: false, "aria-label": "Invite",
+      oninput: () => { this.inviteDraft = invite.value; } });
+    invite.value = this.inviteDraft;
     const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
     const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
     const files = await this.listFiles();
@@ -484,7 +489,7 @@ class App {
         const others = (await vaultNames()).filter((n) => n !== this.vault).length;
         const vaults = await this.setup.restoreKeys(text.value, pw.value, others > 0);
         const v = vaults.find((x) => x.name === this.vault) ?? vaults[0];
-        if (v) invite.value = v.code;
+        if (v) invite.value = this.inviteDraft = v.code;
         toast(v ? `Keys restored. ${this.setup.loggedIn() ? "Press" : "Log in, then press"} Join to reconnect ${v.name}: you are in at once.` : "Keys restored. Paste your vault's invite and press Join: you are in at once.", 15_000);
       }) }, "Restore")));
   }
