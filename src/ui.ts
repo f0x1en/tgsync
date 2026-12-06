@@ -197,7 +197,17 @@ export class HistoryModal extends Modal {
 
 /** "Someone asks to join": let in, or refuse (not asked again). Not now: it waits in the status bar. */
 export class AcceptModal extends Modal {
+  /** Requests with a window open now: one window per request. */
+  private static showing = new Set<string>();
   constructor(app: App, private plugin: TgsyncPlugin, private req: Ask) { super(app); }
+
+  open(): void {
+    if (AcceptModal.showing.has(this.req.recipient)) return;
+    AcceptModal.showing.add(this.req.recipient);
+    super.open();
+  }
+
+  onClose(): void { AcceptModal.showing.delete(this.req.recipient); }
 
   onOpen(): void {
     const who = named(this.req.name, this.req.code);
