@@ -92,6 +92,12 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       repeated flood waits; reading the group waits out a flood wait; browser storage full (web); web shows a failed
       automatic sync once as a message, not only in the status pill. Left: browser storage cleared (what the person
       sees, and that a key backup brings the vault back).
+      Done (2026-12-07, with the user): the first run is redone. The home page lists your vaults and 3 doors: Start
+      a new vault, Join with an invite, I have a key backup. Each door is its own page with Back; its one button logs
+      in if needed and then starts, joins or restores ("Log in and join"). Join fills in the name "Shared vault"
+      (invites carry no name). A key backup brings its vaults back by name, in at once with the old rights. A vault
+      shows up only when its door works; a vault never set up opens the doors with its name filled in. The restore
+      box on the old setup page is gone. e2e: the browser loses alice's vault, her backup brings it back as owner.
 - [x] 16. Roles: one per member, picked from a dropdown (Owner, Admin, Editor, Viewer), also when letting someone in
       (default Editor). Viewers sync down and cannot change anything: every client skips their records (the core,
       descriptor v3). A join request from your own Telegram account shows as "Your device", with your role picked.

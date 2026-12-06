@@ -278,19 +278,18 @@ body.no-side #view { background-color: var(--paper); }
 .cover-facts { display: flex; flex-direction: column; gap: .1rem; color: var(--rail-muted); font: .75rem/1.5 var(--mono); }
 .cover-facts time { font-size: inherit; }
 .home h2.start { margin: 0 0 .1rem; }
-.new-vault { display: flex; gap: .5rem; }
-.new-vault input { flex: 1; }
+/* the 3 doors: start, join, key backup */
+.doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .8rem; margin-top: .8rem; }
+.door { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; text-align: start; padding: 1rem 1.1rem;
+  background: var(--sheet); color: var(--ink); border-color: var(--line); font-weight: 400; }
+.door:hover { background: var(--hover); filter: none; }
+.door-title { font-weight: 700; font-size: 1.05rem; }
+.door-text { color: var(--muted); font-size: .9rem; }
 .note { background: var(--sheet); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 6px; padding: .7rem 1rem; margin: 0 0 1.5rem; }
 
-/* ---------------------------------------------------------------- setup: two steps */
-.steps { counter-reset: step; display: flex; flex-direction: column; gap: 2rem; margin-top: 2rem; }
-.step { counter-increment: step; display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); column-gap: .9rem; }
-.step::before { content: counter(step); grid-row: 1 / span 9; width: 2.2rem; height: 2.2rem; border-radius: 50%; display: grid; place-items: center; font: 500 1rem var(--mono); border: 2px solid var(--line); color: var(--muted); }
-.step.done::before { content: "✓"; background: var(--ok); border-color: var(--ok); color: #fff; }
-.step.now::before { border-color: var(--accent); color: var(--accent); }
-.step > * { grid-column: 2; }
-.step h2 { margin: .3rem 0 .2rem; }
-.step .seg { margin: .6rem 0 1rem; justify-self: start; }
+/* ---------------------------------------------------------------- a door's page */
+.door-page .back { margin-bottom: 1rem; }
+.door-page label { display: flex; flex-direction: column; gap: .3rem; }
 .panel { display: flex; flex-direction: column; gap: .6rem; }
 .panel .row.end { margin-top: .2rem; }
 .tools-line { display: flex; gap: .4rem; flex-wrap: wrap; }

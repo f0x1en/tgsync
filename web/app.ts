@@ -8,6 +8,7 @@ import { applyPatch, createPatch } from "diff";
 import { unzipSync, zipSync } from "fflate";
 import { VaultHost } from "../host/src/node/host.ts";
 import { connect, saveCreds, type LoginPrompts } from "../host/src/node/telegram.ts";
+import { readBackup, restoreBackup } from "../host/src/node/backup.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../host/src/platform.ts";
@@ -231,6 +232,7 @@ function applyTheme(): void {
 }
 
 type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error" | "busy";
+type Door = "host" | "join" | "backup";
 
 // ------------------------------------------------------------------ the app
 class App {
@@ -263,8 +265,6 @@ class App {
   private lastJoinTry = 0;
   private blobs: string[] = [];
   private filter = "";
-  /** The invite typed or restored on the setup page (kept when the page is drawn again, as after logging in). */
-  private inviteDraft = "";
 
   async start(): Promise<void> {
     applyTheme();
@@ -285,8 +285,10 @@ class App {
     else await this.home();
   }
 
-  // ---------------------------------------------------------------- vaults in this browser
-  async home(): Promise<void> {
+  // ---------------------------------------------------------------- vaults in this browser, and the 3 doors
+  /** The vaults in this browser and the 3 doors (start, join, key backup); with `door`, that door's page.
+   *  `name`: a vault here that was never set up, filled in on the door pages. */
+  async home(door: Door | null = null, name = ""): Promise<void> {
     await this.closeVault();
     document.title = "tgsync web";
     $("vault-name").textContent = "tgsync web";
@@ -296,28 +298,154 @@ class App {
     $("side").replaceChildren();
     document.body.classList.add("no-side");
     this.drawer(false);
+    if (door) { await this.doorPage(door, name); return; }
     const names = await vaultNames();
-    const input = h("input", { placeholder: names.length ? "Name of a new vault" : "for example Team notes", maxlength: 60, dir: "auto", "aria-label": "Vault name" });
-    const make = async () => {
-      const n = input.value.trim();
-      if (!n) { input.focus(); return; }
-      if (!/^[^/\\:*?"<>|.][^/\\:*?"<>|]{0,59}$/.test(n)) { toast("Use a name without / \\ : * ? \" < > | and not starting with a dot."); return; }
-      await this.openVault(n);
-    };
+    const open = (d: Door, title: string, text: string) => h("button", { class: "door", onclick: () => void this.home(d, name) },
+      h("span", { class: "door-title" }, title), h("span", { class: "door-text" }, text));
     $("view").replaceChildren(h("div", { class: "page home" },
       h("h1", {}, names.length ? "Your vaults" : "Notes you share through Telegram"),
       h("p", { class: "lead" }, "A vault is a folder of notes. It lives in this browser and syncs, end-to-end encrypted, through a private Telegram group with your friends."),
-      DEMO ? h("p", { class: "note" }, "Demo mode: groups live in this browser, not on Telegram. To play a second person, open a second tab and pick “Use another account” on the vault's setup page.") : null,
+      DEMO ? h("p", { class: "note" }, "Demo mode: groups live in this browser, not on Telegram. To play a second person, open a second tab, pick a door and open “Use another account”.") : null,
       names.length ? h("ul", { class: "vaults" }, ...names.map((n) => {
         const seen = JSON.parse(localStorage.getItem(`tgsync-web/seen/${n}`) ?? "null") as { files: number; at: number } | null;
         return h("li", {}, h("button", { class: "cover", onclick: () => this.openVault(n) }, h("span", { class: "cover-name", dir: "auto" }, n),
           h("span", { class: "cover-facts" }, seen ? `${seen.files} ${seen.files === 1 ? "file" : "files"}` : "Not synced yet", seen ? h("span", {}, "synced ", time(seen.at)) : null)));
       })) : null,
-      h("h2", { class: "start" }, names.length ? "Another vault" : "Start here"),
-      h("p", { class: "hint" }, "Name a vault, then start it or join a friend's with their invite."),
-      h("form", { class: "new-vault", onsubmit: (e: Event) => { e.preventDefault(); void make(); } }, input, h("button", { type: "submit" }, "Make vault")),
+      h("h2", { class: "start" }, name ? `Set up ${name}` : names.length ? "Another vault" : "Start here"),
+      h("div", { class: "doors" },
+        open("host", "Start a new vault", "You own it: it gets a private Telegram group, and you decide who joins."),
+        open("join", "Join with an invite", "A member sent you an invite."),
+        open("backup", "I have a key backup", "This browser lost your vaults, or this is a new device: the backup brings them back.")),
     ));
-    if (!names.length) input.focus();
+  }
+
+  /** One door's page: what it needs, then one button that logs in (if needed) and starts, joins or restores. */
+  private async doorPage(door: Door, preset: string): Promise<void> {
+    const names = await vaultNames();
+    let account = "";
+    // who would log in, before any vault is made (no folder: nothing to read)
+    const probe = () => new VaultSetup("", { cfg: () => null } as unknown as VaultHost, () => account);
+    const free = (base: string) => { for (let i = 1; ; i++) { const n = i === 1 ? base : `${base} ${i}`; if (!names.includes(n)) return n; } };
+    const nameIn = h("input", { value: preset || (door === "join" ? free("Shared vault") : ""), placeholder: "for example Team notes", maxlength: 60, dir: "auto", "aria-label": "Vault name" });
+    const checkName = () => {
+      const n = nameIn.value.trim();
+      if (!n) { nameIn.focus(); throw new Error("Give the vault a name."); }
+      if (!/^[^/\\:*?"<>|.][^/\\:*?"<>|]{0,59}$/.test(n)) throw new Error("Use a name without / \\ : * ? \" < > | and not starting with a dot.");
+      if (n !== preset && names.includes(n)) throw new Error(`A vault named ${n} is already in this browser. Pick another name.`);
+      return n;
+    };
+    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite here", spellcheck: false, "aria-label": "Invite" });
+    const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
+    const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
+    const picked: File[] = [];
+    const pickNote = h("span", { class: "hint" }, "Optional: an Obsidian vault, say. You can also bring notes in later.");
+    const pick = h("button", { class: "quiet", onclick: () => {
+      const i = h("input", { type: "file", multiple: true });
+      i.webkitdirectory = true;
+      i.addEventListener("change", () => { picked.splice(0, picked.length, ...(i.files ?? [])); pickNote.textContent = `${picked.length} files picked: the vault's first upload.`; });
+      i.click();
+    } }, "Import a folder");
+    const backup = h("textarea", { rows: 3, placeholder: "-----BEGIN AGE ENCRYPTED FILE-----", spellcheck: false, "aria-label": "Key backup" });
+    const backupFile = h("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Key backup file", onchange: async () => {
+      const f = backupFile.files?.[0];
+      if (f) backup.value = await f.text();
+    } });
+    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Its password", "aria-label": "Backup password" });
+    const keyBox = h("div", {});
+    const login = h("div", { class: "row" });
+    const verb = { host: "start", join: "join", backup: "restore" }[door];
+    const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.doorAction(door, {
+      account, checkName, invite: invite.value, apiId: apiId.value, apiHash: apiHash.value, picked, backup: backup.value, password: pw.value, hereAlready: names.length > 0,
+    })) });
+    const draw = () => { // the parts that depend on the account: logged in? an API key needed?
+      const s = probe(), inNow = s.loggedIn();
+      go.textContent = inNow ? verb[0].toUpperCase() + verb.slice(1) : `Log in and ${verb}`;
+      keyBox.replaceChildren(...(door === "host" && !DEMO && s.needsApiKey() ? [
+        h("label", {}, "Your Telegram API key", h("div", { class: "row" }, apiId, apiHash)),
+        h("p", { class: "hint" }, "Needed once in this browser. Get it at my.telegram.org: API development tools, create an app (any name).")] : []));
+      login.replaceChildren(...(DEMO || !inNow ? [] : [
+        h("span", { class: "grow hint", dir: "auto" }, `Logged in as ${localStorage.getItem(meKey(s.profile())) ?? "your Telegram account"}`),
+        h("button", { class: "quiet", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          if (!(await confirmBox("Log out", "Log out of Telegram in this browser? Syncing stops until you log in again.", "Log out"))) return;
+          await this.logOut(s.profile());
+          draw();
+        }) }, "Log out")]));
+    };
+    const other = h("details", { class: "more" }, h("summary", {}, "Use another account"),
+      h("label", {}, "Account name. Each name keeps its own Telegram login in this browser; empty is the usual one.",
+        h("input", { placeholder: "for example work", onchange: (e: Event) => { account = (e.target as HTMLInputElement).value.trim(); draw(); } })));
+    draw();
+    const nameField = h("label", {}, "Name in this browser", nameIn);
+    const page = {
+      host: ["Start a new vault", "You become its owner: it gets its own private Telegram group, and you decide who joins.",
+        [nameField, keyBox, h("div", { class: "tools-line" }, pick, pickNote)]],
+      join: ["Join with an invite", "Paste the invite a member sent you. One of the vault's admins then lets you in.",
+        [h("label", {}, "Invite", invite), nameField]],
+      backup: ["I have a key backup", "Your vaults come back by name, with your old rights: no one has to let you in. Stop using the old device if you still have it.",
+        [h("label", {}, "Key backup (the file, or its text)", backupFile, backup), h("label", {}, "Its password", pw)]],
+    } as const;
+    const [title, intro, fields] = page[door];
+    $("view").replaceChildren(h("div", { class: "page door-page" },
+      h("button", { class: "quiet back", onclick: () => void this.home(null, preset) }, "Back"),
+      h("h1", {}, title),
+      h("p", { class: "hint" }, intro),
+      h("div", { class: "panel" }, ...fields, login, h("div", { class: "row end" }, go), other)));
+    (door === "backup" ? backupFile : door === "join" ? invite : nameIn).focus();
+  }
+
+  /** A door's button: log in if needed, then start, join or restore. The vault appears only if it works. */
+  private async doorAction(door: Door, d: { account: string; checkName: () => string; invite: string; apiId: string; apiHash: string;
+    picked: File[]; backup: string; password: string; hereAlready: boolean }): Promise<void> {
+    const logIn = async (invite = "") => { if (!this.setup.loggedIn()) await this.logIn({ invite, apiId: d.apiId, apiHash: d.apiHash }); };
+    if (door === "host") {
+      await this.enter(d.checkName(), d.account, async () => {
+        await logIn();
+        await this.setup.create();
+        if (d.picked.length) await this.importFiles(d.picked, true);
+      });
+      toast("Vault started. Invite people from Members.");
+      return;
+    }
+    if (door === "join") {
+      const code = d.invite.trim();
+      if (!code) throw new Error("Paste the invite your friend sent you.");
+      try { decodeInvite(code); } catch { throw new Error("That is not a whole tgsync invite. Copy all of it from the message, and paste it again."); }
+      await this.enter(d.checkName(), d.account, async () => { await logIn(code); await this.setup.join(code); });
+      return;
+    }
+    const b = await readBackup(d.backup, d.password);
+    const set = new Set<string>();
+    for (const n of await vaultNames()) if (await new VaultHost(n).load()) set.add(n);
+    const todo = b.vaults.filter((v) => !set.has(v.name)), skipped = b.vaults.filter((v) => set.has(v.name)).map((v) => v.name);
+    await restoreBackup(new VaultSetup("", { cfg: () => null } as unknown as VaultHost, () => d.account).profile(), b, d.hereAlready);
+    if (!todo.length) {
+      toast(skipped.length ? `Keys restored. ${skipped.join(", ")} is already here and syncing.` : "Keys restored. Join your vault with its invite: you are in at once.", 15_000);
+      if (!skipped.length) await this.home("join");
+      return;
+    }
+    for (const [i, v] of todo.entries()) await this.enter(v.name, d.account, async () => { if (i === 0) await logIn(v.code); await this.setup.join(v.code); });
+    if (todo.length > 1) await this.openVault(todo[0].name);
+    toast(`Keys restored. ${todo.map((v) => v.name).join(", ")} is back.${skipped.length ? ` ${skipped.join(", ")} was already here: left as it is.` : ""}`, 15_000);
+  }
+
+  /** Run a door's action in vault `name` (made for it if new). If it fails before the vault is set up, a vault
+   *  made for it goes again; if it works, the vault opens and syncs. */
+  private async enter(name: string, account: string, fn: () => Promise<unknown>): Promise<void> {
+    const fresh = !(await vaultNames()).includes(name);
+    this.vault = name;
+    this.settings = { ...loadSettings(name), account };
+    this.host = new VaultHost(name);
+    await this.host.load();
+    this.setup = new VaultSetup(name, this.host, () => this.settings.account);
+    try { await fn(); } catch (e) {
+      const keep = !fresh || !!this.host.cfg() || this.setup.isWaiting();
+      await this.closeVault();
+      if (!keep) await (await (await navigator.storage.getDirectory()).getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true }).catch(() => {});
+      throw e;
+    }
+    this.saveSettings();
+    await this.openVault(name);
+    if (this.host?.cfg()) await this.sync(true);
   }
 
   /** Phones: the files and the vault menu slide over the page. */
@@ -329,7 +457,6 @@ class App {
 
   async openVault(name: string): Promise<void> {
     await this.closeVault();
-    this.inviteDraft = "";
     this.vault = name;
     localStorage.setItem(LAST, name);
     history.replaceState(null, "", `?${DEMO ? "demo&" : ""}vault=${encodeURIComponent(name)}`);
@@ -339,6 +466,7 @@ class App {
     this.host.onNews(() => this.autoSync());
     this.host.progress = (verb, done, total) => { if (total >= 20) progress(`${verb} ${done} / ${total} files`); };
     this.setup = new VaultSetup(name, this.host, () => this.settings.account);
+    if (!this.host.cfg() && !this.setup.isWaiting()) { await this.home(null, name); return; } // never set up: the doors, its name filled in
     $("vault-name").textContent = name;
     document.title = `${name} · tgsync web`;
     await this.render();
@@ -420,85 +548,7 @@ class App {
       ));
       return;
     }
-    this.show("not set up");
-    const loggedIn = this.setup.loggedIn();
-    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite here", spellcheck: false, "aria-label": "Invite",
-      oninput: () => { this.inviteDraft = invite.value; } });
-    invite.value = this.inviteDraft;
-    const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
-    const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
-    const files = await this.listFiles();
-    const loginFirst = loggedIn ? null : h("p", { class: "hint" }, "Log in to Telegram first (step 1).");
-    const go = (text: string, fn: () => Promise<void>) => h("div", { class: "row end" },
-      h("button", { disabled: !loggedIn, onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, fn) }, text));
-    const panels = {
-      join: h("div", { class: "panel" },
-        h("p", { class: "hint" }, "A member sends you an invite. Paste it and ask to join; one of the vault's admins then lets you in."),
-        invite, this.restoreBox(invite), loginFirst,
-        go("Join", async () => {
-          const w = await this.setup.join(invite.value);
-          await this.render();
-          if (!w) await this.sync(true);
-        })),
-      host: h("div", { class: "panel" },
-        h("p", { class: "hint" }, "You become the vault's owner: it gets its own private Telegram group, and you decide who joins."),
-        !DEMO && this.setup.needsApiKey() ? h("div", {},
-          h("label", {}, "Your Telegram API key", h("div", { class: "row" }, apiId, apiHash)),
-          h("p", { class: "hint" }, "Needed once in this browser, before you log in. Get it at my.telegram.org: API development tools, create an app (any name).")) : null,
-        h("p", { class: "hint" }, files.length ? `${files.length} files in this vault will be uploaded.` : "The vault is empty. Bring in notes now, or later from the files menu."),
-        h("div", { class: "tools-line" },
-          h("button", { class: "quiet", onclick: () => this.pickFiles(true) }, "Import a folder"),
-          h("button", { class: "quiet", onclick: () => this.pickFiles(false) }, "Import files")),
-        loginFirst,
-        go("Start vault", async () => {
-          await this.setup.create();
-          toast("Vault started. Invite people from Members.");
-          await this.render();
-          await this.sync(true);
-        })),
-    };
-    let mode: keyof typeof panels = localStorage.getItem("tgsync-web/setup-mode") === "host" ? "host" : "join";
-    const holder = h("div", {}, panels[mode]);
-    const tabs = (["join", "host"] as const).map((m) => h("button", { role: "tab", "aria-selected": String(m === mode), class: m === mode ? "on" : "",
-      onclick: () => {
-        mode = m;
-        localStorage.setItem("tgsync-web/setup-mode", m);
-        tabs.forEach((t, i) => { const on = (["join", "host"] as const)[i] === m; t.className = on ? "on" : ""; t.setAttribute("aria-selected", String(on)); });
-        holder.replaceChildren(panels[m]);
-      } }, m === "join" ? "Join a friend's vault" : "Host a new one"));
-    $("view").replaceChildren(h("div", { class: "page" },
-      h("h1", { dir: "auto" }, this.vault ?? ""),
-      h("p", { class: "hint" }, "This vault is not syncing yet. Two steps:"),
-      h("div", { class: "steps" },
-        h("section", { class: `step ${loggedIn ? "done" : "now"}` },
-          h("h2", {}, "Log in to Telegram"),
-          this.accountBody(() => ({ invite: invite.value, apiId: apiId.value, apiHash: apiHash.value }))),
-        h("section", { class: `step${loggedIn ? " now" : ""}` },
-          h("h2", {}, "Join a vault, or host one"),
-          h("div", { class: "seg", role: "tablist" }, ...tabs),
-          holder)),
-    ));
-  }
-
-  /** "Restore keys from a backup": the old device's keys come here, and `invite` gets its vault's invite
-   *  line, so Join reconnects at once with the old rights. */
-  private restoreBox(invite: HTMLTextAreaElement): HTMLElement {
-    const text = h("textarea", { rows: 3, placeholder: "-----BEGIN AGE ENCRYPTED FILE-----", spellcheck: false, "aria-label": "Key backup" });
-    const file = h("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Key backup file", onchange: async () => {
-      const f = file.files?.[0];
-      if (f) text.value = await f.text();
-    } });
-    const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Its password", "aria-label": "Backup password" });
-    return h("details", { class: "more" }, h("summary", {}, "Restore keys from a backup"),
-      h("p", { class: "hint" }, "Your old device is lost? Its key backup brings it back here. Stop using the old device if you still have it."),
-      file, text, pw,
-      h("div", { class: "row end" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-        const others = (await vaultNames()).filter((n) => n !== this.vault).length;
-        const vaults = await this.setup.restoreKeys(text.value, pw.value, others > 0);
-        const v = vaults.find((x) => x.name === this.vault) ?? vaults[0];
-        if (v) invite.value = this.inviteDraft = v.code;
-        toast(v ? `Keys restored. ${this.setup.loggedIn() ? "Press" : "Log in, then press"} Join to reconnect ${v.name}: you are in at once.` : "Keys restored. Paste your vault's invite and press Join: you are in at once.", 15_000);
-      }) }, "Restore")));
+    await this.home(null, this.vault!); // never set up (or stopped): the doors, its name filled in
   }
 
   /** Who is logged in to Telegram here, with Log in / Log out. `keys`: where a first login finds its API
@@ -538,9 +588,9 @@ class App {
     if (this.setup.needsApiKey() && !own) {
       let inv;
       try { inv = decodeInvite(k.invite.trim()); } catch {
-        throw new Error("Logging in needs a Telegram API key. Joining? Paste the invite under Join a vault: it brings the key. Hosting? Enter your API id and hash under Host a vault.");
+        throw new Error("Logging in needs a Telegram API key. Starting a vault? Enter your API id and hash above. Joining? Use Join with an invite: the invite brings the key.");
       }
-      if (!inv.api) throw new Error("This invite has no API key (made by an older tgsync). Ask for a new invite, or enter your own key under Host a vault.");
+      if (!inv.api) throw new Error("This invite has no API key (made by an older tgsync). Ask the member for a new invite.");
       saveCreds(this.setup.profile(), { api_id: inv.api[0], api_hash: inv.api[1], proxy: null });
     }
     const me = await this.setup.login(this.adv(k.apiId, k.apiHash), this.prompts());
@@ -548,8 +598,7 @@ class App {
   }
 
   /** Forget the Telegram login in this browser (and end the session on Telegram's side when reachable). */
-  private async logOut(): Promise<void> {
-    const profile = this.setup.profile();
+  private async logOut(profile = this.setup.profile()): Promise<void> {
     await this.host?.close();
     try {
       const tg = await connect(profile);
