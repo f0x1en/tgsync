@@ -268,7 +268,9 @@ try {
   await A.ev(`__keys(["i"])`);
   await A.until(`document.querySelector(".cm-vim-panel")?.textContent.includes("INSERT")`, "insert mode shown");
   await shots(A, "08b-vim", false);
-  await A.ev(`__keys(["Escape"]); document.querySelector(".editor").cmView.measure(); true`); // a hidden test tab draws no frames: measure by hand
+  await A.key("Escape"); // a real key press: made-up events missed a real Esc that never left insert mode
+  await A.until(`!document.querySelector(".cm-vim-panel")?.textContent.includes("INSERT")`, "Esc left insert mode");
+  await A.ev(`document.querySelector(".editor").cmView.measure(); true`); // a hidden test tab draws no frames: measure by hand
   await A.until(`!!document.querySelector(".cm-vimCursorLayer .cm-fat-cursor")`, "block cursor in normal mode");
   await A.ev(`__keys([":"])`);
   await A.until(`!!document.querySelector(".cm-vim-panel input")`, "ex prompt");
@@ -282,6 +284,16 @@ try {
   await A.ev(`document.querySelector('.fmt [aria-label="Checkbox"]').click(); true`);
   await A.until(`!__text().split("\\n")[2].startsWith("- [ ] ")`, "checkbox taken off");
   await A.until(`/^Changed .+ by (alice|bob)$/.test(document.querySelector(".filebar .meta")?.textContent ?? "")`, "who changed the note last");
+
+  step("alice: Ctrl+Z goes on past her typing, back through uploaded versions to the first; Ctrl+Shift+Z comes back");
+  await A.ev(`__btn("Sync now")`); await A.synced("alice pushed the note");
+  const now = await A.ev(`__text()`);
+  await A.ev(`window.__z = (shift) => { document.querySelector(".editor").cmView.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: shift ? "Z" : "z", code: "KeyZ", keyCode: 90, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true })); return false; }; true`);
+  await A.until(`__z(false) || /^Version \\d+ of \\d+, /.test(document.querySelector(".filebar .meta").textContent)`, "an older version shown");
+  await A.shot("08d-older-version");
+  await A.until(`__z(false) || [...document.querySelectorAll(".toast")].some((t) => t.textContent.includes("This is the first version."))`, "the first version", 30000);
+  await A.until(`!__text().includes("bob was here") && /^Version 1 of /.test(document.querySelector(".filebar .meta").textContent)`, "first version is from before bob");
+  await A.until(`__z(true) || __text() === ${JSON.stringify(now)} && /^Changed /.test(document.querySelector(".filebar .meta").textContent)`, "back to now", 30000);
 
   step("alice moves a note into a folder; bob gets it moved");
   await A.ev(`__drop(__folder("Plans"), "Daily/2026-12-01.md")`);

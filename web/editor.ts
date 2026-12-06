@@ -2,9 +2,9 @@
 // The note editor (CodeMirror 6) with live preview, as in Obsidian: Markdown is styled while you type and
 // its marks (#, **, [[ ]], ![](…)) hide on every line except the one with the cursor. Pictures show inline,
 // [[links]] open on click, task checkboxes tick. Each line takes its own direction (Persian and English).
-import { EditorSelection, EditorState, StateField, type Range } from "@codemirror/state";
+import { EditorSelection, EditorState, type Extension, StateField, Transaction, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType, drawSelection, keymap, placeholder } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownKeymap, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags as t } from "@lezer/highlight";
@@ -23,13 +23,28 @@ export interface EditorHooks {
   attach(files: File[]): Promise<string>;
   /** Vim's :w — write the note now. */
   save(): void;
+  /** Ctrl+Z, vim u: undo typing, then go back through the file's uploaded versions. */
+  undo(): boolean;
+  /** Ctrl+Shift+Z, Ctrl+Y, vim Ctrl+R: the other way. */
+  redo(): boolean;
 }
 
-export interface EditorOptions { vim: boolean }
+/** `saved`: an earlier state.toJSON (with its undo history) of this note, used if its text still matches. */
+export interface EditorOptions { vim: boolean; saved?: { doc: string } }
 
 /** Which hooks belong to which editor, for Vim's :w (Vim commands are global). */
 const hooksOf = new WeakMap<EditorView, EditorHooks>();
 Vim.defineEx("write", "w", (cm: { cm6: EditorView }) => hooksOf.get(cm.cm6)?.save());
+// shortcut: one step per key, a count (3u) is not repeated; repeat in the hooks if anyone misses it
+// undo puts back a selection (the deleted line); vim would take it for visual mode, so keep only a cursor, as vim's u does
+const cursorOnly = (v: EditorView) => { const r = v.state.selection.main; if (!r.empty) v.dispatch({ selection: { anchor: r.from } }); };
+Vim.defineAction("tgUndo", (cm: { cm6: EditorView }) => { hooksOf.get(cm.cm6)?.undo(); cursorOnly(cm.cm6); });
+Vim.defineAction("tgRedo", (cm: { cm6: EditorView }) => { hooksOf.get(cm.cm6)?.redo(); cursorOnly(cm.cm6); });
+Vim.mapCommand("u", "action", "tgUndo", {}, { context: "normal" });
+Vim.mapCommand("<C-r>", "action", "tgRedo", {}, { context: "normal" });
+
+/** Each editor's extensions, to start it over on other text (an older version) with no undo history. */
+const extsOf = new WeakMap<EditorView, Extension[]>();
 
 /** Drag-and-drop type of a vault path dragged from the file list (as in app.ts). */
 const DRAG = "application/x-tgsync-path";
@@ -257,66 +272,72 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
     update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged) this.decorations = build(u.view, hooks); }
   }, { decorations: (v) => v.decorations });
 
-  const view = new EditorView({
-    parent,
-    state: EditorState.create({
-      doc: text,
-      extensions: [
-        opts.vim ? vim({ status: true }) : [], // first, so its keys come before the others
-        // the editor's own base styles come in a <style> tag; index.html's CSP lets that one in by this nonce.
-        // Notes cannot carry it: their HTML keeps only an allow-list of attributes.
-        EditorView.cspNonce.of("tgsync-editor"),
-        history(), drawSelection(), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
-        markdown({ base: markdownLanguage }), syntaxHighlighting(highlight), live, tables(hooks),
-        placeholder("Start writing…"),
-        keymap.of([{ key: "Mod-s", run: () => { hooks.save(); return true; } }, { key: "Mod-b", run: wrap("**") }, { key: "Mod-i", run: wrap("*") }, ...markdownKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-        EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Note text" }),
-        EditorView.updateListener.of((u) => { if (u.docChanged) hooks.change(u.state.doc.toString()); }),
-        EditorView.domEventHandlers({
-          paste: (e, view) => {
-            const files = [...(e.clipboardData?.files ?? [])];
-            if (!files.length) return false;
-            e.preventDefault();
-            void hooks.attach(files).then((text) => {
-              const { from, to } = view.state.selection.main;
-              if (text) view.dispatch(view.state.replaceSelection(ownLines(view, from, to, text)));
-            });
-            return true;
-          },
-          dragover: (e) => {
-            if (!e.dataTransfer?.types.some((x) => x === DRAG || x === "Files")) return false;
-            e.preventDefault();
-            return true;
-          },
-          drop: (e, view) => {
-            const dt = e.dataTransfer;
-            const from = dt?.getData(DRAG);
-            const files = [...(dt?.files ?? [])];
-            if (!from && !files.length) return false;
-            e.preventDefault();
-            const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
-            const put = (text: string) => { if (text) view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } }); view.focus(); };
-            if (from) put(linkTo(from)); // a file dragged from the list: a link to it, as in Obsidian
-            else void hooks.attach(files).then((text) => put(text && ownLines(view, at, at, text)));
-            return true;
-          },
-          mousedown: (e) => {
-            const el = (e.target as HTMLElement).closest<HTMLElement>(".cm-wikilink:not(.raw), .cm-link");
-            if (!el || e.shiftKey || e.button !== 0) return false;
-            e.preventDefault();
-            const href = el.dataset.href, target = el.dataset.target;
-            if (target) hooks.open(target);
-            else if (href && /^(https?:|mailto:)/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
-            else if (href) { try { hooks.open(decodeURIComponent(href)); } catch { hooks.open(href); } }
-            return true;
-          },
-        }),
-      ],
+  const extensions: Extension[] = [
+    opts.vim ? vim({ status: true }) : [], // first, so its keys come before the others
+    // the editor's own base styles come in a <style> tag; index.html's CSP lets that one in by this nonce.
+    // Notes cannot carry it: their HTML keeps only an allow-list of attributes.
+    EditorView.cspNonce.of("tgsync-editor"),
+    history({ minDepth: Infinity }), drawSelection(), EditorView.lineWrapping, EditorView.perLineTextDirection.of(true),
+    markdown({ base: markdownLanguage }), syntaxHighlighting(highlight), live, tables(hooks),
+    placeholder("Start writing…"),
+    keymap.of([{ key: "Mod-s", run: () => { hooks.save(); return true; } }, { key: "Mod-z", run: () => hooks.undo(), preventDefault: true },
+      { key: "Mod-Shift-z", run: () => hooks.redo(), preventDefault: true }, { key: "Mod-y", run: () => hooks.redo(), preventDefault: true }, { key: "Mod-b", run: wrap("**") }, { key: "Mod-i", run: wrap("*") }, ...markdownKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+    EditorView.contentAttributes.of({ spellcheck: "true", "aria-label": "Note text" }),
+    EditorView.updateListener.of((u) => { if (u.docChanged) hooks.change(u.state.doc.toString()); }),
+    EditorView.domEventHandlers({
+      paste: (e, view) => {
+        const files = [...(e.clipboardData?.files ?? [])];
+        if (!files.length) return false;
+        e.preventDefault();
+        void hooks.attach(files).then((text) => {
+          const { from, to } = view.state.selection.main;
+          if (text) view.dispatch(view.state.replaceSelection(ownLines(view, from, to, text)));
+        });
+        return true;
+      },
+      dragover: (e) => {
+        if (!e.dataTransfer?.types.some((x) => x === DRAG || x === "Files")) return false;
+        e.preventDefault();
+        return true;
+      },
+      drop: (e, view) => {
+        const dt = e.dataTransfer;
+        const from = dt?.getData(DRAG);
+        const files = [...(dt?.files ?? [])];
+        if (!from && !files.length) return false;
+        e.preventDefault();
+        const at = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head;
+        const put = (text: string) => { if (text) view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } }); view.focus(); };
+        if (from) put(linkTo(from)); // a file dragged from the list: a link to it, as in Obsidian
+        else void hooks.attach(files).then((text) => put(text && ownLines(view, at, at, text)));
+        return true;
+      },
+      mousedown: (e) => {
+        const el = (e.target as HTMLElement).closest<HTMLElement>(".cm-wikilink:not(.raw), .cm-link");
+        if (!el || e.shiftKey || e.button !== 0) return false;
+        e.preventDefault();
+        const href = el.dataset.href, target = el.dataset.target;
+        if (target) hooks.open(target);
+        else if (href && /^(https?:|mailto:)/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+        else if (href) { try { hooks.open(decodeURIComponent(href)); } catch { hooks.open(href); } }
+        return true;
+      },
     }),
-  });
+  ];
+  const json = opts.saved?.doc === text ? opts.saved : null; // its history only fits the same text
+  const view = new EditorView({ parent, state: json ? EditorState.fromJSON(json, { extensions }, { history: historyField }) : EditorState.create({ doc: text, extensions }) });
   hooksOf.set(view, hooks);
+  extsOf.set(view, extensions);
   return view;
 }
+
+/** Show `text` (an older version) as a fresh start: no undo history, so Ctrl+Z steps on through versions. */
+export function freshState(view: EditorView, text: string): void {
+  view.setState(EditorState.create({ doc: text, extensions: extsOf.get(view), selection: { anchor: Math.min(view.state.selection.main.head, text.length) } }));
+}
+
+/** The state to give back as EditorOptions.saved when the note opens again. */
+export const savedState = (state: EditorState) => state.toJSON({ history: historyField }) as { doc: string };
 
 /** The formatting bar (phones): bold, a list or checkbox line (again: off), a [[link]]. */
 export function format(view: EditorView, kind: "bold" | "list" | "task" | "link"): void {
@@ -338,8 +359,13 @@ export async function attachFiles(view: EditorView, files: File[]): Promise<void
   view.focus();
 }
 
-/** Put new text in, keeping the cursor where it was (clamped). */
+/** Put new text in from a sync, keeping the cursor where it was (clamped). */
 export function replaceText(view: EditorView, text: string): void {
+  const old = view.state.doc.toString();
+  let a = 0, b = 0; // change only the middle that differs, so the undo history of the rest still fits
+  while (a < old.length && a < text.length && old[a] === text[a]) a++;
+  while (b < old.length - a && b < text.length - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
   const { from, to } = view.state.selection.main;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: Math.min(from, text.length), head: Math.min(to, text.length) } });
+  view.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) }, selection: { anchor: Math.min(from, text.length), head: Math.min(to, text.length) },
+    annotations: Transaction.addToHistory.of(false) }); // a sync, not typing: Ctrl+Z must not take a friend's change out
 }

@@ -17,8 +17,10 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { CHOICES, deviceIgnore } from "../src/choices.ts";
 import { VaultSetup, withCode, named, type Advanced, type Ask } from "../src/setup.ts";
 import { DEMO, VAULTS_DIR, vaultNames, webPlatform } from "./platform.ts";
-import { attachFiles, createEditor, format, replaceText } from "./editor.ts";
+import { attachFiles, createEditor, format, freshState, replaceText, savedState } from "./editor.ts";
 import type { EditorView } from "@codemirror/view";
+import type { EditorState } from "@codemirror/state";
+import { redo, undo } from "@codemirror/commands";
 import { createElement as svg, Bold, ChevronsUpDown, ImagePlus, Link, List, SquareCheck, Download, Ellipsis, Eye, File, FileText, FileUp, Folder, FolderInput, FolderOutput, FolderPlus, History, Image, Library, Pencil, Plus, RefreshCw, ScrollText, Search, Settings, TextCursorInput, Trash, Users, type IconNode } from "lucide";
 
 usePlatform(webPlatform);
@@ -240,6 +242,11 @@ class App {
   /** The open file: its text as last read from or written to the vault (`base`), and unsaved typing. */
   open: { path: string; base: string; dirty: boolean; mode: "edit" | "preview" } | null = null;
   editor: EditorView | null = null;
+  /** Ctrl+Z past the start of this session: which uploaded version is shown (`i`: index in `revs`, newest
+   *  first) and the editor as it was before (`top`), to come back to. Null: the current text. */
+  private walk: { path: string; top: EditorState; revs: { rev: string; ts: number; who: string }[]; i: number; texts: Map<string, string | null> } | null = null;
+  /** Each note's editor state with its undo history, for this session, when another note is opened. */
+  private histories = new Map<string, { doc: string }>();
   private running: Promise<void> | null = null;
   private again = false;
   private editTimer = 0;
@@ -682,6 +689,8 @@ class App {
 
   async openFile(path: string, mode: "edit" | "preview" = this.open?.mode ?? (localStorage.getItem("tgsync-web/mode") === "preview" ? "preview" : "edit")): Promise<void> {
     if (this.open?.path !== path) await this.saveNow();
+    if (this.editor && this.open) this.histories.set(this.open.path, savedState(this.walk?.top ?? this.editor.state));
+    this.walk = null;
     const st = await this.host!.files.stat(path);
     if (st?.type !== "file") { this.open = null; this.editor = null; this.welcome(); return; }
     this.freeBlobs();
@@ -717,6 +726,11 @@ class App {
     if (mode === "edit") {
       const view = createEditor(ed, text, {
         change: (now) => {
+          if (this.walk) { // typing on an older version: it becomes the newest, as a restore does
+            const w = this.walk;
+            this.walk = null;
+            document.querySelector(".filebar .meta")?.replaceChildren(`Editing version ${w.revs.length - w.i} of ${w.revs.length}`);
+          }
           if (!this.open || now === this.open.base) return; // a sync put new text in: nothing typed
           this.open.dirty = true;
           clearTimeout(this.saveTimer);
@@ -734,7 +748,9 @@ class App {
         render: (md) => renderMarkdown(md),
         attach: (files) => this.attach(files, path),
         save: () => void this.saveNow().then(() => this.sync(true)),
-      }, { vim: localStorage.getItem("tgsync-web/vim") === "1" });
+        undo: () => { if (this.walk || !undo(view)) void this.stepVersion(1); return true; },
+        redo: () => { if (this.walk) void this.stepVersion(-1); else redo(view); return true; },
+      }, { vim: localStorage.getItem("tgsync-web/vim") === "1", saved: this.histories.get(path) });
       (ed as unknown as { cmView: EditorView }).cmView = view; // for web/e2e.mjs
       this.editor = view;
     }
@@ -762,9 +778,47 @@ class App {
     const meta = h("span", { class: "meta", dir: "auto" });
     $("view").replaceChildren(bar([meta, tabs]), body, ...(this.editor ? [formatBar(this.editor)] : []));
     if (mode === "edit") this.editor?.focus();
-    // who changed it last, from the log this device already has: nothing is fetched
-    void this.host!.use((v) => v.versions(path, 1)).then(([r]) => { if (r && this.open?.path === path) meta.replaceChildren("Changed ", time(r.ts), ` by ${r.who}`); }).catch(() => {});
+    this.showMeta();
     void this.refreshTree();
+  }
+
+  /** The filebar's line: which older version is shown, or who changed the file last (from the log this
+   *  device already has: nothing is fetched). */
+  private showMeta(): void {
+    const meta = document.querySelector(".filebar .meta"), o = this.open, w = this.walk;
+    if (!meta || !o) return;
+    if (w) { const r = w.revs[w.i]; meta.replaceChildren(`Version ${w.revs.length - w.i} of ${w.revs.length}, `, time(r.ts), ` by ${r.who}`); return; }
+    meta.replaceChildren();
+    void this.host!.use((v) => v.versions(o.path, 1)).then(([r]) => { if (r && this.open === o && !this.walk) meta.replaceChildren("Changed ", time(r.ts), ` by ${r.who}`); }).catch(() => {});
+  }
+
+  /** Undo past this session (1) or back toward now (-1), one uploaded version at a time. Versions that read
+   *  the same as the text on screen are skipped (the newest upload usually is that text). */
+  private async stepVersion(dir: 1 | -1): Promise<void> {
+    const view = this.editor, o = this.open;
+    if (!view || !o || !this.host) return;
+    if (!this.walk) {
+      if (dir < 0) return;
+      await this.saveNow(); // what is typed is on disk before older text shows: a late save must not write that
+      const revs = await this.host.use((v) => v.versions(o.path, Infinity));
+      this.walk = { path: o.path, top: view.state, revs, i: -1, texts: new Map() };
+    }
+    const w = this.walk, here = view.state.doc.toString();
+    let i = w.i, text = "";
+    for (;;) {
+      i += dir;
+      if (i < 0) break;
+      if (i >= w.revs.length) { toast("This is the first version."); if (w.i < 0) this.walk = null; return; }
+      const r = w.revs[i];
+      // shortcut: a version that cannot be read (offline, not text) is skipped, not reported
+      if (!w.texts.has(r.rev)) w.texts.set(r.rev, await this.host.use((v) => v.versionText(o.path, r.rev)).catch(() => null));
+      const t = w.texts.get(r.rev);
+      if (t != null && t !== here) { text = t; break; }
+    }
+    if (this.editor !== view || this.walk !== w) return; // another note, or typing, came first
+    w.i = i;
+    if (i < 0) { view.setState(w.top); this.walk = null; } else freshState(view, text);
+    this.showMeta();
   }
 
   /** Where new attachments of a note in `noteDir` go: Obsidian's setting (.obsidian/app.json,
@@ -832,6 +886,7 @@ class App {
     if (!st) { toast(`${o.path} was deleted on another device.`); this.open = null; this.editor = null; await this.render(); return; }
     const theirs = dec.decode(await this.host.files.read(o.path));
     if (theirs === o.base) return;
+    if (this.walk) { this.editor.setState(this.walk.top); this.walk = null; this.showMeta(); } // back to the current text first
     const mine = this.editor.state.doc.toString();
     const base = o.base;
     o.base = theirs; // before the text changes, so the editor does not take it for typing
