@@ -179,7 +179,7 @@ export default class TgsyncPlugin extends Plugin {
     // phones have no status bar: say it once when sync stops working, and once when it works again
     if (Platform.isMobile) {
       if ((state === "offline" || state === "error") && this.told !== state) {
-        new Notice(state === "offline" ? "tgsync: offline. Your changes upload when you are back online." : `tgsync: ${this.lastError}`, 10_000);
+        new Notice(state === "offline" ? "tgsync: can't reach Telegram. Your changes upload once it can. If Telegram is blocked where you are, turn on a VPN." : `tgsync: ${this.lastError}`, 10_000);
         this.told = state;
       } else if (state === "synced" && this.told) {
         new Notice("tgsync: back in sync.");

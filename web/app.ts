@@ -56,7 +56,9 @@ function ago(s: number): string {
 }
 /** A time as "5 min ago", the full date and time on hover. */
 const time = (s: number) => h("time", { title: when(s), datetime: new Date(s * 1000).toISOString() }, ago(s));
-const msg = (e: unknown) => (e as Error)?.message || String(e);
+const msg = (e: unknown) => (e as Error)?.name === "QuotaExceededError"
+  ? "This browser has no room left for tgsync's files. Free space on this device, or remove a vault you no longer use here (its Settings → Remove from this browser), then sync again."
+  : (e as Error)?.message || String(e);
 
 /** Long work in the status pill: "Uploading 40 / 300 files". The next state replaces it. */
 function progress(text: string): void { $("status").textContent = text; $("status").dataset.state = "syncing"; }
@@ -238,6 +240,8 @@ class App {
   settings: Settings = { ...DEFAULTS };
   state: State = "synced";
   lastError = "";
+  /** The last problem shown as a message (not shown again on every automatic sync). */
+  private told = "";
   /** We are a viewer in the open vault (as of the last sync): nothing we change is uploaded. */
   readOnly = false;
   activity: [number, string][] = [];
@@ -1094,15 +1098,19 @@ class App {
         await this.reloadOpen();
       }
       this.show(this.settings.auto ? "synced" : "paused");
+      this.told = "";
       localStorage.setItem(`tgsync-web/seen/${this.vault}`, JSON.stringify({ files: allPaths.length, at: Math.floor(Date.now() / 1000) })); // for its cover on the home page
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (host !== this.host) return;
       if (e instanceof LockBusy) { this.show("busy"); this.again = false; return; }
       this.lastError = msg(e);
-      this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : "error");
+      const offline = e instanceof OfflineError || /reach Telegram/i.test(this.lastError);
+      this.show(offline ? "offline" : "error");
       this.note(`Problem: ${this.lastError}`);
-      if (loud) toast(this.lastError, 10_000);
+      // say it once when sync stops working (the pill alone is easy to miss on a phone), and whenever asked
+      if (loud || this.told !== this.lastError) toast(this.lastError, 10_000);
+      this.told = this.lastError;
     }
   }
 

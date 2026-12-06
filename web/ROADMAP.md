@@ -87,6 +87,11 @@ Same rule as loop 2. Order: what can lose someone's notes first.
 - [ ] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
       is needed, wrong API key, flood wait, storage full, browser storage cleared, offline) gets one plain message
       that says what happened and what to do. Start with "cannot reach Telegram". List each case in the commit.
+      Done (2026-12-07): can't reach Telegram (sync and login: says check online, VPN, proxy; a login no longer waits
+      forever when Telegram is blocked, checked through a proxy that never answers: fails after 30 s); wrong API key;
+      repeated flood waits; reading the group waits out a flood wait; browser storage full (web); web shows a failed
+      automatic sync once as a message, not only in the status pill. Left: browser storage cleared (what the person
+      sees, and that a key backup brings the vault back).
 - [x] 16. Roles: one per member, picked from a dropdown (Owner, Admin, Editor, Viewer), also when letting someone in
       (default Editor). Viewers sync down and cannot change anything: every client skips their records (the core,
       descriptor v3). A join request from your own Telegram account shows as "Your device", with your role picked.
