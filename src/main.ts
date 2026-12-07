@@ -89,6 +89,10 @@ export default class TgsyncPlugin extends Plugin {
         return true;
       },
     });
+    this.addCommand({
+      id: "waiting", name: "People waiting to join",
+      callback: () => (this.pending.length ? this.openSettings() : new Notice("tgsync: no one is waiting to join.")),
+    });
     this.addCommand({ id: "log", name: "Sync log (what synced, and problems)", callback: () => new LogModal(this.app, this).open() });
     this.addCommand({
       id: "deleted", name: "Deleted files (bring one back)",

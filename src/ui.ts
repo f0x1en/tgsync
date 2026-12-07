@@ -263,7 +263,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** What decides which rows show; drawn: as of the last update(). */
   private shape(): string {
     const p = this.plugin, s = p.setup;
-    return [!!p.host?.cfg(), s.isWaiting(), s.loggedIn(), s.needsApiKey()].join();
+    return [!!p.host?.cfg(), s.isWaiting(), s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
   }
   private drawn = "";
 
@@ -487,6 +487,13 @@ export class TgsyncSettingTab extends PluginSettingTab {
         ["deleted files", "restore", "vault history", "versions", "sync log", "trash"]),
       ],
     }, {
+      // after "Not now" a request waits here, at the top, until let in or refused
+      type: "group", heading: "Waiting to be let in", visible: p.pending.length > 0, items: p.pending.map((r) =>
+        row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`,
+          `Their tgsync shows the code ${r.code}.`,
+          (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open())),
+          ["waiting", "join request", "let in", "asks to join"])),
+    }, {
       type: "group", heading: "Sync", items: [
         { name: "Sync automatically", control: { type: "toggle", key: "auto" },
           desc: "Uploads your changes a few seconds after you stop typing. Downloads others' changes regularly and when you come back to Obsidian." },
@@ -537,7 +544,12 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private loadTeam(): void {
     if (this.loading) return;
     this.loading = true;
-    this.plugin.setup.members().then((t) => { this.team = t; }, (e) => { this.team = (e as Error).message; })
+    const p = this.plugin;
+    p.setup.members().then((t) => {
+      this.team = t;
+      p.pending = t.waiting.filter((r) => !p.settings.refused.includes(r.recipient)); // fresher than the last sync's look
+      p.show(p.state);
+    }, (e) => { this.team = (e as Error).message; })
       .finally(() => { this.loading = false; this.update(); });
   }
 
@@ -555,7 +567,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       } }];
     }
     if (typeof t === "string") return [{ name: "Could not load members", desc: t, searchable: false }];
-    const { admin, members, waiting, readOnly } = t;
+    const { admin, members, readOnly } = t;
     const me: Role = members.find((m) => m.you)?.role ?? "editor";
     const act = (r: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
       r.addButton((b) => {
@@ -600,10 +612,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
             [`Remove ${m.name}?`, "They keep what they already have, but cannot read anything new: the vault gets a new key.", "Remove"]);
         }
       }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]));
-    for (const r of waiting.filter((r) => !p.settings.refused.includes(r.recipient))) {
-      out.push(row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`, "",
-        (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open()))));
-    }
     if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Copy invite (at the top) and send it."));
     if (readOnly) out.push(note("You are a viewer here: you get the others' changes, yours stay on this device."));
     if (!admin) out.push(note("Only owners and admins can let people in."));
