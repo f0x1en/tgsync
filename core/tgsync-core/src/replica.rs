@@ -30,6 +30,7 @@ pub const KIND_CHUNK: char = 'c';
 pub const KIND_JOIN: char = 'j';
 
 const STALE: &str = "record sealed with a key that was already replaced";
+const VIEWER: &str = "written by a viewer (read-only member): skipped";
 
 /// What one pull did.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -73,6 +74,8 @@ pub struct Replica {
     pub admins: Option<Vec<String>>,
     /// Owners of the last accepted v2 descriptor: admins who may also change admins and owners.
     pub owners: Option<Vec<String>>,
+    /// Viewers (read-only members) of the last accepted v3 descriptor.
+    pub viewers: Option<Vec<String>>,
     pub tree: Tree,
     /// Loro documents of text notes (PROTOCOL.md section 13).
     pub texts: Texts,
@@ -97,6 +100,8 @@ pub struct Replica {
     accepted: Vec<(i64, Vec<u8>)>,
     desc_seen: i64,
     blocked: bool,
+    /// A descriptor of a newer protocol version was met this pass: we stopped there. Not saved.
+    newer: bool,
 }
 
 impl Replica {
@@ -108,6 +113,7 @@ impl Replica {
             members: vec![],
             admins: None,
             owners: None,
+            viewers: None,
             tree: Tree::new(),
             texts: Texts::default(),
             cursor: 0,
@@ -121,6 +127,7 @@ impl Replica {
             accepted: vec![],
             desc_seen: 0,
             blocked: false,
+            newer: false,
         }
     }
 
@@ -130,6 +137,16 @@ impl Replica {
 
     pub fn blocked(&self) -> bool {
         self.blocked
+    }
+
+    /// The last pass stopped at a descriptor made by a newer tgsync: nothing after it was read.
+    pub fn needs_update(&self) -> bool {
+        self.newer
+    }
+
+    /// Are we a viewer (read-only) here now?
+    pub fn read_only(&self) -> bool {
+        self.me.signer().is_some_and(|s| self.viewers.iter().flatten().any(|v| *v == s))
     }
 
     /// Next record seq for our own records.
@@ -143,6 +160,7 @@ impl Replica {
             members: &self.members,
             admins,
             owners: self.owners.as_deref().unwrap_or(&[]),
+            viewers: self.viewers.as_deref(),
         });
         if let Ok(Some(d)) = descriptor::accept(data, &self.me, &mut self.keys, self.vault_id.as_deref(), true, prev) {
             self.take_roles(d);
@@ -155,6 +173,7 @@ impl Replica {
         if d.admins.is_some() {
             self.admins = d.admins;
             self.owners = d.owners;
+            self.viewers = d.viewers;
         }
     }
 
@@ -244,6 +263,9 @@ impl Replica {
         {
             return Err("record not signed by a member");
         }
+        if snap.is_viewer(signer) {
+            return Err(VIEWER);
+        }
         if blob_epoch(body).is_ok_and(|e| e < snap.epoch) {
             return Err(STALE);
         }
@@ -265,7 +287,16 @@ impl Replica {
         let history: Vec<Value> = self
             .history
             .iter()
-            .map(|(i, s)| serde_json::json!([i, s.epoch, s.members.iter().map(member).collect::<Vec<_>>(), s.admins, s.owners]))
+            .map(|(i, s)| {
+                serde_json::json!([
+                    i,
+                    s.epoch,
+                    s.members.iter().map(member).collect::<Vec<_>>(),
+                    s.admins,
+                    s.owners,
+                    s.viewers
+                ])
+            })
             .collect();
         Ok(serde_json::json!({
             "v": 1, "vault_id": self.vault_id, "cursor": self.cursor, "authors": self.authors,
@@ -339,6 +370,7 @@ impl Replica {
                     members,
                     admins,
                     owners,
+                    viewers: h.get(5).and_then(list),
                 },
             ));
         }
@@ -356,10 +388,14 @@ impl Replica {
 
     pub fn begin_pass(&mut self) {
         self.blocked = false;
+        self.newer = false;
     }
 
     /// Does `feed` need this message's body? Saves downloads of records we would skip anyway.
     pub fn wants_body(&self, kind: char, id: i64) -> bool {
+        if self.newer {
+            return false;
+        }
         match kind {
             KIND_DESCRIPTOR => id > self.desc_seen,
             KIND_RECORD => !self.removed && self.has_keys() && !self.blocked,
@@ -369,8 +405,16 @@ impl Replica {
 
     /// Process message `id` (ids must come in increasing order, starting after `cursor`).
     pub fn feed(&mut self, id: i64, kind: char, body: &[u8], rep: &mut Report) {
+        if self.newer {
+            return; // stopped at a newer descriptor: read nothing after it, keep the cursor before it
+        }
         match kind {
             KIND_DESCRIPTOR if id > self.desc_seen => {
+                if descriptor::parse(body).is_err_and(|e| e.to_string().starts_with(descriptor::NEWER)) {
+                    self.newer = true;
+                    rep.problems.push((id, format!("{}.", descriptor::NEWER)));
+                    return;
+                }
                 self.desc_seen = id;
                 // A re-post of a descriptor already in the log (anyone can forward one) must not
                 // count again: adding a member keeps the epoch, so the epoch alone cannot tell an
@@ -385,6 +429,7 @@ impl Replica {
                         members: &self.members,
                         admins,
                         owners: self.owners.as_deref().unwrap_or(&[]),
+                        viewers: self.viewers.as_deref(),
                     });
                     match descriptor::accept(body, &self.me, &mut self.keys, self.vault_id.as_deref(), false, prev) {
                         Ok(None) if self.has_keys() && !self.active => {
@@ -393,6 +438,7 @@ impl Replica {
                             self.members.clear();
                             self.admins = None;
                             self.owners = None;
+                            self.viewers = None;
                             self.history.clear();
                             self.pending = self.all_descriptors.clone();
                             self.accepted.clear();
@@ -427,12 +473,13 @@ impl Replica {
                     }
                     Ok(rec) => {
                         if let Err(why) = self.check_record(id, body, &rec) {
-                            if why == STALE {
-                                // Authentic but sealed with a replaced key: count its seq, apply nothing.
+                            if why == STALE || why == VIEWER {
+                                // Authentic, but sealed with a replaced key or written while read-only:
+                                // count its seq, apply nothing.
                                 let prev = self.authors.get(&rec.author).copied().unwrap_or(0);
                                 self.authors.insert(rec.author.clone(), rec.seq.max(prev));
                                 // Ours, and not a replay of a record we already handled: send it again.
-                                if rec.author == self.me.id() && rec.seq > prev {
+                                if why == STALE && rec.author == self.me.id() && rec.seq > prev {
                                     rep.resend.extend(rec.entries.iter().map(|e| Resend {
                                         entry: e.clone(),
                                         bytes: inline_bytes(e, &rec.payload).unwrap_or_default().to_vec(),

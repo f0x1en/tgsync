@@ -22,18 +22,78 @@ fn me_as_member(me: &Identity, name: &str) -> Result<Member> {
     })
 }
 
+/// What a member may do in a vault with roles (PROTOCOL.md section 11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Everything, including making and unmaking owners and admins.
+    Owner,
+    /// Let people in, remove editors and viewers, switch them between the two.
+    Admin,
+    /// Read and write.
+    Editor,
+    /// Read only: their records are skipped by everyone.
+    Viewer,
+}
+
+impl Role {
+    pub fn parse(s: &str) -> Result<Role> {
+        match s {
+            "owner" => Ok(Role::Owner),
+            "admin" => Ok(Role::Admin),
+            "editor" => Ok(Role::Editor),
+            "viewer" => Ok(Role::Viewer),
+            _ => Err(err(&format!("unknown role: {s}"))),
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Admin => "admin",
+            Role::Editor => "editor",
+            Role::Viewer => "viewer",
+        }
+    }
+    fn plain(self) -> bool {
+        matches!(self, Role::Editor | Role::Viewer)
+    }
+}
+
+/// A member's role, by their signing key (a member with no key, or in a vault without roles: editor).
+pub fn role_of(r: &Replica, signer: Option<&str>) -> Role {
+    let has = |l: &Option<Vec<String>>| signer.is_some_and(|s| l.iter().flatten().any(|x| x == s));
+    if has(&r.owners) {
+        Role::Owner
+    } else if has(&r.admins) {
+        Role::Admin
+    } else if has(&r.viewers) {
+        Role::Viewer
+    } else {
+        Role::Editor
+    }
+}
+
+fn viewers(r: &Replica) -> Vec<String> {
+    r.viewers.clone().unwrap_or_default()
+}
+
+/// `roles`: admins, owners, viewers. Viewers who are admins now, or no longer members, are dropped.
 fn signed(
     ring: &KeyRing,
     vault_id: &str,
     members: &[Member],
-    roles: (&[String], &[String]),
+    roles: (&[String], &[String], &[String]),
     me: &Identity,
     proof_epoch: Option<u32>,
     created: i64,
     nonce: &mut dyn FnMut() -> [u8; NONCE_LEN],
 ) -> Result<Vec<u8>> {
     let key = me.signing.as_ref().ok_or_else(|| err("no signing key"))?;
-    let (admins, owners) = roles;
+    let (admins, owners, viewers) = roles;
+    let viewers: Vec<String> = viewers
+        .iter()
+        .filter(|v| !admins.contains(v) && members.iter().any(|m| m.signer.as_ref() == Some(v)))
+        .cloned()
+        .collect();
     build(
         ring,
         vault_id,
@@ -43,6 +103,7 @@ fn signed(
         Some(Signing {
             admins,
             owners: Some(owners),
+            viewers: &viewers,
             key,
         }),
         nonce,
@@ -65,7 +126,7 @@ pub fn create(
         &ring,
         vault_id,
         &[me_as_member(me, name)?],
-        (&admins, &admins),
+        (&admins, &admins, &[]),
         me,
         None,
         created,
@@ -129,7 +190,7 @@ fn owner_only(owner: bool) -> Result<()> {
     }
 }
 
-/// Add a member (after comparing the short code of their join request).
+/// Add a member as an editor (after comparing the short code of their join request).
 pub fn add(
     r: &Replica,
     recipient: &str,
@@ -138,7 +199,24 @@ pub fn add(
     created: i64,
     nonce: &mut dyn FnMut() -> [u8; NONCE_LEN],
 ) -> Result<Vec<u8>> {
+    add_as(r, recipient, name, signer, Role::Editor, created, nonce)
+}
+
+/// Add a member with a role, in one descriptor. Only an owner may let someone in as an owner or admin.
+#[allow(clippy::too_many_arguments)]
+pub fn add_as(
+    r: &Replica,
+    recipient: &str,
+    name: &str,
+    signer: Option<&str>,
+    role: Role,
+    created: i64,
+    nonce: &mut dyn FnMut() -> [u8; NONCE_LEN],
+) -> Result<Vec<u8>> {
     if let Some(vault_id) = v1_state(r)? {
+        if role != Role::Editor {
+            return Err(err("this vault was made by an older tgsync and has no roles"));
+        }
         if r.members.iter().any(|m| m.recipient == recipient) {
             return Err(err("already a member"));
         }
@@ -146,7 +224,10 @@ pub fn add(
         members.push(Member::new(recipient, name));
         return build(&r.keys, vault_id, &members, None, created, None, nonce);
     }
-    let (vault_id, admins, owners, _) = admin_state(r)?;
+    let (vault_id, mut admins, mut owners, owner) = admin_state(r)?;
+    if !role.plain() && !owner {
+        return Err(err("only an owner can let someone in as an owner or admin"));
+    }
     if r.members.iter().any(|m| m.recipient == recipient) {
         return Err(err("already a member"));
     }
@@ -179,7 +260,26 @@ pub fn add(
         name: name.into(),
         signer: signer.map(str::to_owned),
     });
-    signed(&r.keys, vault_id, &members, (&admins, &owners), &r.me, None, created, nonce)
+    let mut viewers = viewers(r);
+    match role {
+        Role::Owner => {
+            admins.push(s.into());
+            owners.push(s.into());
+        }
+        Role::Admin => admins.push(s.into()),
+        Role::Viewer => viewers.push(s.into()),
+        Role::Editor => {}
+    }
+    signed(
+        &r.keys,
+        vault_id,
+        &members,
+        (&admins, &owners, &viewers),
+        &r.me,
+        None,
+        created,
+        nonce,
+    )
 }
 
 /// Remove a member by recipient, member id or name, and rotate to a new key (`new_key`: 32 random bytes).
@@ -233,7 +333,16 @@ pub fn remove(r: &Replica, target: &str, new_key: &[u8; 32], created: i64, nonce
     let mut ring = r.keys.clone();
     let old = ring.current_epoch()?;
     ring.add(old + 1, new_key)?;
-    signed(&ring, vault_id, &keep, (&admins, &owners), &r.me, Some(old), created, nonce)
+    signed(
+        &ring,
+        vault_id,
+        &keep,
+        (&admins, &owners, &viewers(r)),
+        &r.me,
+        Some(old),
+        created,
+        nonce,
+    )
 }
 
 fn signer_of_member(r: &Replica, target: &str) -> Result<String> {
@@ -252,7 +361,16 @@ pub fn give_admin(r: &Replica, target: &str, created: i64, nonce: &mut dyn FnMut
         return Err(err("already an admin"));
     }
     admins.push(s);
-    signed(&r.keys, vault_id, &r.members, (&admins, &owners), &r.me, None, created, nonce)
+    signed(
+        &r.keys,
+        vault_id,
+        &r.members,
+        (&admins, &owners, &viewers(r)),
+        &r.me,
+        None,
+        created,
+        nonce,
+    )
 }
 
 /// Take admin (and owner) rights from a member: owners may do it to anyone, an admin only to
@@ -274,7 +392,16 @@ pub fn take_admin(r: &Replica, target: &str, created: i64, nonce: &mut dyn FnMut
     if owners.is_empty() {
         return Err(err("that is the last owner (make someone else an owner first)"));
     }
-    signed(&r.keys, vault_id, &r.members, (&admins, &owners), &r.me, None, created, nonce)
+    signed(
+        &r.keys,
+        vault_id,
+        &r.members,
+        (&admins, &owners, &viewers(r)),
+        &r.me,
+        None,
+        created,
+        nonce,
+    )
 }
 
 /// Make a member an owner (owners only); they become an admin too.
@@ -289,7 +416,16 @@ pub fn give_owner(r: &Replica, target: &str, created: i64, nonce: &mut dyn FnMut
         admins.push(s.clone());
     }
     owners.push(s);
-    signed(&r.keys, vault_id, &r.members, (&admins, &owners), &r.me, None, created, nonce)
+    signed(
+        &r.keys,
+        vault_id,
+        &r.members,
+        (&admins, &owners, &viewers(r)),
+        &r.me,
+        None,
+        created,
+        nonce,
+    )
 }
 
 /// Take owner rights from a member, yourself included (owners only); they stay an admin.
@@ -305,10 +441,62 @@ pub fn take_owner(r: &Replica, target: &str, created: i64, nonce: &mut dyn FnMut
     if owners.is_empty() {
         return Err(err("that is the last owner (make someone else an owner first)"));
     }
-    signed(&r.keys, vault_id, &r.members, (&admins, &owners), &r.me, None, created, nonce)
+    signed(
+        &r.keys,
+        vault_id,
+        &r.members,
+        (&admins, &owners, &viewers(r)),
+        &r.me,
+        None,
+        created,
+        nonce,
+    )
 }
 
 /// Stop being an admin (and owner) yourself.
 pub fn drop_admin(r: &Replica, created: i64, nonce: &mut dyn FnMut() -> [u8; NONCE_LEN]) -> Result<Vec<u8>> {
     take_admin(r, &r.me.recipient, created, nonce)
+}
+
+/// Give a member a role. An owner may set any role (the last owner is refused); an admin may switch
+/// others between editor and viewer, and take a lower role themselves.
+pub fn set_role(r: &Replica, target: &str, role: Role, created: i64, nonce: &mut dyn FnMut() -> [u8; NONCE_LEN]) -> Result<Vec<u8>> {
+    let (vault_id, admins, owners, owner) = admin_state(r)?;
+    let s = signer_of_member(r, target)?;
+    let now = role_of(r, Some(&s));
+    if now == role {
+        return Err(err(&format!(
+            "already {} {}",
+            if role == Role::Owner { "an" } else { "a" },
+            role.name()
+        )));
+    }
+    if !owner && !(role.plain() && (now.plain() || r.me.signer().as_ref() == Some(&s))) {
+        return Err(err("only an owner can make or unmake owners and admins"));
+    }
+    let mut admins: Vec<String> = admins.into_iter().filter(|a| *a != s).collect();
+    let mut owners: Vec<String> = owners.into_iter().filter(|o| *o != s).collect();
+    let mut viewers: Vec<String> = viewers(r).into_iter().filter(|v| *v != s).collect();
+    match role {
+        Role::Owner => {
+            admins.push(s.clone());
+            owners.push(s);
+        }
+        Role::Admin => admins.push(s),
+        Role::Viewer => viewers.push(s),
+        Role::Editor => {}
+    }
+    if owners.is_empty() {
+        return Err(err("that is the last owner (make someone else an owner first)"));
+    }
+    signed(
+        &r.keys,
+        vault_id,
+        &r.members,
+        (&admins, &owners, &viewers),
+        &r.me,
+        None,
+        created,
+        nonce,
+    )
 }

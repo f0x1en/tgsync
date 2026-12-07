@@ -2,6 +2,7 @@
 // Setting this vault up from inside Obsidian: log in to Telegram, start a vault or join one, invite,
 // let people in. No questions or windows here (ui.ts does those), so the tests can drive it.
 import { w } from "../host/src/core.ts";
+import { makeBackup, readBackup, restoreBackup, type BackupVault } from "../host/src/node/backup.ts";
 import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
 import {
@@ -12,7 +13,7 @@ import {
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
-import { decodeInvite, type JoinRequest } from "../host/src/protocol.ts";
+import { decodeInvite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
 
@@ -26,8 +27,33 @@ export interface Advanced { apiId: string; apiHash: string; proxy: string; accou
 export interface Waiting { code: string; id: string }
 
 /** A join request with the asker's short code, shown beside their name (two people can share a name). */
-export type Ask = JoinRequest & { code: string };
-export const withCode = (r: JoinRequest): Ask => ({ ...r, code: w.shortCode(r.recipient) });
+/** A join request as shown: their check code, and the role of whoever lets them in (`myRole`). */
+export type Ask = JoinRequest & { code: string; myRole: Role };
+export const withCode = (myRole: Role) => (r: JoinRequest): Ask => ({ ...r, code: w.shortCode(r.recipient), myRole });
+
+/** Each role's name and what it may do. */
+export const ROLE_TEXT: Record<Role, [string, string]> = {
+  owner: ["Owner", "Can do everything, including making owners and admins."],
+  admin: ["Admin", "Lets people in, removes editors and viewers, switches them between the two."],
+  editor: ["Editor", "Reads and changes the notes."],
+  viewer: ["Viewer", "Reads only: their changes are not uploaded."],
+};
+
+/** The roles `me` can give member `m` (theirs included); empty: `me` cannot change it. `owners`: how many there are. */
+export function rolesFor(me: Role, m: { role: Role; you: boolean }, owners: number): Role[] {
+  const plain: Role[] = ["editor", "viewer"];
+  if (me === "owner") return m.you && owners < 2 ? [] : ["owner", "admin", ...plain];
+  if (me === "admin" && m.you) return ["admin", ...plain];
+  if (me === "admin" && plain.includes(m.role)) return plain;
+  return [];
+}
+
+/** The roles `me` can give someone they let in. */
+export const letInRoles = (me: Role): Role[] =>
+  me === "owner" ? ["owner", "admin", "editor", "viewer"] : me === "admin" ? ["editor", "viewer"] : [];
+
+/** The role picked at first when letting `r` in: their own role for another device of theirs, else editor. */
+export const firstRole = (r: Ask): Role => (r.fromMe && letInRoles(r.myRole).includes(r.myRole) ? r.myRole : "editor");
 /** "Name (abcd-1234)". */
 export const named = (name: string, code: string) => `${name || "Someone"} (${code})`;
 
@@ -185,31 +211,40 @@ export class VaultSetup {
     return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
   }
 
+  /** A password-locked backup of this device's keys, with this vault's invite line. */
+  async keyBackup(password: string): Promise<string> {
+    const vaults = this.host.cfg() ? [{ name: this.dir.split(/[\\/]/).pop() || "vault", code: await this.invite() }] : [];
+    return makeBackup(this.profile(), password, vaults);
+  }
+
+  /** Put a backup's keys on this device (before this vault is set up). `inUse`: keys already here may be
+   *  in use by a vault (always so in Obsidian: other vaults share them), so other keys are refused.
+   *  -> the vaults in the backup; join() with their invite line reconnects one, no one has to let you in. */
+  async restoreKeys(text: string, password: string, inUse = true): Promise<BackupVault[]> {
+    if (this.host.cfg()) throw new SetupError("This vault is already set up. Restore a key backup before setting a vault up.");
+    const b = await readBackup(text, password);
+    await restoreBackup(this.profile(), b, inUse);
+    return b.vaults;
+  }
+
   /** Members (as the group says now), and people waiting to be let in (only admins can let them in). */
   members() {
     return this.host.use(async (v) => (await v.pull(), {
       admin: v.isAdmin,
       owner: v.isOwner,
+      readOnly: v.readOnly,
       members: v.members.map((m) => ({
         id: m.id!, name: named(m.name, w.shortCode(m.recipient)), admin: !!m.admin, owner: !!m.owner,
-        you: m.recipient === v.me.recipient,
+        role: m.role ?? "editor", you: m.recipient === v.me.recipient,
       })),
-      waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode) : [],
+      waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : [],
     }));
   }
 
   /** Remove a member (by member id): the vault key changes, so they cannot read anything new. */
   remove(id: string): Promise<void> { return this.host.use((v) => v.removeMember(id)); }
-  /** Make a member an admin (by member id). */
-  giveAdmin(id: string): Promise<void> { return this.host.use((v) => v.giveAdmin(id)); }
-  /** Stop being an admin yourself. */
-  dropAdmin(): Promise<void> { return this.host.use((v) => v.dropAdmin()); }
-  /** Owners: take admin (and owner) rights from a member. */
-  takeAdmin(id: string): Promise<void> { return this.host.use((v) => v.takeAdmin(id)); }
-  /** Owners: make a member an owner (and admin). */
-  giveOwner(id: string): Promise<void> { return this.host.use((v) => v.giveOwner(id)); }
-  /** Owners: take owner rights from a member, yourself included; they stay an admin. */
-  takeOwner(id: string): Promise<void> { return this.host.use((v) => v.takeOwner(id)); }
+  /** Give a member (by member id) a role; yourself included (a lower one). */
+  setRole(id: string, role: Role): Promise<void> { return this.host.use((v) => v.setRole(id, role)); }
 
   /** Uploaded versions of a file, newest first (rev, when, who). */
   versions(path: string) {
@@ -247,12 +282,12 @@ export class VaultSetup {
     return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.restoreTo(prefix.trim(), rev, dry); });
   }
 
-  /** Let `req` in (read again first: it may be gone, or found to be posted with two signing keys). */
-  async accept(req: JoinRequest): Promise<void> {
+  /** Let `req` in with `role` (read again first: it may be gone, or found to be posted with two signing keys). */
+  async accept(req: JoinRequest, role: Role = "editor"): Promise<void> {
     await this.host.use(async (v) => {
       const now = (await v.pendingRequests()).find((r) => r.recipient === req.recipient);
       if (!now) throw new SetupError(`${req.name || "This person"} is no longer waiting (already let in?).`);
-      await v.acceptRequest(now);
+      await v.acceptRequest(now, role);
     });
   }
 }

@@ -45,9 +45,9 @@ async function pair(): Promise<{ a: Peer; b: Peer; ch: FakeChannel; cleanup: () 
   const a = new Peer(join(tmp, "alice")), b = new Peer(join(tmp, "bob"));
   const ia = await newIdentity(), ib = await newIdentity();
   await mkdir(a.root); await mkdir(b.root);
-  a.vault = await Vault.create(new NodeFiles(a.root), ia, ch.transport(), "alice");
+  a.vault = await Vault.create(new NodeFiles(a.root), ia, ch.transport("alice"), "alice");
   await a.vault.addMember(ib.recipient, "bob", w.signerOf(ib.signing));
-  b.vault = await Vault.join(new NodeFiles(b.root), ib, ch.transport(), a.vault.vaultId!);
+  b.vault = await Vault.join(new NodeFiles(b.root), ib, ch.transport("bob"), a.vault.vaultId!);
   return { a, b, ch, cleanup: () => rm(tmp, { recursive: true, force: true }) };
 }
 
@@ -269,11 +269,11 @@ test("only admins change members; ownership passes on", async () => {
   const { a, b, ch, cleanup } = await pair();
   const ic = await newIdentity();
   await assert.rejects(b.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing)), /only an admin/);
-  await a.vault.giveOwner("bob");
+  await a.vault.setRole("bob", "owner");
   await b.vault.pull();
   assert.ok(b.vault.isAdmin && b.vault.isOwner);
   await b.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
-  await a.vault.dropAdmin();
+  await a.vault.setRole("alice", "editor");
   await a.vault.pull();
   assert.ok(!a.vault.isAdmin);
   assert.deepEqual(a.vault.members.map((m) => [m.name, m.admin, m.owner]), [["alice", false, false], ["bob", true, true], ["carol", false, false]]);
@@ -389,6 +389,26 @@ test("a join request posted again with someone else's signing key is refused", a
   assert.equal(reqs.length, 1);
   assert.ok(reqs[0].conflict);
   await assert.rejects(a.vault.acceptRequest(reqs[0]), /different signing keys/);
+  await cleanup();
+});
+
+test("a join request from my own Telegram account is marked; people are let in with a role", async () => {
+  const { a, ch, cleanup } = await pair();
+  const phone = await newIdentity(), carol = await newIdentity();
+  await Vault.postJoinRequest(ch.transport("alice"), phone, a.vault.vaultId!, "alice phone");
+  await Vault.postJoinRequest(ch.transport("carol"), carol, a.vault.vaultId!, "carol");
+  const reqs = await a.vault.pendingRequests();
+  assert.deepEqual(reqs.map((r) => [r.name, r.fromMe]), [["alice phone", true], ["carol", false]]);
+  await a.vault.acceptRequest(reqs[0], "owner");
+  await a.vault.acceptRequest(reqs[1], "viewer");
+  assert.deepEqual(a.vault.members.map((m) => [m.name, m.role]), [["alice", "owner"], ["bob", "editor"], ["alice phone", "owner"], ["carol", "viewer"]]);
+  await cleanup();
+});
+
+test("a descriptor from a newer tgsync stops the sync with 'Update tgsync'", async () => {
+  const { b, ch, cleanup } = await pair();
+  await ch.transport().send(KIND.descriptor, new TextEncoder().encode('{"v":4}'));
+  await assert.rejects(b.vault.pullChanges(), /newer tgsync, so syncing stopped\. Update tgsync/);
   await cleanup();
 });
 

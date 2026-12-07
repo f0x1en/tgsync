@@ -15,7 +15,7 @@ const AXE = await readFile("node_modules/axe-core/axe.min.js", "utf8");
 const a11y = []; // serious or critical problems axe-core finds on any screen
 await rm(SHOTS, { recursive: true, force: true });
 await mkdir(SHOTS, { recursive: true });
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const server = createServer(async (req, res) => {
   const p = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
   try { const d = await readFile(join(DIST, p)); res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream" }); res.end(d); }
@@ -49,6 +49,7 @@ window.__btn = (t) => {
   if (!b) { b = all.find((b) => { const m = b.closest("details.menu:not([open])"); return !!m && m.offsetParent !== null; }); if (b) b.closest("details.menu").open = true; } // in a closed menu: open it, as a person would
   if (!b) throw new Error("no button " + t); b.click(); return true; };
 window.__fill = (sel, v) => { const e = document.querySelector(sel); if (!e) throw new Error("no " + sel); e.value = v; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return true; };
+window.__door = (t) => { const b = [...document.querySelectorAll(".door")].find((b) => b.querySelector(".door-title").textContent === t); if (!b) throw new Error("no door " + t); b.click(); return true; };
 window.__file = (p) => { const b = [...document.querySelectorAll(".file")].find((b) => b.title === p); if (!b) throw new Error("no file " + p); b.click(); return true; };
 window.__text = () => { const e = document.querySelector(".editor"); if (!e) throw new Error("no editor"); return e.cmView ? e.cmView.state.doc.toString() : e.value; };
 window.__type = (f) => { const e = document.querySelector(".editor"); if (e.cmView) { const v = e.cmView; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: f(v.state.doc.toString()) } }); } else { e.value = f(e.value); e.dispatchEvent(new Event("input", { bubbles: true })); } return true; };
@@ -127,29 +128,35 @@ try {
   const A = await tab("alice", true), B = await tab("bob", false);
   await A.size(1280, 800); await B.size(1280, 800);
 
-  step("alice: home, new vault, setup");
+  step("alice: home, the start door");
   await A.go(URL0);
-  await A.until(`!!document.querySelector("#view form input")`, "home");
+  await A.until(`document.querySelectorAll(".door").length === 3`, "home with 3 doors");
   await shots(A, "01-home");
   await A.axe("home");
-  await A.ev(`__fill("#view form input", "Team"); document.querySelector("#view form").requestSubmit(); true`);
-  await A.until(`document.body.innerText.includes("Two steps")`, "setup");
-  await A.ev(`__fill("details.more input", "alice")`);
-  await A.until(`document.body.innerText.includes("Two steps")`, "setup again");
+  await A.ev(`__door("Start a new vault")`);
+  await A.until(`!!document.querySelector(".door-page")`, "start door");
+  await A.ev(`__btn("Back")`);
+  await A.until(`document.querySelectorAll(".door").length === 3`, "back on the doors");
+  await A.ev(`__door("Start a new vault")`);
+  await A.until(`!!document.querySelector(".door-page")`, "start door again");
+  await A.ev(`__btn("Start")`);
+  await A.until(`document.getElementById("toasts").innerText.includes("Give the vault a name")`, "a name is asked for");
+  if ((await A.ev(`document.querySelectorAll(".door").length`)) !== 0) throw new Error("left the door page after a failed start");
+  await A.ev(`__fill("[aria-label='Vault name']", "Team"); __fill("details.more input", "alice")`);
   await shots(A, "02-setup");
   await A.axe("setup");
 
   step("alice: import notes and a picture, start the vault");
   await A.ev(`__pick(${JSON.stringify({
-    "Welcome.md": "# Welcome\n\nThis vault syncs through a private Telegram group.\n\n![[cover.png|240]]\n\n- [x] Make the vault\n- [ ] Invite the team\n\nSee [[Plans/Sprint]] and [[Ideas]].\n",
+    "Welcome.md": "# Welcome\n\nThis vault syncs through a private Telegram group.\n\n![[cover.png|240]]\n\n- [x] Make the vault\n- [ ] Invite the team\n\nSee [[Plans/Sprint]] and [[Ideas]]. The [whole plan](Plans/Sprint.md#Tasks).\n",
     "Plans/Sprint.md": "# برنامه اسپرینت\n\nاین هفته نمودارهای **use case** را تمام می‌کنیم.\n\n| کار | مسئول |\n|---|---|\n| نمودار کلاس | مسعود |\n| requirements | آرش |\n\nThis week: finish the diagrams.\n",
     "Ideas.md": "# Ideas\n\n1. Offline first\n2. Search inside notes\n",
     "Daily/2026-12-01.md": "# Monday\n",
     "attachments/cover.png": "PNG",
     ".obsidian/app.json": JSON.stringify({ attachmentFolderPath: "attachments" }) })})`);
-  await A.ev(`__btn("Host a new one"); __btn("Import a folder")`);
-  await A.until(`document.body.innerText.includes("files in this vault will be uploaded")`, "import");
-  await A.ev(`__btn("Start vault")`);
+  await A.ev(`__btn("Import a folder")`);
+  await A.until(`document.body.innerText.includes("files picked")`, "import");
+  await A.ev(`__btn("Start")`);
   await A.synced("alice synced");
 
   step("alice: the note shows its picture");
@@ -205,19 +212,20 @@ try {
   await A.shot("06-members");
   await A.ev(`__btn("Close")`);
 
-  step("bob: new vault, join with the invite");
+  step("bob: join with the invite");
   await B.go(URL0);
   await B.ev(`__btn("All vaults")`).catch(() => {});
-  await B.until(`!!document.querySelector("#view form input")`, "bob home");
+  await B.until(`document.querySelectorAll(".door").length === 3`, "bob home");
   await B.until(`/\\d+ files/.test(document.querySelector(".cover")?.textContent ?? "")`, "the vault's cover: its files and last sync");
   if (await B.ev(`!!document.getElementById("vault-menu")`)) throw new Error("home still shows the last vault's menu");
   await shots(B, "01b-vaults");
   await B.axe("home with a vault");
-  await B.ev(`__fill("#view form input", "Team (bob)"); document.querySelector("#view form").requestSubmit(); true`);
-  await B.until(`document.body.innerText.includes("Two steps")`, "bob setup");
-  await B.ev(`__fill("details.more input", "bob")`);
-  await B.until(`document.body.innerText.includes("Two steps")`, "bob setup again");
-  await B.ev(`__btn("Join a friend's vault"); __fill(".panel textarea", ${JSON.stringify(invite)}); __btn("Join")`);
+  await B.ev(`__door("Join with an invite")`);
+  await B.until(`document.querySelector("[aria-label='Vault name']")?.value === "Shared vault"`, "join door, the name filled in");
+  await B.ev(`__fill("[aria-label='Invite']", "not an invite"); __btn("Join")`);
+  await B.until(`document.getElementById("toasts").innerText.includes("not a whole tgsync invite")`, "a broken invite is named");
+  if (await B.ev(`(async () => { for await (const [n] of (await (await navigator.storage.getDirectory()).getDirectoryHandle("demo-vaults")).entries()) if (n === "Shared vault") return true; return false; })()`)) throw new Error("a failed join left a vault behind");
+  await B.ev(`__fill("[aria-label='Vault name']", "Team (bob)"); __fill("details.more input", "bob"); __fill("[aria-label='Invite']", ${JSON.stringify(invite)}); __btn("Join")`);
   await B.until(`document.body.innerText.includes("Waiting to be let in")`, "bob waiting");
   const code = await B.ev(`document.querySelector(".code").textContent`);
   await B.shot("07-waiting");
@@ -236,6 +244,34 @@ try {
   await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "bob has notes", 30000);
   await B.ev(`__file("Welcome.md")`);
   await B.until(`[...document.querySelectorAll("#view img")].some((i) => i.naturalWidth > 0)`, "bob sees the picture", 30000);
+
+  step("alice makes bob a viewer: he reads, cannot write; then an owner");
+  const bobRole = `dialog[open] select[aria-label^="Role of bob"]`;
+  await A.ev(`__btn("Members")`);
+  await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members");
+  await A.ev(`__fill(${JSON.stringify(bobRole)}, "viewer")`);
+  await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "viewer" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is a viewer", 30000);
+  await shots(A, "07b-members");
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`document.getElementById("status").textContent === "Synced · read-only"`, "bob is read-only", 30000);
+  await B.ev(`__btn("Edit")`);
+  await B.until(`!!document.querySelector(".readonly") && document.querySelector(".editor")?.cmView.state.readOnly === true && !document.querySelector(".fmt")`, "bob's note is read-only", 10000);
+  const before = await B.ev(`__text()`);
+  await B.ev(`document.querySelector(".editor").cmView.dispatch({ changes: { from: 0, insert: "viewer typed " } }); document.querySelector(".cm-task")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); true`);
+  if (await B.ev(`__text()`) !== before) throw new Error("a viewer's note changed");
+  await shots(B, "07c-viewer");
+  await A.ev(`__btn("Members")`);
+  await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members again");
+  await A.ev(`__fill(${JSON.stringify(bobRole)}, "owner")`);
+  await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "owner" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is an owner", 30000);
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Sync now")`);
+  await B.synced("bob synced, not read-only");
+  await B.until(`!document.querySelector(".readonly")`, "bob's banner gone");
+  await B.ev(`__btn("Members")`);
+  await B.until(`[...document.querySelectorAll("dialog[open] select")].filter((s) => s.value === "owner").length === 2`, "bob sees two owners, himself one", 30000);
+  await B.ev(`__btn("Close")`);
 
   step("both edit one note at once; both edits survive");
   await A.ev(`__file("Ideas.md")`); await A.until(`!!document.querySelector(".seg")`, "alice open");
@@ -302,6 +338,31 @@ try {
   await A.ev(`__btn("Sync now")`); await A.synced("alice pushed move");
   await B.ev(`__btn("Sync now")`);
   await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Plans/2026-12-01.md") && ![...document.querySelectorAll(".file")].some((b) => b.title === "Daily/2026-12-01.md")`, "moved at bob", 30000);
+
+  step("alice renames a note and a picture: the links to them follow");
+  const rename = async (from, to) => {
+    await A.ev(`__file(${JSON.stringify(from)})`); await A.until(`!!document.querySelector(".filebar .menu summary")`, "file open");
+    await A.ev(`document.querySelector(".filebar .menu summary").click(); __btn("Rename")`);
+    await A.until(`!!document.querySelector("dialog[open] input")`, "rename dialog");
+    await A.ev(`__fill("dialog[open] input", ${JSON.stringify(to)}); __btn("Rename")`);
+    await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === ${JSON.stringify(to)})`, `renamed to ${to}`);
+  };
+  await rename("Plans/Sprint.md", "Archive/Sprint plan.md");
+  await A.until(`document.getElementById("toasts").innerText.includes("Updated links in 1 note")`, "links updated");
+  await rename("attachments/cover.png", "attachments/cover art.png");
+  await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".cm-content")`, "welcome editor");
+  const welcome = await A.ev(`__text()`);
+  for (const want of ["See [[Sprint plan]] and [[Ideas]].", "[whole plan](Archive/Sprint%20plan.md#Tasks)", "![[cover art.png|240]]"])
+    if (!welcome.includes(want)) throw new Error(`Welcome.md lacks ${want}:\n${welcome}`);
+  await A.until(`[...document.querySelectorAll(".cm-picture img")].some((i) => i.naturalWidth > 0)`, "the renamed picture still shows");
+
+  step("alice downloads a key backup (restored at the end)");
+  await A.ev(`const o = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => { window.__backup = t; }); return o.call(URL, b); }; __btn("Settings")`);
+  await A.until(`!!document.querySelector("dialog[open] input[type=password]")`, "settings");
+  await A.ev(`__fill("[aria-label='Backup password']", "long password"); __fill("[aria-label='Backup password again']", "long password"); __btn("Download key backup")`);
+  await A.until(`(window.__backup ?? "").startsWith("-----BEGIN AGE ENCRYPTED FILE-----")`, "backup made", 30000).catch(async (e) => { throw new Error(e.message + "\nTOASTS: " + await A.ev(`document.getElementById("toasts").innerText`)); });
+  const backup = await A.ev(`window.__backup`);
+  await A.ev(`__btn("Close")`);
 
   step("history");
   await A.ev(`__btn("History")`);
@@ -373,6 +434,29 @@ try {
   await A.until(`document.querySelector(".filebar .menu").open`, "file menu open");
   await A.key("Escape");
   await A.until(`!document.querySelector(".filebar .menu").open && document.activeElement === document.querySelector(".filebar .menu summary")`, "Esc closes the menu, focus back on its button");
+
+  step("the browser loses alice's vault; her key backup brings it back at once, as an owner");
+  await A.ev(`__btn("All vaults")`);
+  await A.until(`[...document.querySelectorAll(".cover-name")].some((c) => c.textContent === "Team")`, "alice's vault listed");
+  await A.ev(`[...document.querySelectorAll(".cover")].find((c) => c.querySelector(".cover-name").textContent === "Team").click(); true`);
+  await A.until(`document.getElementById("vault-name").textContent === "Team" && document.querySelectorAll(".file").length > 0`, "alice's vault open");
+  await A.ev(`__btn("Settings")`);
+  await A.until(`!!document.querySelector("dialog[open]")?.innerText.includes("Remove from this browser")`, "settings");
+  await A.ev(`__btn("Remove from this browser")`);
+  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Delete")`, "asked to confirm");
+  await A.ev(`__btn("Delete")`);
+  await A.until(`document.querySelectorAll(".door").length === 3 && ![...document.querySelectorAll(".cover-name")].some((c) => c.textContent === "Team")`, "Team gone");
+  await A.ev(`__door("I have a key backup")`);
+  await A.until(`!!document.querySelector("[aria-label='Key backup']")`, "backup door");
+  await A.ev(`__fill("[aria-label='Key backup']", ${JSON.stringify(backup)}); __fill("[aria-label='Backup password']", "wrong password"); __fill("details.more input", "alice"); __btn("Restore")`);
+  await A.until(`document.getElementById("toasts").innerText.includes("Wrong password")`, "wrong password refused", 30000);
+  await A.shot("08b-backup-door");
+  await A.axe("backup door");
+  await A.ev(`__fill("[aria-label='Backup password']", "long password"); __btn("Restore")`);
+  await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "Team back at once, with the notes", 30000);
+  await A.ev(`__btn("Members")`);
+  await A.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && l.querySelector("select")?.value === "owner")`, "an owner, as before", 30000);
+  await A.ev(`__btn("Close")`);
 
   if (a11y.length) throw new Error(`accessibility problems (axe-core):\n  ${a11y.join("\n  ")}`);
 

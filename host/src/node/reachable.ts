@@ -16,15 +16,16 @@ export function watchConnection(tg: Watched): void {
   });
 }
 
-/** `p`, or a TransportError once `tg` has been unable to reach Telegram for `ms` in a row. */
-export function whileReachable<T>(tg: object, p: Promise<T>, ms = OFFLINE_MS): Promise<T> {
+/** `p`, or a TransportError once `tg` has been unable to reach Telegram for `ms` in a row. `then`: what to do next. */
+export function whileReachable<T>(tg: object, p: Promise<T>, ms = OFFLINE_MS, then = "Nothing was lost: tgsync tries again by itself."): Promise<T> {
   let t: number | undefined;
   const dead = new Promise<never>((_, no) => {
     t = window.setInterval(() => {
       const since = downSince.get(tg);
       if (since != null && Date.now() - since >= ms) {
-        no(new OfflineError(`no connection to Telegram for ${Math.round(ms / 1000)}s (network or proxy down?); ` +
-          "nothing was lost: run the same command again when the connection is back"));
+        no(new OfflineError(`Can't reach Telegram (no connection for ${Math.round(ms / 1000)} s). Check that this device is online. ` +
+          "If Telegram is blocked where you are, turn on a VPN (on a computer, a proxy in tgsync's settings, Advanced, works too). " +
+          then));
       }
     }, Math.min(1000, ms));
   });

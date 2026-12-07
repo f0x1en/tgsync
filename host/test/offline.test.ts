@@ -17,7 +17,7 @@ const later = <T>(ms: number, v: T) => new Promise<T>((ok) => setTimeout(() => o
 test("a call fails once Telegram is unreachable long enough", async () => {
   const { tg, emit } = fakeClient();
   emit("connecting");
-  await assert.rejects(whileReachable(tg, never, 50), /no connection to Telegram/);
+  await assert.rejects(whileReachable(tg, never, 50), /Can't reach Telegram \(no connection for 0 s\).*VPN/);
 });
 
 test("reconnecting in time keeps the call alive; a slow call on a live connection is not cut", async () => {

@@ -34,6 +34,8 @@ export default class TgsyncPlugin extends Plugin {
   setup!: VaultSetup;
   state: State = "synced";
   lastError = "";
+  /** We are a viewer in this vault (as of the last sync): our changes are not uploaded. */
+  readOnly = false;
   /** When the last sync finished without a problem (ms; 0: not yet since Obsidian started). */
   lastSync = 0;
   /** What sync did since Obsidian started, newest last (the Sync log window): [ms, text]. */
@@ -177,7 +179,7 @@ export default class TgsyncPlugin extends Plugin {
     // phones have no status bar: say it once when sync stops working, and once when it works again
     if (Platform.isMobile) {
       if ((state === "offline" || state === "error") && this.told !== state) {
-        new Notice(state === "offline" ? "tgsync: offline. Your changes upload when you are back online." : `tgsync: ${this.lastError}`, 10_000);
+        new Notice(state === "offline" ? "tgsync: can't reach Telegram. Your changes upload once it can. If Telegram is blocked where you are, turn on a VPN." : `tgsync: ${this.lastError}`, 10_000);
         this.told = state;
       } else if (state === "synced" && this.told) {
         new Notice("tgsync: back in sync.");
@@ -190,9 +192,11 @@ export default class TgsyncPlugin extends Plugin {
       "not set up": "tgsync: not set up", waiting: "tgsync: waiting to be let in", error: "⚠ Sync problem",
     };
     const n = this.pending.length;
-    this.bar.setText(text[state] + (n ? ` · ${n} waiting to join` : ""));
+    this.bar.setText(text[state] + (this.readOnly && state === "synced" ? " · read-only" : "") + (n ? ` · ${n} waiting to join` : ""));
     this.tab?.refreshStatus();
-    this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError : "tgsync: click to sync now");
+    this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError
+      : this.readOnly ? "tgsync: read-only in this vault (you are a viewer): your changes stay on this device. Click to sync now"
+      : "tgsync: click to sync now");
   }
 
   /** What syncs changed (settings): save it, write this device's ignore file, sync with the new rules. */
@@ -233,7 +237,8 @@ export default class TgsyncPlugin extends Plugin {
     this.show("syncing");
     try {
       await this.saveEditors();
-      const [pushed, pulled, asks] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks] as const);
+      const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const);
+      this.readOnly = readOnly;
       this.tell(pushed, pulled, loud);
       this.record(pushed, pulled);
       this.warnObsidianSync();
@@ -299,7 +304,7 @@ export default class TgsyncPlugin extends Plugin {
     this.lastAsk = Date.now();
     let reqs: Ask[];
     try {
-      reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode) : []));
+      reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : []));
     } catch { return; } // next time
     const known = new Set(this.pending.map((r) => r.recipient));
     this.pending = reqs.filter((r) => !this.settings.refused.includes(r.recipient));

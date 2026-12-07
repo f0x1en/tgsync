@@ -274,27 +274,66 @@ test("stop syncing a vault: files stay, its state moves aside (never synced), an
   });
 });
 
-test("owners make admins and owners; an admin cannot touch the owner", async () => {
+test("roles: owners give any role, an admin cannot touch the owner, a viewer's changes are not uploaded", async () => {
   await both(async (a, b) => {
     const list = await a.setup.members();
     assert.ok(list.owner, "the vault's creator is its owner");
     const bob = list.members.find((m: any) => !m.you), alice = list.members.find((m: any) => m.you);
-    await a.setup.giveAdmin(bob.id);
+    assert.deepEqual([alice.role, bob.role], ["owner", "editor"]);
+    await a.setup.setRole(bob.id, "admin");
     assert.ok((await b.setup.members()).admin, "bob is an admin now");
     await assert.rejects(b.setup.remove(alice.id), /only remove plain members/);
-    await assert.rejects(b.setup.takeAdmin(alice.id), /only an owner/);
-    await a.setup.takeAdmin(bob.id);
-    assert.ok(!(await b.setup.members()).admin, "the owner took it back");
-    await a.setup.giveOwner(bob.id);
+    await assert.rejects(b.setup.setRole(alice.id, "viewer"), /only an owner/);
+    await a.setup.setRole(bob.id, "viewer");
+    const t = await b.setup.members();
+    assert.ok(t.readOnly && !t.admin, "bob is a viewer");
+    writeFileSync(join(B, "by-viewer.md"), "x\n");
+    await b.sync(false);
+    assert.equal(b.state, "synced", b.lastError);
+    assert.ok(b.readOnly);
+    await a.sync(false);
+    assert.ok(!existsSync(join(A, "by-viewer.md")), "a viewer's change is not uploaded");
+    await a.setup.setRole(bob.id, "owner");
     assert.ok((await b.setup.members()).owner, "two owners");
-    await b.setup.takeOwner(bob.id);
-    await b.setup.dropAdmin();
+    await b.sync(false);
+    await a.sync(false);
+    assert.ok(existsSync(join(A, "by-viewer.md")), "uploaded once bob may write again");
+    await b.setup.setRole(bob.id, "editor");
     assert.ok(!(await b.setup.members()).admin, "bob stepped down");
     await a.setup.remove(bob.id);
     assert.equal((await a.setup.members()).members.length, 1);
     await b.sync(false);
     assert.equal(b.state, "error");
     assert.match(b.lastError, /removed/);
+  });
+});
+
+test("my second device is let in as an owner; a key backup brings a lost device back with its rights", async () => {
+  await both(async (a) => {
+    const P = join(tmp, "alice-phone"), N = join(tmp, "alice-new"), O = join(tmp, "other");
+    for (const d of [P, N, O]) mkdirSync(d, { recursive: true });
+    const phone = await start(P, { account: "alicephone" }), lost = await start(N, { account: "alicenew" }), other = await start(O, { account: "bob" });
+    try {
+      const w = await phone.setup.join(await a.setup.invite());
+      const ask = (await requests(a)).find((r) => r.code === w.code);
+      assert.equal(ask.myRole, "owner");
+      await a.setup.accept(ask, "owner");
+      await phone.sync(false);
+      assert.equal(phone.state, "synced", phone.lastError);
+      assert.ok((await phone.setup.members()).owner, "the second device is an owner at once");
+
+      const text = await a.setup.keyBackup("long password");
+      await assert.rejects(a.setup.restoreKeys(text, "long password"), /already set up/);
+      await assert.rejects(other.setup.restoreKeys(text, "long password"), /already uses other keys/);
+      await assert.rejects(lost.setup.restoreKeys(text, "wrong password"), /Wrong password/);
+      const vaults = await lost.setup.restoreKeys(text, "long password");
+      assert.deepEqual(vaults.map((v: any) => v.name), ["alice"]);
+      assert.equal(await lost.setup.join(vaults[0].code), null, "in at once: no one has to let it in");
+      const t = await lost.setup.members();
+      assert.ok(t.owner, "with the old device's rights");
+      assert.equal(t.members.find((m: any) => m.you).id, (await a.setup.members()).members.find((m: any) => m.you).id, "as the same member");
+      assert.ok(existsSync(join(N, "welcome.md")), "the files came down");
+    } finally { await phone.onunload(); await lost.onunload(); await other.onunload(); }
   });
 });
 

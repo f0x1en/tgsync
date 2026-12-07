@@ -73,3 +73,59 @@ Colours: the desktop palette (neutral greys, amber for links/focus/highlights, n
       private storage and offline mode (both need https or localhost).
       Done on `web`: README opens with the demo link, four web screenshots and "Use it in your browser"; the
       plugin part follows. Homepage and description set. GitHub shows `main`'s README: it needs `web` merged.
+
+## Loop 3 (2026-12-06): trust and safety, from the user's answers. Covers the plugin, the core and web.
+
+Same rule as loop 2. Order: what can lose someone's notes first.
+
+- [x] 14. Keys survive a lost device: export a device's keys (owners and admins included, with their rights) and
+      import them on another device, in the plugin and on web. Also "add this device" from one that has access.
+      Done: a password-locked key backup (age passphrase; keys, record numbers, API key, the vault's invite; never the
+      Telegram login). Restoring it and pressing Join gets in at once with the old rights. Keys already on a device
+      are never replaced if a vault may use them. A second device keeps its own keys: owners let it in with
+      "let in as owner" (fewer conflicts than two devices sharing keys; a lost one can be removed alone).
+- [x] 15. Errors name the fix, everywhere: every failure the user can meet (Telegram unreachable or blocked → a VPN
+      is needed, wrong API key, flood wait, storage full, browser storage cleared, offline) gets one plain message
+      that says what happened and what to do. Start with "cannot reach Telegram". List each case in the commit.
+      Done (2026-12-07): can't reach Telegram (sync and login: says check online, VPN, proxy; a login no longer waits
+      forever when Telegram is blocked, checked through a proxy that never answers: fails after 30 s); wrong API key;
+      repeated flood waits; reading the group waits out a flood wait; browser storage full (web); web shows a failed
+      automatic sync once as a message, not only in the status pill. Left: browser storage cleared (what the person
+      sees, and that a key backup brings the vault back).
+      Done (2026-12-07, with the user): the first run is redone. The home page lists your vaults and 3 doors: Start
+      a new vault, Join with an invite, I have a key backup. Each door is its own page with Back; its one button logs
+      in if needed and then starts, joins or restores ("Log in and join"). Join fills in the name "Shared vault"
+      (invites carry no name). A key backup brings its vaults back by name, in at once with the old rights. A vault
+      shows up only when its door works; a vault never set up opens the doors with its name filled in. The restore
+      box on the old setup page is gone. e2e: the browser loses alice's vault, her backup brings it back as owner.
+- [x] 16. Roles: one per member, picked from a dropdown (Owner, Admin, Editor, Viewer), also when letting someone in
+      (default Editor). Viewers sync down and cannot change anything: every client skips their records (the core,
+      descriptor v3). A join request from your own Telegram account shows as "Your device", with your role picked.
+      Older tgsync must update: a newer descriptor stops the sync with "Update tgsync".
+      Done (2026-12-07): replaces the "let in as owner" button and the Make/Remove admin and owner buttons. Checked:
+      core tests, plugin and web tests, e2e (viewer banner and read-only editor), real Telegram (`npm run -s live`:
+      viewer's change stays local, then syncs as editor; a request from the owner's own account is marked).
+      Real Obsidian 1.15 (over CDP): "Your device asks to join" with Owner picked, let in as Editor, then Viewer from the Members dropdown.
+- [x] 17. Moving or renaming a note rewrites the [[links]] to it (web; the plugin gets this from Obsidian).
+      Done (2026-12-07, the user's choices): rename, move and drag rewrite at once, with "Updated links in N notes".
+      [[links]] take the shortest form that finds the file (as Obsidian does); #heading, |alias and |size stay.
+      Markdown links ([text](path.md), ![](pic.png)) get the new path. A moved note's own relative links follow it.
+      Not done: links inside code blocks are rewritten too. e2e: a note and a picture renamed, Welcome.md follows.
+- [x] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
+      flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
+      flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.
+      Done (2026-12-07, the user's choices): no report (Obsidian's store forbids client-side telemetry; the user
+      dropped it). Each account learns instead: a lasting floor under its slow-down, 1.5x per flood wait (a wait of
+      60 s or more: twice), up to 8x, one step down per calm 3 days. The default stays 30 s; the floor slows only
+      accounts that were hit. Kept in pace.json (already remembered across restarts). Tests: host/test/pace.test.ts.
+- [x] 19. Persian and English mixed in one note: typing, cursor movement, selection, lists and checkboxes on
+      desktop and phone (e2e where it can, a real phone for the rest).
+      Done on a Samsung A23 (Firefox, Persian keyboard driven over adb): the editor was right. The reading view
+      put Persian list items on the left with their bullets on the right, aligned a Persian line after an
+      English one to the left, and on phones shrank to its longest line (fixed). Not checked: selection handles.
+- [x] 20. Real phone check (Android over adb): keyboard does not hide the text, install as an app, sync.
+      Checked: the keyboard leaves the typed line and the formatting bar in view; 60+ lines typed at a person's
+      speed arrive intact (adb's whole-line bursts can misplace a letter: not seen at human speed). Left: install.
+      Decided (2026-12-07, the user): no app. Fennec on the A23 offered only a plain shortcut that opens in a tab,
+      so the install part (manifest, app icons, service worker, offline start) is removed: tgsync web is a website.
+Later, to discuss first: a Telegram bot as a second backend (maybe no account needed).

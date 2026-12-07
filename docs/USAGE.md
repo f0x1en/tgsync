@@ -1,0 +1,77 @@
+# Using tgsync
+
+How to start, join and use a vault, in the browser and in Obsidian. Back to the [README](../README.md).
+
+## Use it in your browser
+
+1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. It is a website, not an app to install.
+2. Pick a door: **Start a new vault**, **Join with an invite** a friend sent you, or **I have a key backup**.
+3. Press **Log in and start** (or join, or restore): phone number, then the code Telegram sends.
+   Starting a vault also needs a free Telegram API key, once (my.telegram.org, API development tools);
+   joining does not, the invite brings it.
+4. Write. The dot next to the vault's name shows the sync state; tap it to sync now. Invite people
+   from the vault's menu, **Members**.
+
+Nothing to install or host: the site is a static page, your notes live in your browser's private storage
+and, encrypted, in your Telegram group. Where Telegram is blocked, syncing needs a VPN (the page itself
+loads anyway).
+
+## Use it in Obsidian
+
+The same vaults and invites work in the Obsidian plugin, on computers and phones.
+
+<p>
+  <img src="setup.png" alt="The plugin's first screen: join a vault with an invite, or start a new one" width="480">
+  <img src="phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="190">
+</p>
+
+### Install (2 minutes, the same on a computer and a phone)
+
+1. Install **BRAT**: open this link (paste it into your browser's address bar) →
+   `obsidian://show-plugin?id=obsidian42-brat` → **Install** → **Enable**.
+   (Or Settings → Community plugins → Browse → search BRAT.)
+2. Install tgsync: open `obsidian://brat?plugin=f0x1en/tgsync` → **Add plugin**.
+   (Or command palette → **BRAT: Add a beta plugin** → paste `f0x1en/tgsync`.)
+3. Settings → Community plugins → enable **tgsync**. If Obsidian asks, turn off restricted mode first.
+
+BRAT keeps it updated on every device. No BRAT? Download `main.js`, `manifest.json` and `styles.css` from the
+[latest release](https://github.com/f0x1en/tgsync/releases/latest) into
+`<vault>/.obsidian/plugins/tgsync/`.
+
+### Use
+
+Settings → tgsync asks one thing first: **Join a vault** (you have an invite) or **Start a vault**.
+
+Starting (you, the owner):
+
+1. **Get your Telegram API key** (once, 1 minute): my.telegram.org → API development tools →
+   create an app (any name) → paste its api_id and api_hash into the two boxes.
+2. **Log in to Telegram**: phone number, then the code Telegram sends you.
+3. **Start**: makes the private group and uploads the vault.
+4. **Copy invite** and send it to a friend (or to yourself, for your phone or another computer).
+
+Joining (the new device): **Join a vault** → paste the invite → **Join** → phone number → code.
+No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
+a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
+Telegram account shows as *"Your device"*, with your role picked.
+
+Roles (Settings → tgsync → Members, one dropdown per person): **Owner** can do everything; **Admin**
+lets people in, removes editors and viewers, switches them between the two; **Editor** reads and
+changes notes; **Viewer** only reads (their changes stay on their device; everyone's tgsync skips them).
+
+The code next to a name tells two Sams apart: ask your friend which code they see.
+
+Then just write. The status bar shows ✓ Synced; click it to sync now. Settings → tgsync has the
+status, **What syncs on this device**, **Deleted files**, **Vault history**, the **Sync log**,
+members, and **Stop syncing** (files stay; then join or start another vault there). Right-click a
+file → **Older versions (tgsync)**. Removing a member changes the key: they can't read anything new.
+
+**Two accounts on one computer** (say two vault windows): Settings → tgsync → Advanced →
+Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy (desktop);
+on a phone, use a VPN app.
+
+**Phones:** install the same way (BRAT works on phones), then log in and join from an invite, like a
+second computer. Keys and the Telegram login stay in that vault's Keychain on the phone (Obsidian's encrypted
+secret storage; each vault on a phone logs in once): reinstalling Obsidian there means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
+
+<img src="synced.png" alt="The plugin once synced: status, history, what syncs on this device" width="560">

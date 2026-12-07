@@ -21,6 +21,55 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
+     * Add a member with a role (owner, admin, editor or viewer) in one descriptor.
+     * @param {string} recipient
+     * @param {string} name
+     * @param {string | null | undefined} signer
+     * @param {string} role
+     * @param {number} created
+     * @param {Uint8Array | number[]} seed
+     * @returns {Uint8Array}
+     */
+    addMemberAs(recipient, name, signer, role, created, seed) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            const val6 = +created;
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+            try {
+                ptr0 = passStringToWasm0(recipient, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(name, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = isLikeNone(signer) ? 0 : passStringToWasm0(signer, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
+                len2 = WASM_VECTOR_LEN;
+                ptr3 = passStringToWasm0(role, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
+                len3 = WASM_VECTOR_LEN;
+                ptr4 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
+                len4 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr4) { wasm.__wbindgen_export5(ptr4, len4 * 1, 1); }
+                if (ptr3) { wasm.__wbindgen_export5(ptr3, len3 * 1, 1); }
+                if (ptr2) { wasm.__wbindgen_export5(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            wasm.engine_addMemberAs(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, val6, ptr4, len4);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeFromExternrefTable0(r2);
+            }
+            var v7 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export5(r0, r1 * 1, 1);
+            return v7;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @param {string} recipient
      * @param {string} name
      * @param {string | null | undefined} signer
@@ -80,32 +129,6 @@ export class Engine {
     cursor() {
         const ret = wasm.engine_cursor(this.__wbg_ptr);
         return ret;
-    }
-    /**
-     * @param {number} created
-     * @param {Uint8Array | number[]} seed
-     * @returns {Uint8Array}
-     */
-    dropAdmin(created, seed) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val2 = +created;
-            const ptr0 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
-            const len0 = WASM_VECTOR_LEN;
-            wasm.engine_dropAdmin(retptr, this.__wbg_ptr, val2, ptr0, len0);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            if (r3) {
-                throw takeFromExternrefTable0(r2);
-            }
-            var v3 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export5(r0, r1 * 1, 1);
-            return v3;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
     }
     /**
      * Key epoch new data is sealed with.
@@ -188,78 +211,6 @@ export class Engine {
         }
     }
     /**
-     * @param {string} target
-     * @param {number} created
-     * @param {Uint8Array | number[]} seed
-     * @returns {Uint8Array}
-     */
-    giveAdmin(target, created, seed) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val3 = +created;
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(target, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            wasm.engine_giveAdmin(retptr, this.__wbg_ptr, ptr0, len0, val3, ptr1, len1);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            if (r3) {
-                throw takeFromExternrefTable0(r2);
-            }
-            var v4 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export5(r0, r1 * 1, 1);
-            return v4;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
-     * @param {string} target
-     * @param {number} created
-     * @param {Uint8Array | number[]} seed
-     * @returns {Uint8Array}
-     */
-    giveOwner(target, created, seed) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val3 = +created;
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(target, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            wasm.engine_giveOwner(retptr, this.__wbg_ptr, ptr0, len0, val3, ptr1, len1);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            if (r3) {
-                throw takeFromExternrefTable0(r2);
-            }
-            var v4 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export5(r0, r1 * 1, 1);
-            return v4;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
      * @returns {boolean}
      */
     hasKeys() {
@@ -325,7 +276,8 @@ export class Engine {
         }
     }
     /**
-     * JSON `{"members": [{id, name, recipient, signer, admin, owner}], "admins": [...] | null, "owners": [...] | null}`.
+     * JSON `{"members": [{id, name, recipient, signer, admin, owner, role}], "admins": [...] | null, "owners": [...] | null}`.
+     * `role`: owner, admin, editor or viewer.
      * @returns {string}
      */
     members() {
@@ -363,6 +315,14 @@ export class Engine {
             wasm.__wbindgen_add_to_stack_pointer(16);
             wasm.__wbindgen_export5(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * The last pull stopped at a descriptor made by a newer tgsync.
+     * @returns {boolean}
+     */
+    needsUpdate() {
+        const ret = wasm.engine_needsUpdate(this.__wbg_ptr);
+        return ret !== 0;
     }
     /**
      * `signing_hex`: our Ed25519 signing key (64 hex), `vault_id`: known vault id, if any.
@@ -566,6 +526,14 @@ export class Engine {
         }
     }
     /**
+     * We are a viewer here: pulls only, no push.
+     * @returns {boolean}
+     */
+    readOnly() {
+        const ret = wasm.engine_readOnly(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * The payload of a record (small files ride in it; entries point into it with `inline`).
      * @param {Uint8Array | number[]} record
      * @returns {Uint8Array}
@@ -734,6 +702,47 @@ export class Engine {
         return ret;
     }
     /**
+     * Give a member a role: owner, admin, editor or viewer.
+     * @param {string} target
+     * @param {string} role
+     * @param {number} created
+     * @param {Uint8Array | number[]} seed
+     * @returns {Uint8Array}
+     */
+    setRole(target, role, created, seed) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            const val4 = +created;
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passStringToWasm0(target, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(role, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_export5(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            wasm.engine_setRole(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, val4, ptr2, len2);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeFromExternrefTable0(r2);
+            }
+            var v5 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export5(r0, r1 * 1, 1);
+            return v5;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @param {number} seq
      */
     setSentSeq(seq) {
@@ -767,78 +776,6 @@ export class Engine {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
             wasm.__wbindgen_export5(deferred1_0, deferred1_1, 1);
-        }
-    }
-    /**
-     * @param {string} target
-     * @param {number} created
-     * @param {Uint8Array | number[]} seed
-     * @returns {Uint8Array}
-     */
-    takeAdmin(target, created, seed) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val3 = +created;
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(target, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            wasm.engine_takeAdmin(retptr, this.__wbg_ptr, ptr0, len0, val3, ptr1, len1);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            if (r3) {
-                throw takeFromExternrefTable0(r2);
-            }
-            var v4 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export5(r0, r1 * 1, 1);
-            return v4;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
-     * @param {string} target
-     * @param {number} created
-     * @param {Uint8Array | number[]} seed
-     * @returns {Uint8Array}
-     */
-    takeOwner(target, created, seed) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            const val3 = +created;
-            let ptr0, len0, ptr1, len1;
-            try {
-                ptr0 = passStringToWasm0(target, wasm.__wbindgen_export3, wasm.__wbindgen_export4);
-                len0 = WASM_VECTOR_LEN;
-                ptr1 = passArray8ToWasm0(seed, wasm.__wbindgen_export3);
-                len1 = WASM_VECTOR_LEN;
-            } catch (e) {
-                if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 1, 1); }
-                if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 1, 1); }
-                throw e;
-            }
-            wasm.engine_takeOwner(retptr, this.__wbg_ptr, ptr0, len0, val3, ptr1, len1);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            if (r3) {
-                throw takeFromExternrefTable0(r2);
-            }
-            var v4 = getArrayU8FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export5(r0, r1 * 1, 1);
-            return v4;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
     /**

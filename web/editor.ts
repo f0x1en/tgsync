@@ -30,7 +30,8 @@ export interface EditorHooks {
 }
 
 /** `saved`: an earlier state.toJSON (with its undo history) of this note, used if its text still matches. */
-export interface EditorOptions { vim: boolean; saved?: { doc: string } }
+/** `readOnly`: a viewer's note: it can be read and copied, not changed. */
+export interface EditorOptions { vim: boolean; saved?: { doc: string }; readOnly?: boolean }
 
 /** Which hooks belong to which editor, for Vim's :w (Vim commands are global). */
 const hooksOf = new WeakMap<EditorView, EditorHooks>();
@@ -274,6 +275,10 @@ export function createEditor(parent: HTMLElement, text: string, hooks: EditorHoo
 
   const extensions: Extension[] = [
     opts.vim ? vim({ status: true }) : [], // first, so its keys come before the others
+    // read-only: no typing, and no change from a checkbox, paste, drop or key either; only a sync's new text
+    // (replaceText, kept out of the undo history) comes in
+    opts.readOnly ? [EditorState.readOnly.of(true),
+      EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.annotation(Transaction.addToHistory) !== false ? [] : tr))] : [],
     // the editor's own base styles come in a <style> tag; index.html's CSP lets that one in by this nonce.
     // Notes cannot carry it: their HTML keeps only an allow-list of attributes.
     EditorView.cspNonce.of("tgsync-editor"),
@@ -365,7 +370,7 @@ export function replaceText(view: EditorView, text: string): void {
   let a = 0, b = 0; // change only the middle that differs, so the undo history of the rest still fits
   while (a < old.length && a < text.length && old[a] === text[a]) a++;
   while (b < old.length - a && b < text.length - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
-  const { from, to } = view.state.selection.main;
-  view.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) }, selection: { anchor: Math.min(from, text.length), head: Math.min(to, text.length) },
+  // no selection given: CodeMirror moves the cursor with the text around it (a change above it shifts it)
+  view.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) },
     annotations: Transaction.addToHistory.of(false) }); // a sync, not typing: Ctrl+Z must not take a friend's change out
 }

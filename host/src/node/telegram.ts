@@ -16,6 +16,8 @@ const SEND_PER_MINUTE = 18;
 const SEND_MIN_GAP = 1.2; // seconds between sends
 const FETCH_MIN_GAP = 0.3; // seconds between downloads
 const MAX_FLOOD_RETRIES = 6;
+/** Logging in: how long Telegram may be unreachable before the login says so. */
+const LOGIN_OFFLINE_MS = 30_000;
 const paces = new WeakMap<TelegramClient, Pace>();
 /** The Pace of the account this client is logged in to. */
 export const paceOf = (tg: TelegramClient): Pace => paces.get(tg) ?? Pace.memory();
@@ -70,8 +72,8 @@ function unreachable(profile: string, creds: Creds, e: unknown): TransportError 
     return new TransportError(`Can't reach Telegram through the proxy ${creds.proxy} (${why}).\n` +
       "Is the proxy running? Start it and try again.\n(The proxy is set in tgsync's settings, Advanced.)");
   }
-  return new TransportError(`Can't reach Telegram (${why}). Check your internet, or use a proxy: ` +
-    "set a Proxy in tgsync's settings (Advanced), then log in again.");
+  return new TransportError(`Can't reach Telegram (${why}). Check your internet. If Telegram is blocked where you are, ` +
+    "turn on a VPN, or set a proxy in tgsync's settings (Advanced) and log in again.");
 }
 
 /** `code(where)`: `where` says where Telegram sent the login code (codeWhere). */
@@ -95,7 +97,8 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
   const tg = makeClient(creds, profile);
   try {
     let where = "";
-    const me = await tg.start({
+    // a dead network or a blocked Telegram must not leave the login waiting forever (seen on a phone whose VPN dropped)
+    const me = await whileReachable(tg, tg.start({
       phone: () => ask.phone(), code: () => ask.code(where), password: () => ask.password(), invalidCodeCallback: () => {},
       codeSentCallback: (sent) => {
         if (sent.type === "email_required") {
@@ -104,7 +107,7 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
         }
         where = codeWhere(sent.type);
       },
-    }).catch((e) => { throw wrapConnect(profile, creds, e); });
+    }), LOGIN_OFFLINE_MS, "Then log in again.").catch((e) => { throw wrapConnect(profile, creds, e); });
     platform().store.set(sessionKey(profile), await tg.exportSession());
     return `${me.firstName ?? ""} (@${me.username ?? me.id})`;
   } finally {
@@ -115,6 +118,10 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
 /** Network trouble becomes "can't reach Telegram"; anything else keeps its own message. */
 function wrapConnect(profile: string, creds: Creds, e: unknown): Error {
   if (e instanceof TransportError) return e;
+  if (tl.RpcError.is(e) && /^API_ID_(INVALID|PUBLISHED_FLOOD)$/.test(e.text)) {
+    return new TransportError("Telegram does not accept this API key. Copy api_id and api_hash again from my.telegram.org → " +
+      "API development tools (or make a new app there), paste both, and log in again.");
+  }
   const net = /^E(CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|HOSTUNREACH|NETUNREACH|AI_AGAIN|PIPE)$/.test((e as { code?: string } | null)?.code ?? "") ||
     /ProxyConnectionError|timed? ?out|socket|connection/i.test(`${(e as Error | null)?.name} ${(e as Error | null)?.message}`);
   return net && !tl.RpcError.is(e) ? unreachable(profile, creds, e) : new TransportError(`Telegram: ${(e as Error)?.message ?? e}`);
@@ -256,7 +263,8 @@ export class TelegramTransport implements Transport {
         throw new TransportError(`Telegram error: ${(e as Error)?.message ?? e}`);
       }
     }
-    throw new TransportError("giving up after repeated flood-waits");
+    throw new TransportError("Telegram asked tgsync to slow down several times in a row (flood wait). Nothing was lost: " +
+      "tgsync tries again later by itself, more slowly.");
   }
 
   async send(kind: string, data: Uint8Array): Promise<number> {
@@ -276,16 +284,29 @@ export class TelegramTransport implements Transport {
   }
 
   async *iterAfter(afterId: number): AsyncIterable<Message> {
-    const it = this.tg.iterHistory(this.chat.id, { reverse: true, offset: { id: afterId + 1, date: 0 } })[Symbol.asyncIterator]();
-    for (;;) {
-      const r = await whileReachable(this.tg, it.next());
-      if (r.done) break;
-      const m = r.value;
-      if (m.id <= afterId) continue;
-      const kind = parseCaption(m.text);
-      if (kind && m.media?.type === "document") {
-        this.seen.set(m.id, m);
-        yield { id: m.id, kind };
+    let last = afterId; // after a flood-wait, read on from the last message seen
+    for (let floods = 0; ;) {
+      const it = this.tg.iterHistory(this.chat.id, { reverse: true, offset: { id: last + 1, date: 0 } })[Symbol.asyncIterator]();
+      let r: Awaited<ReturnType<typeof it.next>>;
+      for (;;) {
+        try {
+          r = await whileReachable(this.tg, it.next());
+        } catch (e) {
+          if (!tl.RpcError.is(e, "FLOOD_WAIT_%d") || ++floods >= MAX_FLOOD_RETRIES) throw e;
+          paceOf(this.tg).flood(e.seconds);
+          this.log(`Telegram flood-wait while reading the group: sleeping ${e.seconds}s, then slowing down`);
+          await sleep((e.seconds + 1) * 1000);
+          break;
+        }
+        if (r.done) return;
+        const m = r.value;
+        if (m.id <= last) continue;
+        last = m.id;
+        const kind = parseCaption(m.text);
+        if (kind && m.media?.type === "document") {
+          this.seen.set(m.id, m);
+          yield { id: m.id, kind, mine: m.isOutgoing };
+        }
       }
     }
   }

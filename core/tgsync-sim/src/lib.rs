@@ -328,6 +328,7 @@ impl Sim {
         let sg = tgsync_core::descriptor::Signing {
             admins: &admins,
             owners,
+            viewers: &[],
             key: &key,
         };
         let rng = &mut self.rng;

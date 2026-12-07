@@ -109,6 +109,7 @@ fn main() {
     let signing = Signing {
         admins: &admins,
         owners: None,
+        viewers: &[],
         key: b.signing.as_ref().unwrap(),
     };
     let d = descriptor::build(&rb.keys, vid, &people, None, 1_762_850_002, Some(signing), &mut || log.nonce()).unwrap();

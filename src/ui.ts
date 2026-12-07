@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, type ExtraButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
-import { named, type Ask } from "./setup.ts";
+import type { Role } from "../host/src/protocol.ts";
+import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
 export function ask(app: App, title: string, desc: string, secret = false): Promise<string> {
@@ -197,19 +198,35 @@ export class HistoryModal extends Modal {
 
 /** "Someone asks to join": let in, or refuse (not asked again). Not now: it waits in the status bar. */
 export class AcceptModal extends Modal {
+  /** Requests with a window open now: one window per request. */
+  private static showing = new Set<string>();
   constructor(app: App, private plugin: TgsyncPlugin, private req: Ask) { super(app); }
 
+  open(): void {
+    if (AcceptModal.showing.has(this.req.recipient)) return;
+    AcceptModal.showing.add(this.req.recipient);
+    super.open();
+  }
+
+  onClose(): void { AcceptModal.showing.delete(this.req.recipient); }
+
   onOpen(): void {
-    const who = named(this.req.name, this.req.code);
-    this.titleEl.setText(`${who} asks to join this vault`);
-    this.contentEl.createEl("p", { text: "They used an invite to this vault. Let them in only if you know who this is: " +
-      `members can read and change everything in the vault. Their tgsync shows them the code ${this.req.code}; ` +
-      "if two people have the same name, ask which code they see." });
+    const r = this.req, who = named(r.name, r.code);
+    this.titleEl.setText(r.fromMe ? "Your device asks to join this vault" : `${who} asks to join this vault`);
+    this.contentEl.createEl("p", { text: r.fromMe
+      ? `${r.name || "It"} asked from your own Telegram account: likely your other phone or computer. Its tgsync shows the code ${r.code}; check that it matches.`
+      : "They used an invite to this vault. Let them in only if you know who this is. " +
+        `Their tgsync shows them the code ${r.code}; if two people have the same name, ask which code they see.` });
+    let role = firstRole(r);
+    new Setting(this.contentEl).setName("Role").setDesc(ROLE_TEXT[role][1]).addDropdown((d) => {
+      for (const x of letInRoles(r.myRole)) d.addOption(x, ROLE_TEXT[x][0]);
+      d.setValue(role).onChange((x) => { role = x as Role; d.selectEl.closest(".setting-item")?.querySelector(".setting-item-description")?.setText(ROLE_TEXT[role][1]); });
+    });
     new Setting(this.contentEl)
       .addButton((b) => b.setButtonText("Let in").setCta().onClick(() => busy(b, async () => {
-        await this.plugin.setup.accept(this.req);
-        this.plugin.decided(this.req);
-        new Notice(`tgsync: ${who} is in. Their tgsync finishes joining by itself.`);
+        await this.plugin.setup.accept(r, role);
+        this.plugin.decided(r);
+        new Notice(`tgsync: ${who} is in, as ${ROLE_TEXT[role][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
         this.close();
       })))
       .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }))
@@ -227,7 +244,7 @@ const note = (desc: string): SettingDefinition => ({ name: "", searchable: false
 
 export class TgsyncSettingTab extends PluginSettingTab {
   /** Not set up yet: the path picked on the first screen (null: not picked). */
-  private path: "join" | "start" | null = null;
+  private path: "join" | "start" | "restore" | null = null;
   /** The invite pasted on the join path (kept across redraws). */
   private invite = "";
   /** Members: null until loaded (when the Members rows are drawn); a string: why they could not load. */
@@ -257,6 +274,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (s.isWaiting()) return [this.waiting()];
     if (this.path === "join") return [this.joinSteps(), this.advanced()];
     if (this.path === "start") return [this.startSteps(), this.advanced()];
+    if (this.path === "restore") return [this.restoreSteps(), this.advanced()];
     return [{
       type: "group", heading: "Set up syncing", items: [
         note("tgsync keeps this vault in a private Telegram group, encrypted: free storage that only the vault's members can read. " +
@@ -265,6 +283,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (r) => r.addButton((b) => b.setButtonText("Join a vault").setCta().onClick(() => this.go("join"))), ["join", "invite"]),
         row("Start a new vault", "Sync this vault for the first time. Then invite your other devices or other people.",
           (r) => r.addButton((b) => b.setButtonText("Start a vault").onClick(() => this.go("start"))), ["start", "telegram"]),
+        row("I have a key backup", "Your old device is lost: bring back its keys, then reconnect its vault with the same rights.",
+          (r) => r.addButton((b) => b.setButtonText("Restore keys").onClick(() => this.go("restore"))), ["backup", "restore", "lost", "keys"]),
       ],
     }, this.advanced()];
   }
@@ -288,7 +308,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (key === "auto" || key === "every") p.schedule();
   }
 
-  private go(path: "join" | "start" | null): void {
+  private go(path: "join" | "start" | "restore" | null): void {
     this.path = path;
     this.update();
   }
@@ -330,6 +350,32 @@ export class TgsyncSettingTab extends PluginSettingTab {
             this.invite = "";
             this.update();
           }))), ["invite", "join"]),
+      ],
+    };
+  }
+
+  /** "I have a key backup": paste it, type its password; then join its vault (no one has to let you in). */
+  private restoreSteps(): SettingDefinitionItem {
+    const s = this.plugin.setup;
+    let text = "", password = "";
+    return {
+      type: "group", heading: "Restore keys from a backup", extraButtons: [this.back()], items: [
+        row("Paste the backup", "The text that starts with -----BEGIN AGE ENCRYPTED FILE-----.", (r) => r.addTextArea((t) => {
+          t.setPlaceholder("-----BEGIN AGE ENCRYPTED FILE-----").onChange((v) => { text = v; });
+        })),
+        row("Its password", "Then press Restore. Stop using the old device if you still have it: two devices with the same keys get in each other's way.", (r) => r
+          .addText((t) => { t.inputEl.type = "password"; t.onChange((v) => { password = v.trim(); }); })
+          .addButton((b) => b.setButtonText("Restore").setCta().onClick(() => busy(b, async () => {
+            const vaults = await s.restoreKeys(text, password);
+            if (vaults.length) {
+              this.invite = vaults[0].code;
+              new Notice(`tgsync: keys restored. Press Join to reconnect ${vaults[0].name}: you are in at once, with your old rights.`, 15_000);
+              this.go("join");
+            } else {
+              new Notice("tgsync: keys restored. Join your vault with its invite: you are in at once, with your old rights.", 15_000);
+              this.go(null);
+            }
+          }))), ["backup", "restore"]),
       ],
     };
   }
@@ -461,6 +507,17 @@ export class TgsyncSettingTab extends PluginSettingTab {
       ],
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
+    }, {
+      type: "group", heading: "Key backup", items: [
+        row("Back up this device's keys", "If this device is lost, the backup lets a new one take its place, with your rights in this vault " +
+          "(Settings → tgsync → I have a key backup). It is locked with a password you choose: keep both, for example in a password manager.", (r) => r
+          .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
+            const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
+            if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
+            await navigator.clipboard.writeText(await s.keyBackup(pw));
+            new Notice("tgsync: key backup copied. Paste it somewhere safe off this device, for example a password manager or an email to yourself.", 15_000);
+          }))), ["backup", "keys", "lost device", "export"]),
+      ],
     }, this.advanced(), {
       type: "group", heading: "Stop syncing", items: [
         row("Stop syncing this vault on this device", "Your files stay here. The Telegram group and the other members are not touched. " +
@@ -498,7 +555,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
       } }];
     }
     if (typeof t === "string") return [{ name: "Could not load members", desc: t, searchable: false }];
-    const { admin, owner, members, waiting } = t;
+    const { admin, members, waiting, readOnly } = t;
+    const me: Role = members.find((m) => m.you)?.role ?? "editor";
     const act = (r: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
       r.addButton((b) => {
         b.setButtonText(text).onClick(() => busy(b, async () => {
@@ -509,36 +567,47 @@ export class TgsyncSettingTab extends PluginSettingTab {
         }));
         if (ask) b.setDestructive();
       });
-    const owners = members.filter((m) => m.owner).length;
+    const owners = members.filter((m) => m.role === "owner").length;
+    const plain = (x: Role) => x === "editor" || x === "viewer";
+    const setRole = async (m: (typeof members)[number], role: Role, d: DropdownComponent) => {
+      const name = ROLE_TEXT[role][0];
+      if (m.you && !await confirm(this.app, `Become ${name.toLowerCase()}?`, `${ROLE_TEXT[role][1]} Only an owner can give you your role back.`, "Change")) {
+        d.setValue(m.role);
+        return;
+      }
+      d.setDisabled(true);
+      try {
+        await p.setup.setRole(m.id, role);
+        new Notice(`tgsync: ${m.you ? "your" : `${m.name}'s`} role is now ${name}.`);
+        this.reloadTeam();
+      } catch (e) {
+        new Notice(`tgsync: ${(e as Error).message}`, 10_000);
+        d.setValue(m.role).setDisabled(false);
+      }
+    };
     const out: SettingDefinition[] = members.map((m) => row(m.name + (m.you ? " (you)" : ""),
-      m.owner ? "Owner: can do everything, including making admins and owners." : m.admin ? "Admin: can let people in and remove plain members." : "",
+      `${ROLE_TEXT[m.role][0]}. ${ROLE_TEXT[m.role][1]}`,
       (r) => {
-        if (m.you) {
-          if (m.owner && owners > 1) act(r, "Stop being owner", "", () => p.setup.takeOwner(m.id));
-          if (m.admin && !m.owner) {
-            act(r, "Stop being admin", "", () => p.setup.dropAdmin(),
-              ["Stop being an admin?", "You can no longer let people in or remove them. An owner can make you one again.", "Stop"]);
-          }
-          return;
+        const can = rolesFor(me, m, owners);
+        if (can.length) {
+          r.addDropdown((d) => {
+            for (const x of can) d.addOption(x, ROLE_TEXT[x][0]);
+            d.setValue(m.role).onChange((x) => void setRole(m, x as Role, d));
+          });
         }
-        if (owner) {
-          if (!m.admin) act(r, "Make admin", `${m.name} is now an admin.`, () => p.setup.giveAdmin(m.id));
-          else if (!m.owner) act(r, "Make owner", `${m.name} is now an owner.`, () => p.setup.giveOwner(m.id));
-          if (m.owner) act(r, "Remove owner", `${m.name} is an admin now, not an owner.`, () => p.setup.takeOwner(m.id));
-          else if (m.admin) act(r, "Remove admin", `${m.name} is a plain member now.`, () => p.setup.takeAdmin(m.id));
-        }
-        if (owner || (admin && !m.admin)) {
+        if (!m.you && (me === "owner" || (me === "admin" && plain(m.role)))) {
           act(r, "Remove…", `${m.name} was removed.`, () => p.setup.remove(m.id),
             [`Remove ${m.name}?`, "They keep what they already have, but cannot read anything new: the vault gets a new key.", "Remove"]);
         }
-      }, ["member", "remove member", "admin", "owner"]));
+      }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]));
     for (const r of waiting.filter((r) => !p.settings.refused.includes(r.recipient))) {
-      out.push(row(`${named(r.name, r.code)} asks to join`, "",
+      out.push(row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`, "",
         (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open()))));
     }
     if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Copy invite (at the top) and send it."));
-    if (!admin) out.push(note("Only admins can let people in."));
-    else if (!owner) out.push(note("Only owners can make admins or remove them."));
+    if (readOnly) out.push(note("You are a viewer here: you get the others' changes, yours stay on this device."));
+    if (!admin) out.push(note("Only owners and admins can let people in."));
+    else if (me !== "owner") out.push(note("Only owners can make owners and admins."));
     return out;
   }
 }

@@ -81,6 +81,7 @@ button:where(:not(.file):has(> svg.ic)), .menu > summary:where(:has(> svg.ic)) {
 
 .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
+.row select { width: auto; }
 .grow { flex: 1; min-width: 0; }
 .hint { color: var(--muted); font-size: .9rem; }
 .code { font: 650 1.6rem/1.2 var(--mono); letter-spacing: .06em; padding: .6rem 1rem; background: var(--sheet); border: 1px dashed var(--line); border-radius: 8px; display: inline-block; }
@@ -90,7 +91,7 @@ button:where(:not(.file):has(> svg.ic)), .menu > summary:where(:has(> svg.ic)) {
 button.small { font-size: .85rem; padding: .25rem .6rem; }
 button.quiet.danger-text { color: var(--danger); }
 .pill { display: inline-block; margin-inline-start: .4rem; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 99px; font-size: .75rem; font-weight: 600; color: var(--muted); vertical-align: .1em; }
-.who .hint { margin-inline-start: .5rem; font-size: .8rem; }
+.who .hint { margin-inline-start: .5rem; font-size: .8rem; white-space: nowrap; } /* a check code never breaks at its dash */
 dialog h3:first-child { margin-top: 0; }
 dialog details.more { margin: .8rem 0; }
 dialog details.more > summary { color: var(--ink); font-weight: 600; font-size: 1rem; }
@@ -190,6 +191,7 @@ body.no-side #view { background-color: var(--paper); }
 .crumbs strong { color: var(--ink); font: 600 .95rem "Estedad", sans-serif; }
 .filebar .meta { color: var(--muted); font-size: .8rem; white-space: nowrap; }
 .filebar .meta time { font: inherit; }
+.readonly { margin: 0; padding: .45rem 1rem; color: var(--muted); font-size: .85rem; border-bottom: 1px solid var(--line); background: var(--sheet); }
 .fmt { display: none; }
 .seg { display: inline-flex; padding: 2px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
 .seg button, .tab { background: transparent; color: var(--muted); border: none; padding: .25rem .7rem; border-radius: 5px; font-weight: 500; }
@@ -243,6 +245,9 @@ body.no-side #view { background-color: var(--paper); }
 .preview h2 { font-size: 1.45rem; margin: 1.6rem 0 .6rem; }
 .preview h3 { font-size: 1.15rem; margin: 1.3rem 0 .5rem; }
 .preview p, .preview ul, .preview ol, .preview table, .preview pre, .preview blockquote { margin: 0 0 1rem; }
+/* each line of a paragraph takes its own direction (as in the editor); an item aligns by its own, not its list's */
+.preview p { unicode-bidi: plaintext; }
+.preview li { text-align: start; }
 .preview li:has(> input[type="checkbox"]) { list-style: none; margin-inline-start: -1.3rem; }
 .preview li > input[type="checkbox"] { margin-inline-end: .5rem; }
 .preview img { max-width: 100%; border-radius: 6px; }
@@ -273,19 +278,18 @@ body.no-side #view { background-color: var(--paper); }
 .cover-facts { display: flex; flex-direction: column; gap: .1rem; color: var(--rail-muted); font: .75rem/1.5 var(--mono); }
 .cover-facts time { font-size: inherit; }
 .home h2.start { margin: 0 0 .1rem; }
-.new-vault { display: flex; gap: .5rem; }
-.new-vault input { flex: 1; }
+/* the 3 doors: start, join, key backup */
+.doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .8rem; margin-top: .8rem; }
+.door { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; text-align: start; padding: 1rem 1.1rem;
+  background: var(--sheet); color: var(--ink); border-color: var(--line); font-weight: 400; }
+.door:hover { background: var(--hover); filter: none; }
+.door-title { font-weight: 700; font-size: 1.05rem; }
+.door-text { color: var(--muted); font-size: .9rem; }
 .note { background: var(--sheet); border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 6px; padding: .7rem 1rem; margin: 0 0 1.5rem; }
 
-/* ---------------------------------------------------------------- setup: two steps */
-.steps { counter-reset: step; display: flex; flex-direction: column; gap: 2rem; margin-top: 2rem; }
-.step { counter-increment: step; display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); column-gap: .9rem; }
-.step::before { content: counter(step); grid-row: 1 / span 9; width: 2.2rem; height: 2.2rem; border-radius: 50%; display: grid; place-items: center; font: 500 1rem var(--mono); border: 2px solid var(--line); color: var(--muted); }
-.step.done::before { content: "✓"; background: var(--ok); border-color: var(--ok); color: #fff; }
-.step.now::before { border-color: var(--accent); color: var(--accent); }
-.step > * { grid-column: 2; }
-.step h2 { margin: .3rem 0 .2rem; }
-.step .seg { margin: .6rem 0 1rem; justify-self: start; }
+/* ---------------------------------------------------------------- a door's page */
+.door-page .back { margin-bottom: 1rem; }
+.door-page label { display: flex; flex-direction: column; gap: .3rem; }
 .panel { display: flex; flex-direction: column; gap: .6rem; }
 .panel .row.end { margin-top: .2rem; }
 .tools-line { display: flex; gap: .4rem; flex-wrap: wrap; }
@@ -318,7 +322,7 @@ dialog .body > :first-child { margin-top: 0; }
   .home h1 { font-size: 2.1rem; }
   /* the margin rule stays inside the screen edge */
   .editor .cm-content { padding: 1.2rem 1rem 30vh; margin-inline-start: .7rem; }
-  .preview { padding: 1.2rem 1rem 30vh; margin-inline-start: .7rem; width: auto; }
+  .preview { padding: 1.2rem 1rem 30vh; margin-inline: .7rem 0; width: auto; } /* no auto margin: it would shrink the text to its longest line */
   .seg button { padding: .25rem .6rem; }
   .filebar .meta { display: none; }
   /* the formatting bar: under the text, above the keyboard */

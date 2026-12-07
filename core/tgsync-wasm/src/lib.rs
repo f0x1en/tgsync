@@ -156,6 +156,16 @@ impl Engine {
     pub fn blocked(&self) -> bool {
         self.vault.replica.blocked()
     }
+    /// The last pull stopped at a descriptor made by a newer tgsync.
+    #[wasm_bindgen(js_name = needsUpdate)]
+    pub fn needs_update(&self) -> bool {
+        self.vault.replica.needs_update()
+    }
+    /// We are a viewer here: pulls only, no push.
+    #[wasm_bindgen(js_name = readOnly)]
+    pub fn read_only(&self) -> bool {
+        self.vault.replica.read_only()
+    }
     pub fn removed(&self) -> bool {
         self.vault.replica.removed
     }
@@ -169,7 +179,8 @@ impl Engine {
         let e = if k.has(1) { 1 } else { k.epochs().next()? };
         Some(fingerprint(k.key(e).ok()?))
     }
-    /// JSON `{"members": [{id, name, recipient, signer, admin, owner}], "admins": [...] | null, "owners": [...] | null}`.
+    /// JSON `{"members": [{id, name, recipient, signer, admin, owner, role}], "admins": [...] | null, "owners": [...] | null}`.
+    /// `role`: owner, admin, editor or viewer.
     pub fn members(&self) -> String {
         let r = &self.vault.replica;
         let admins = r.admins.clone().unwrap_or_default();
@@ -180,7 +191,8 @@ impl Engine {
             .map(|m| {
                 json!({"id": m.id(), "name": m.name, "recipient": m.recipient, "signer": m.signer,
                            "admin": m.signer.as_ref().is_some_and(|s| admins.contains(s)),
-                           "owner": m.signer.as_ref().is_some_and(|s| owners.contains(s))})
+                           "owner": m.signer.as_ref().is_some_and(|s| owners.contains(s)),
+                           "role": members::role_of(r, m.signer.as_deref()).name()})
             })
             .collect();
         json!({"members": list, "admins": r.admins, "owners": r.owners}).to_string()
@@ -440,36 +452,42 @@ impl Engine {
         )
         .map_err(js)
     }
+    /// Add a member with a role (owner, admin, editor or viewer) in one descriptor.
+    #[wasm_bindgen(js_name = addMemberAs)]
+    pub fn add_member_as(
+        &self,
+        recipient: &str,
+        name: &str,
+        signer: Option<String>,
+        role: &str,
+        created: f64,
+        seed: &[u8],
+    ) -> Result<Vec<u8>, JsError> {
+        let mut s = Stream::new(seed, "add")?;
+        let role = members::Role::parse(role).map_err(js)?;
+        members::add_as(
+            &self.vault.replica,
+            recipient,
+            name,
+            signer.as_deref(),
+            role,
+            whole(created, "time")?,
+            &mut || s.nonce(),
+        )
+        .map_err(js)
+    }
+    /// Give a member a role: owner, admin, editor or viewer.
+    #[wasm_bindgen(js_name = setRole)]
+    pub fn set_role(&self, target: &str, role: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
+        let mut s = Stream::new(seed, "role")?;
+        let role = members::Role::parse(role).map_err(js)?;
+        members::set_role(&self.vault.replica, target, role, whole(created, "time")?, &mut || s.nonce()).map_err(js)
+    }
     #[wasm_bindgen(js_name = removeMember)]
     pub fn remove_member(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
         let mut s = Stream::new(seed, "remove")?;
         let key = s.key();
         members::remove(&self.vault.replica, target, &key, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = giveAdmin)]
-    pub fn give_admin(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "give")?;
-        members::give_admin(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = takeAdmin)]
-    pub fn take_admin(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "take")?;
-        members::take_admin(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = giveOwner)]
-    pub fn give_owner(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "owner")?;
-        members::give_owner(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = takeOwner)]
-    pub fn take_owner(&self, target: &str, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "unowner")?;
-        members::take_owner(&self.vault.replica, target, whole(created, "time")?, &mut || s.nonce()).map_err(js)
-    }
-    #[wasm_bindgen(js_name = dropAdmin)]
-    pub fn drop_admin(&self, created: f64, seed: &[u8]) -> Result<Vec<u8>, JsError> {
-        let mut s = Stream::new(seed, "drop")?;
-        members::drop_admin(&self.vault.replica, whole(created, "time")?, &mut || s.nonce()).map_err(js)
     }
 }
 
