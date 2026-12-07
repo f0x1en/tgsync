@@ -123,7 +123,9 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       Done on a Samsung A23 (Firefox, Persian keyboard driven over adb): the editor was right. The reading view
       put Persian list items on the left with their bullets on the right, aligned a Persian line after an
       English one to the left, and on phones shrank to its longest line (fixed). Not checked: selection handles.
-- [ ] 20. Real phone check (Android over adb): keyboard does not hide the text, install as an app, sync.
+- [x] 20. Real phone check (Android over adb): keyboard does not hide the text, install as an app, sync.
       Checked: the keyboard leaves the typed line and the formatting bar in view; 60+ lines typed at a person's
       speed arrive intact (adb's whole-line bursts can misplace a letter: not seen at human speed). Left: install.
+      Decided (2026-12-07, the user): no app. Fennec on the A23 offered only a plain shortcut that opens in a tab,
+      so the install part (manifest, app icons, service worker, offline start) is removed: tgsync web is a website.
 Later, to discuss first: a Telegram bot as a second backend (maybe no account needed).

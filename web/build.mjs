@@ -30,7 +30,7 @@ const opts = {
   ...(dev ? { banner: { js: `new EventSource("/esbuild").addEventListener("change", () => location.reload());` } } : {}),
 };
 
-const STATIC = ["index.html", ...(dev ? [] : ["style.css"]), "sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable.png", "apple-touch-icon.png", ...(test ? ["test.html"] : [])];
+const STATIC = ["index.html", ...(dev ? [] : ["style.css"]), "icon.svg", ...(test ? ["test.html"] : [])];
 const copyStatic = () => Promise.all(STATIC.map((f) => cp(`web/${f}`, `${out}/${f}`)));
 await copyStatic();
 // Estedad sets Persian and English alike (one variable file per script); Plex Mono the small facts (times, sync state)

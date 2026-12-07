@@ -25,11 +25,9 @@ edit the same note at once, both edits stay.
 
 ## Use it in your browser
 
-1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. To keep it as an app: on Android
-   (Chrome) menu, **Install app**; on an iPhone (Safari) **Share**, **Add to Home Screen**; on a computer
-   the install icon in the address bar.
-2. Name a vault, then **start** it, or **join** a friend's with the invite they sent you.
-3. Log in to Telegram: phone number, then the code Telegram sends.
+1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. It is a website, not an app to install.
+2. Pick a door: **Start a new vault**, **Join with an invite** a friend sent you, or **I have a key backup**.
+3. Press **Log in and start** (or join, or restore): phone number, then the code Telegram sends.
    Starting a vault also needs a free Telegram API key, once (my.telegram.org, API development tools);
    joining does not, the invite brings it.
 4. Write. The dot next to the vault's name shows the sync state; tap it to sync now. Invite people

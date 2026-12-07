@@ -1500,5 +1500,4 @@ class App {
   }
 }
 
-if ("serviceWorker" in navigator) void navigator.serviceWorker.register("sw.js").catch(() => {});
 void new App().start().catch((e) => { $("view").replaceChildren(h("div", { class: "page" }, h("h1", {}, "Could not start"), h("p", {}, msg(e)))); });
