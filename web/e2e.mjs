@@ -150,7 +150,7 @@ try {
   await A.ev(`__pick(${JSON.stringify({
     "Welcome.md": "# Welcome\n\nThis vault syncs through a private Telegram group.\n\n![[cover.png|240]]\n\n- [x] Make the vault\n- [ ] Invite the team\n\nSee [[Plans/Sprint]] and [[Ideas]]. The [whole plan](Plans/Sprint.md#Tasks).\n",
     "Plans/Sprint.md": "# برنامه اسپرینت\n\nاین هفته نمودارهای **use case** را تمام می‌کنیم.\n\n| کار | مسئول |\n|---|---|\n| نمودار کلاس | مسعود |\n| requirements | آرش |\n\nThis week: finish the diagrams.\n",
-    "Ideas.md": "# Ideas\n\n1. Offline first\n2. Search inside notes\n",
+    "Ideas.md": "# Ideas\n\n1. Offline first\n2. Search inside notes\n3. Show how links look: `[[Plans/Sprint]]`\n\n```\n[[Plans/Sprint]]\n```\n",
     "Daily/2026-12-01.md": "# Monday\n",
     "attachments/cover.png": "PNG",
     ".obsidian/app.json": JSON.stringify({ attachmentFolderPath: "attachments" }) })})`);
@@ -355,6 +355,10 @@ try {
   for (const want of ["See [[Sprint plan]] and [[Ideas]].", "[whole plan](Archive/Sprint%20plan.md#Tasks)", "![[cover art.png|240]]"])
     if (!welcome.includes(want)) throw new Error(`Welcome.md lacks ${want}:\n${welcome}`);
   await A.until(`[...document.querySelectorAll(".cm-picture img")].some((i) => i.naturalWidth > 0)`, "the renamed picture still shows");
+  await A.ev(`__file("Ideas.md")`); await A.until(`__text().startsWith("# Ideas")`, "ideas editor");
+  const ideas = await A.ev(`__text()`);
+  if (!ideas.includes("`[[Plans/Sprint]]`") || !ideas.includes("```\n[[Plans/Sprint]]\n```"))
+    throw new Error(`links in code must stay as written:\n${ideas}`);
 
   step("alice downloads a key backup (restored at the end)");
   await A.ev(`const o = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => { window.__backup = t; }); return o.call(URL, b); }; __btn("Settings")`);

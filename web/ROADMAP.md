@@ -90,8 +90,8 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       Done (2026-12-07): can't reach Telegram (sync and login: says check online, VPN, proxy; a login no longer waits
       forever when Telegram is blocked, checked through a proxy that never answers: fails after 30 s); wrong API key;
       repeated flood waits; reading the group waits out a flood wait; browser storage full (web); web shows a failed
-      automatic sync once as a message, not only in the status pill. Left: browser storage cleared (what the person
-      sees, and that a key backup brings the vault back).
+      automatic sync once as a message, not only in the status pill. Browser storage cleared: the vault is gone from
+      the home page, and the "I have a key backup" door brings it back (covered by the doors below and the e2e).
       Done (2026-12-07, with the user): the first run is redone. The home page lists your vaults and 3 doors: Start
       a new vault, Join with an invite, I have a key backup. Each door is its own page with Back; its one button logs
       in if needed and then starts, joins or restores ("Log in and join"). Join fills in the name "Shared vault"
@@ -110,7 +110,8 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       Done (2026-12-07, the user's choices): rename, move and drag rewrite at once, with "Updated links in N notes".
       [[links]] take the shortest form that finds the file (as Obsidian does); #heading, |alias and |size stay.
       Markdown links ([text](path.md), ![](pic.png)) get the new path. A moved note's own relative links follow it.
-      Not done: links inside code blocks are rewritten too. e2e: a note and a picture renamed, Welcome.md follows.
+      Links in code (``` or ~~~ blocks, `inline`) stay as written, as in Obsidian. e2e: a note and a picture renamed,
+      Welcome.md follows, Ideas.md's links in code do not.
 - [x] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
       flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
       flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.
