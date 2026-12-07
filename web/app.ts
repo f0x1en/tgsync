@@ -181,7 +181,7 @@ function resolveLink(name: string, paths = allPaths): string | null {
 /** The text of a note that was at `was` and is now at `now`, after files moved (`moved`: old path -> new path;
  *  `before`/`after`: the vault's files): each [[link]] and Markdown link that no longer finds its file points to
  *  where it went. [[links]] take the shortest form that finds it (as Obsidian does); #heading, |alias, |size stay.
- *  shortcut: links inside code blocks are rewritten too; skip fenced code if someone needs them kept. */
+ *  Links in code (``` or ~~~ blocks, `inline`) are text, not links: they stay as written, as in Obsidian. */
 function relink(text: string, was: string, now: string, moved: Map<string, string>, before: string[], after: string[]): string {
   const find = (raw: string, wiki: boolean, note: string, paths: string[]) => {
     const near = wiki ? null : joinPath(dirOf(note), raw); // a Markdown link: next to the note first
@@ -196,7 +196,7 @@ function relink(text: string, was: string, now: string, moved: Map<string, strin
     const short = to.replace(/\.md$/i, "");
     return resolveLink(baseName(short), after) === to ? baseName(short) : short;
   };
-  return text
+  const links = (part: string) => part
     .replace(/(!?)\[\[([^\]|#^\n]+)([#^][^\]|\n]*)?(\|[^\]\n]*)?\]\]/g, (all, bang: string, t: string, sub = "", alias = "") => {
       const to = fix(t, true);
       return to === null ? all : `${bang}[[${to}${sub}${alias}]]`;
@@ -211,6 +211,9 @@ function relink(text: string, was: string, now: string, moved: Map<string, strin
       if (to === null) return all;
       return `${head}${angle ? `<${to}${tail}>` : to.replace(/[ ()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`) + tail})`;
     });
+  // split keeps the code pieces at odd places; an unclosed fence runs to the end, as Markdown reads it
+  return text.split(/(^```[\s\S]*?(?:^```.*$|(?![\s\S]))|^~~~[\s\S]*?(?:^~~~.*$|(?![\s\S]))|`[^`\n]+`)/m)
+    .map((part, i) => (i % 2 ? part : links(part))).join("");
 }
 
 /** Markdown -> safe DOM: only an allow-list of tags and attributes stays (CSP blocks scripts as well). */

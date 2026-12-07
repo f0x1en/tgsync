@@ -110,7 +110,8 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       Done (2026-12-07, the user's choices): rename, move and drag rewrite at once, with "Updated links in N notes".
       [[links]] take the shortest form that finds the file (as Obsidian does); #heading, |alias and |size stay.
       Markdown links ([text](path.md), ![](pic.png)) get the new path. A moved note's own relative links follow it.
-      Not done: links inside code blocks are rewritten too. e2e: a note and a picture renamed, Welcome.md follows.
+      Links in code (``` or ~~~ blocks, `inline`) stay as written, as in Obsidian. e2e: a note and a picture renamed,
+      Welcome.md follows, Ideas.md's links in code do not.
 - [x] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
       flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
       flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.

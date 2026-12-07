@@ -41,7 +41,10 @@ fn replay(n: usize) -> f64 {
 #[test]
 fn replaying_notes_stays_linear() {
     replay(500); // warm up
-    let (small, big) = (replay(2000), replay(8000));
+
+    // Best of 3: a busy CI runner can stall one short run (16 ms vs 165 ms seen on macOS).
+    let best = |n| (0..3).map(|_| replay(n)).fold(f64::MAX, f64::min);
+    let (small, big) = (best(2000), best(8000));
     assert!(
         big < 8.0 * small,
         "8000 notes: {:.0} ms, 2000 notes: {:.0} ms",
