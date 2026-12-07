@@ -150,8 +150,10 @@ npm run web-e2e      # two people in headless Firefox (demo mode): screenshots i
   caps sends at 18/min with >=1.2 s gaps, spaces downloads, honours FloodWait and slows itself
   down after one. Telegram does not publish exact limits.
   Each flood wait doubles the account's slow-down (sends, downloads and how often Obsidian looks
-  for changes); every calm 10 minutes halve it again, back to the set speed. It is kept in
-  `<profile>/pace.json`.
+  for changes); every calm 10 minutes halve it again, down to the account's floor. The floor is
+  what the account learned: each flood wait raises it 1.5x (a wait of 60 s or more: twice), up to
+  8x, and every calm 3 days lower it one step, back to the set speed. Both are kept in
+  `<profile>/pace.json`. Nothing about it is sent anywhere.
 * Speed is bounded by Telegram and your network: ~100 MB took ~4 minutes each way through a proxy.
 
 ## Disclosures

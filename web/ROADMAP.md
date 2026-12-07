@@ -111,9 +111,13 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       [[links]] take the shortest form that finds the file (as Obsidian does); #heading, |alias and |size stay.
       Markdown links ([text](path.md), ![](pic.png)) get the new path. A moved note's own relative links follow it.
       Not done: links inside code blocks are rewritten too. e2e: a note and a picture renamed, Welcome.md follows.
-- [ ] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
+- [x] 18. Pace that keeps accounts safe: better default for "look for changes every N s"; the slow-down after a
       flood wait is remembered per account across restarts and learns from earlier waits; an opt-in report of
       flood waits (no note content) so the defaults can be tuned for everyone. How the report is sent: ask first.
+      Done (2026-12-07, the user's choices): no report (Obsidian's store forbids client-side telemetry; the user
+      dropped it). Each account learns instead: a lasting floor under its slow-down, 1.5x per flood wait (a wait of
+      60 s or more: twice), up to 8x, one step down per calm 3 days. The default stays 30 s; the floor slows only
+      accounts that were hit. Kept in pace.json (already remembered across restarts). Tests: host/test/pace.test.ts.
 - [x] 19. Persian and English mixed in one note: typing, cursor movement, selection, lists and checkboxes on
       desktop and phone (e2e where it can, a real phone for the rest).
       Done on a Samsung A23 (Firefox, Persian keyboard driven over adb): the editor was right. The reading view
