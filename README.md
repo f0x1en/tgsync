@@ -1,8 +1,11 @@
 # tgsync
 
-Shared notes that sync through a private Telegram group, end-to-end encrypted. Telegram stores them and
-sees only gibberish. Write with friends in your browser, on your phone, or in Obsidian; when two people
-edit the same note at once, both edits stay.
+[![CI](https://github.com/f0x1en/tgsync/actions/workflows/ci.yml/badge.svg)](https://github.com/f0x1en/tgsync/actions/workflows/ci.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+
+**End-to-end encrypted shared notes, synced through a private Telegram group.** Write with friends in the
+browser, on a phone, or in Obsidian. Telegram stores the data but sees only ciphertext; there is no
+server of our own. When two people edit the same note at once, both edits are kept.
 
 **Try it now, no account needed:** <https://f0x1en.github.io/tgsync/?demo>
 (demo mode: everything stays in your browser; open a second tab to play a second person)
@@ -16,112 +19,68 @@ edit the same note at once, both edits stay.
   <img src="docs/web-home-dark.png" alt="The home page: each vault is a notebook cover" width="395">
 </p>
 
-- Free: Telegram keeps the files, as much as you like
-- End-to-end encrypted (AES-256-GCM); keys never leave your devices
-- Syncs by itself a few seconds after you type; notes merge, other files keep both versions
-- History: older versions of any file, deleted files, the whole vault as it was
-- Persian and English, light and dark, phones and computers
+- **Free storage:** Telegram keeps the files, as much as you like
+- **Private:** end-to-end encrypted; keys never leave your devices
+- **Collaborative:** syncs a few seconds after you type; concurrent edits merge
+- **Recoverable:** older versions of any file, deleted files, the whole vault as it was
+- **Roles:** owner, admin, editor, viewer; removing a member rotates the key
+- **Everywhere:** web app and Obsidian plugin share one engine; Persian and English, light and dark
 - Alpha: keep a copy of anything important
 
-## Use it in your browser
+## Get started
 
-1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. It is a website, not an app to install.
-2. Pick a door: **Start a new vault**, **Join with an invite** a friend sent you, or **I have a key backup**.
-3. Press **Log in and start** (or join, or restore): phone number, then the code Telegram sends.
-   Starting a vault also needs a free Telegram API key, once (my.telegram.org, API development tools);
-   joining does not, the invite brings it.
-4. Write. The dot next to the vault's name shows the sync state; tap it to sync now. Invite people
-   from the vault's menu, **Members**.
+- **In the browser:** open <https://f0x1en.github.io/tgsync/>, pick **Start a new vault**,
+  **Join with an invite**, or **I have a key backup**, and log in to Telegram.
+- **In Obsidian:** install with BRAT (`obsidian://brat?plugin=f0x1en/tgsync`), then
+  Settings → tgsync → **Join a vault** or **Start a vault**.
 
-Nothing to install or host: the site is a static page, your notes live in your browser's private storage
-and, encrypted, in your Telegram group. Where Telegram is blocked, syncing needs a VPN (the page itself
-loads anyway).
+Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
 
-## Use it in Obsidian
+## Engineering highlights
 
-The same vaults and invites work in the Obsidian plugin, on computers and phones.
-
-<p>
-  <img src="docs/setup.png" alt="The plugin's first screen: join a vault with an invite, or start a new one" width="480">
-  <img src="docs/phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="190">
-</p>
-
-### Install (2 minutes, the same on a computer and a phone)
-
-1. Install **BRAT**: open this link (paste it into your browser's address bar) →
-   `obsidian://show-plugin?id=obsidian42-brat` → **Install** → **Enable**.
-   (Or Settings → Community plugins → Browse → search BRAT.)
-2. Install tgsync: open `obsidian://brat?plugin=f0x1en/tgsync` → **Add plugin**.
-   (Or command palette → **BRAT: Add a beta plugin** → paste `f0x1en/tgsync`.)
-3. Settings → Community plugins → enable **tgsync**. If Obsidian asks, turn off restricted mode first.
-
-BRAT keeps it updated on every device. No BRAT? Download `main.js`, `manifest.json` and `styles.css` from the
-[latest release](https://github.com/f0x1en/tgsync/releases/latest) into
-`<vault>/.obsidian/plugins/tgsync/`.
-
-### Use
-
-Settings → tgsync asks one thing first: **Join a vault** (you have an invite) or **Start a vault**.
-
-Starting (you, the owner):
-
-1. **Get your Telegram API key** (once, 1 minute): my.telegram.org → API development tools →
-   create an app (any name) → paste its api_id and api_hash into the two boxes.
-2. **Log in to Telegram**: phone number, then the code Telegram sends you.
-3. **Start**: makes the private group and uploads the vault.
-4. **Copy invite** and send it to a friend (or to yourself, for your phone or another computer).
-
-Joining (the new device): **Join a vault** → paste the invite → **Join** → phone number → code.
-No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
-a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
-Telegram account shows as *"Your device"*, with your role picked.
-
-Roles (Settings → tgsync → Members, one dropdown per person): **Owner** can do everything; **Admin**
-lets people in, removes editors and viewers, switches them between the two; **Editor** reads and
-changes notes; **Viewer** only reads (their changes stay on their device; everyone's tgsync skips them).
-
-The code next to a name tells two Sams apart: ask your friend which code they see.
-
-Then just write. The status bar shows ✓ Synced; click it to sync now. Settings → tgsync has the
-status, **What syncs on this device**, **Deleted files**, **Vault history**, the **Sync log**,
-members, and **Stop syncing** (files stay; then join or start another vault there). Right-click a
-file → **Older versions (tgsync)**. Removing a member changes the key: they can't read anything new.
-
-**Two accounts on one computer** (say two vault windows): Settings → tgsync → Advanced →
-Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy (desktop);
-on a phone, use a VPN app.
-
-**Phones:** install the same way (BRAT works on phones), then log in and join from an invite, like a
-second computer. Keys and the Telegram login stay in that vault's Keychain on the phone (Obsidian's encrypted
-secret storage; each vault on a phone logs in once): reinstalling Obsidian there means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
-
-<img src="docs/synced.png" alt="The plugin once synced: status, history, what syncs on this device" width="560">
+- **One Rust core, two front ends.** Crypto, the operation log, replay and merging live in a sans-IO Rust
+  crate (`core/tgsync-core`: no I/O, every input such as keys, nonces and the clock is an argument). It
+  compiles to WebAssembly and runs unchanged in the Obsidian plugin and in the browser.
+- **Telegram as an untrusted, append-only log.** Every change is a sealed, signed message in a private
+  group. Each device replays the log the same way and reaches the same files: no server decides anything.
+  The wire format is specified in [PROTOCOL.md](PROTOCOL.md), with test vectors in `spec/`.
+- **Standard cryptography, no home-made primitives.** age (X25519) to wrap vault keys per member, AES-256-GCM
+  with HKDF-derived subkeys for content, Ed25519 signatures on records and membership descriptors.
+  Removing a member rotates the key; replays are ignored, dropped messages reported, tampering rejected.
+- **Conflict-free merging.** Text notes merge with [Loro](https://loro.dev) (a CRDT), so concurrent edits
+  converge on every replica; other files keep both versions.
+- **Deterministic simulation testing.** `core/tgsync-sim` runs N clients against a fake Telegram group
+  with injected faults. A seed picks every action and fault, so any failure replays exactly; after each
+  run every replica must hold the same tree and every disk must match it.
+- **Good citizen on a rate-limited API.** Sends are capped and spaced; each Telegram flood wait slows the
+  account down, and each account learns a lasting floor from its own waits, kept across restarts.
+  No telemetry.
+- **A static web app with no backend.** TypeScript, CodeMirror 6 live-preview editor, the vault in the
+  browser's private file system (OPFS), Telegram over WebSocket (MTProto via mtcute), a strict
+  Content-Security-Policy and HTML-free note rendering. Hosted on GitHub Pages.
+- **Tested at every layer.** Rust unit tests and shared test vectors, TypeScript tests for the plugin and
+  host, browser storage and sync tests, and an end-to-end run of two people in headless Firefox that checks
+  its screens with axe-core for accessibility problems. CI runs `cargo test`, 2000 simulation seeds,
+  clippy and rustfmt, the TypeScript tests on Linux, Windows and macOS, the browser tests, and a check
+  that the committed WebAssembly build matches its source.
 
 ## How it works
 
 ```
- your vault ──► plugin: lists files, talks to Telegram ──► Rust core (WebAssembly) ──► sealed messages in
-                                                           crypto, merging, members      your private group
+ your vault ──► plugin or web app: files, UI, Telegram ──► Rust core (WebAssembly) ──► sealed messages in
+                                                            crypto, op log, merging     your private group
 ```
 
-The group is an append-only log of encrypted messages; every device replays it the same way and
-reaches the same files, no server deciding anything. If Telegram says "slow down", tgsync does,
-then speeds back up by itself. Details: [PROTOCOL.md](PROTOCOL.md), [HACKING.md](HACKING.md).
+| Part | Language | Path |
+| --- | --- | --- |
+| Core: crypto, op log, replay, merging | Rust | `core/tgsync-core` |
+| Deterministic simulator | Rust | `core/tgsync-sim` |
+| WebAssembly bindings | Rust | `core/tgsync-wasm` |
+| Host: files, Telegram client, pace | TypeScript | `host/` |
+| Obsidian plugin | TypeScript | `src/` |
+| Web app | TypeScript | `web/` |
 
-## tgsync web, for developers
-
-`web/` is the browser version: file tree, live-preview Markdown editor (vim keys optional), search,
-members, history, deleted files, versions, import and export. No server of its own: a static site that
-talks to Telegram over WebSocket and keeps the vault in the browser's private storage (OPFS). A strict
-Content-Security-Policy and HTML-free note rendering keep scripts out. The web build never carries an API
-key: the vault's owner types theirs once, and invites bring it to new members.
-
-```bash
-npm run web          # build web/dist/ (any static host works; GitHub Pages publishes it from CI)
-npm run web-dev      # while working: serves web/dist/ and reloads the tab on every save (open the printed address + ?demo)
-npm run web-test     # storage and sync tests in headless Chromium
-npm run web-e2e      # two people in headless Firefox (demo mode): screenshots in web/dist-shots/
-```
+More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HACKING.md) (code tour).
 
 ## Security and limits
 
@@ -167,12 +126,19 @@ npm run web-e2e      # two people in headless Firefox (demo mode): screenshots i
   per start (two sync tools on one vault fight over every file).
 * No ads, no payments.
 
-## Build it yourself
+## Build and test
 
 ```bash
 npm install
 make plugin                       # Rust core -> WebAssembly, tests, main.js
-make install VAULT=~/my-vault     # copy it into a vault
+make install VAULT=~/my-vault     # copy the plugin into a vault
+npm test                          # TypeScript tests (plugin and host)
+cd core && cargo test             # Rust core, against the shared test vectors
+cargo run --release -p tgsync-sim -- --seeds 200   # deterministic multi-client simulation (from core/)
+npm run web                       # build the web app into web/dist/ (any static host works)
+npm run web-dev                   # serve web/dist/, reload on save (open the printed address + ?demo)
+npm run web-test                  # storage and sync tests in headless Chromium
+npm run web-e2e                   # two people in headless Firefox, with accessibility checks
 ```
 `TGSYNC_API_ID`/`TGSYNC_API_HASH` in the environment build your own key into a private build;
 never publish such a build. Releases carry none.
@@ -180,3 +146,5 @@ never publish such a build. Releases carry none.
 ## License
 
 AGPL-3.0-or-later (see `LICENSE`). Change it and run it for others as a service: offer them your source.
+
+Built by [@f0x1en](https://github.com/f0x1en).
