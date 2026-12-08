@@ -8,6 +8,7 @@ import { applyPatch, createPatch } from "diff";
 import { unzipSync, zipSync } from "fflate";
 import { VaultHost } from "../host/src/node/host.ts";
 import { connect, saveCreds, type LoginPrompts } from "../host/src/node/telegram.ts";
+import { QR_HOW, qrCanvas } from "../src/qr.ts";
 import { readBackup, restoreBackup } from "../host/src/node/backup.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 import { Pace } from "../host/src/node/pace.ts";
@@ -566,6 +567,17 @@ class App {
       phone: async () => need(await ask("Log in to Telegram", "Phone number, with country code", { hint: "Telegram sends a login code to this number.", placeholder: "+98 912 345 6789", type: "tel", ok: "Send code" })),
       code: async (where) => need(await ask("Log in to Telegram", "Login code", { hint: where, ok: "Log in" })),
       password: async () => need(await ask("Log in to Telegram", "Two-step verification password", { type: "password", ok: "Log in" })),
+      // a touch screen is likely the phone itself, which cannot scan its own screen: the number there
+      ...(matchMedia("(pointer: coarse)").matches ? {} : { qr: () => {
+        let pick!: () => void, cancel!: (e: Error) => void, close!: (v: null) => void, done = false;
+        const phone = new Promise<void>((ok, no) => { pick = ok; cancel = no; });
+        const box = h("div", { class: "qr" }, "Getting a code from Telegram…");
+        void modal<"phone">("Log in to Telegram", (body, c) => {
+          close = c;
+          body.append(h("p", {}, QR_HOW), box, h("div", { class: "row end" }, h("button", { class: "ghost", onclick: () => c("phone") }, "Use phone number instead")));
+        }).then((v) => (v === "phone" ? pick() : done ? undefined : cancel(new Error("Login cancelled."))));
+        return { show: (url: string) => box.replaceChildren(qrCanvas(url)), phone, close: () => { done = true; close(null); } };
+      } }),
     };
   }
 
@@ -611,7 +623,7 @@ class App {
       return box;
     }
     box.append(
-      h("p", { class: "hint" }, "With your phone number and the code Telegram sends you. The login stays in this browser only."),
+      h("p", { class: "hint" }, "Scan a QR code with Telegram on your phone, or use your phone number and the code Telegram sends you. The login stays in this browser only."),
       this.setup.needsApiKey() ? h("p", { class: "hint" }, "First time in this browser: joining? Paste the invite in step 2 first, it brings the key Telegram needs. Hosting? Enter your API key in step 2 first.") : "",
       h("div", { class: "row" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
         await this.logIn(keys());

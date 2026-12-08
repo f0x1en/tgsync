@@ -76,8 +76,13 @@ function unreachable(profile: string, creds: Creds, e: unknown): TransportError 
     "turn on a VPN, or set a proxy in tgsync's settings (Advanced) and log in again.");
 }
 
-/** `code(where)`: `where` says where Telegram sent the login code (codeWhere). */
-export interface LoginPrompts { phone(): Promise<string>; code(where: string): Promise<string>; password(): Promise<string> }
+/** `code(where)`: `where` says where Telegram sent the login code (codeWhere). `qr`, where a second device can
+ *  scan the screen: show a login QR code first (`show` again each time it renews); `phone` resolves when the
+ *  person picks the phone number instead and rejects when they cancel; `close` when done. */
+export interface LoginPrompts {
+  phone(): Promise<string>; code(where: string): Promise<string>; password(): Promise<string>;
+  qr?(): { show(url: string): void; phone: Promise<void>; close(): void };
+}
 
 /** Where Telegram sent the login code, in words, from its delivery type. */
 export function codeWhere(type: string): string {
@@ -97,8 +102,18 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
   const tg = makeClient(creds, profile);
   try {
     let where = "";
+    const viaQr = async () => { // -> the user, or null: they picked the phone number
+      const q = ask.qr!(), stop = new AbortController();
+      try {
+        return await Promise.race([
+          tg.signInQr({ onUrlUpdated: (url) => q.show(url), password: () => ask.password(), abortSignal: stop.signal }),
+          q.phone.then(() => null),
+        ]);
+      } finally { stop.abort(); q.close(); }
+    };
     // a dead network or a blocked Telegram must not leave the login waiting forever (seen on a phone whose VPN dropped)
-    const me = await whileReachable(tg, tg.start({
+    const me = (ask.qr && await whileReachable(tg, tg.connect().then(viaQr), LOGIN_OFFLINE_MS, "Then log in again.")
+      .catch((e) => { throw wrapConnect(profile, creds, e); })) || await whileReachable(tg, tg.start({
       phone: () => ask.phone(), code: () => ask.code(where), password: () => ask.password(), invalidCodeCallback: () => {},
       codeSentCallback: (sent) => {
         if (sent.type === "email_required") {
@@ -118,6 +133,7 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
 /** Network trouble becomes "can't reach Telegram"; anything else keeps its own message. */
 function wrapConnect(profile: string, creds: Creds, e: unknown): Error {
   if (e instanceof TransportError) return e;
+  if (/^(Login c|C)ancelled\.$/.test((e as Error | null)?.message ?? "")) return e as Error; // the person said no: not a Telegram problem
   if (tl.RpcError.is(e) && /^API_ID_(INVALID|PUBLISHED_FLOOD)$/.test(e.text)) {
     return new TransportError("Telegram does not accept this API key. Copy api_id and api_hash again from my.telegram.org → " +
       "API development tools (or make a new app there), paste both, and log in again.");

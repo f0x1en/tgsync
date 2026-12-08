@@ -5,6 +5,7 @@ import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
+import { QR_HOW, qrCanvas } from "./qr.ts";
 import type { Role } from "../host/src/protocol.ts";
 import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
 
@@ -33,6 +34,19 @@ export const loginPrompts = (app: App): LoginPrompts => ({
   phone: () => ask(app, "Log in to Telegram", "Your phone number, with the country code (for example +491701234567)."),
   code: (where) => ask(app, "Log in to Telegram", `Type the login code. ${where}.`),
   password: () => ask(app, "Log in to Telegram", "Your account has two-step verification. Type its password.", true),
+  // a phone cannot scan its own screen: phones log in with the number
+  ...(Platform.isMobile ? {} : { qr: () => {
+    const m = new Modal(app);
+    let pick!: () => void, cancel!: (e: Error) => void, done = false;
+    const phone = new Promise<void>((ok, no) => { pick = ok; cancel = no; });
+    m.titleEl.setText("Log in to Telegram");
+    m.contentEl.createEl("p", { text: QR_HOW });
+    const box = m.contentEl.createDiv({ cls: "tgsync-qr", text: "Getting a code from Telegram…" });
+    new Setting(m.contentEl).addButton((b) => b.setButtonText("Use phone number instead").onClick(() => { done = true; pick(); m.close(); }));
+    m.onClose = () => { if (!done) cancel(new Error("Cancelled.")); };
+    m.open();
+    return { show: (url: string) => box.replaceChildren(qrCanvas(url)), phone, close: () => { done = true; m.close(); } };
+  } }),
 });
 
 /** Run a button's action: the button waits while it runs; a problem is shown, not thrown. */
@@ -387,7 +401,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     return {
       type: "group", heading: "Join a vault", extraButtons: [this.back()], items: [
         row("Paste the invite", s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
-          : "Then press Join and log in to Telegram: your phone number, then the code Telegram sends you. " +
+          : `Then press Join and log in to Telegram: ${(Platform.isMobile ? "your phone number, then the code Telegram sends you" : "scan a QR code with Telegram on your phone (or use your phone number)")}. ` +
             "Notes already in this vault are added to the shared one.", (r) => r
           .addText((t) => t.setPlaceholder("tgsync1-…").setValue(this.invite).onChange((v) => { this.invite = v; }))
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
@@ -439,7 +453,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (r) => r.addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps"))),
           ["api key", "api id", "api hash"]), ...this.keyFields());
       }
-      items.push(row(`${++n}. Log in to Telegram`, "With your phone number; Telegram sends you a code.",
+      items.push(row(`${++n}. Log in to Telegram`, Platform.isMobile ? "With your phone number; Telegram sends you a code." : "Scan a QR code with Telegram on your phone, or use your phone number.",
         (r) => r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
           new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
           this.update();
