@@ -89,6 +89,26 @@ impl Texts {
         Some(self.docs.get(doc)?.fork_at(&f).ok()?.get_text(TEXT).to_string())
     }
 
+    /// The current text of `doc` with some edits taken back, newest first: each `(after, before)` is the
+    /// sha the note had right after the edit and the text it had right before. Taking one back is a new
+    /// edit from `after` to `before`, merged like any concurrent edit, so later edits by others stay.
+    /// Nothing is stored: the caller writes the text and the next push shares it. None: a version is
+    /// no longer kept (or the doc is unknown).
+    pub fn undo_edits(&self, doc: &str, edits: &[(String, String)]) -> Option<String> {
+        let d = self.docs.get(doc)?;
+        let work = d.fork();
+        for (i, (after, before)) in edits.iter().enumerate() {
+            let f = Frontiers::decode(self.versions.get(&(doc.to_owned(), after.clone()))?).ok()?;
+            let fork = d.fork_at(&f).ok()?;
+            fork.set_peer_id(u64::MAX / 2 + i as u64).ok()?; // one peer per edit: their counters never collide
+            let from = fork.oplog_vv();
+            fork.get_text(TEXT).update(before, UpdateOptions::default()).ok()?;
+            fork.commit();
+            work.import(&fork.export(ExportMode::updates(&from)).ok()?).ok()?;
+        }
+        Some(work.get_text(TEXT).to_string())
+    }
+
     pub fn has_version(&self, doc: &str, sha: &str) -> bool {
         self.versions.contains_key(&(doc.to_owned(), sha.to_owned()))
     }

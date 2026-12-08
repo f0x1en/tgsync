@@ -369,6 +369,14 @@ impl Engine {
         self.vault.replica.texts.text_at(doc, sha)
     }
 
+    /// A note's current text with edits taken back, newest first: `afters[i]` is the sha right after
+    /// edit i, `befores[i]` the text right before it. Undefined: a version is no longer kept.
+    #[wasm_bindgen(js_name = undoEdits)]
+    pub fn undo_edits(&self, doc: &str, afters: Vec<String>, befores: Vec<String>) -> Option<String> {
+        let edits: Vec<(String, String)> = afters.into_iter().zip(befores).collect();
+        self.vault.replica.texts.undo_edits(doc, &edits)
+    }
+
     /// Last record seq we posted in this vault. The host also keeps it outside the folder (with the
     /// profile) and gives it back with `setSentSeq` after a re-join, so a fresh engine never reuses
     /// a seq whose record the group does not show yet.
