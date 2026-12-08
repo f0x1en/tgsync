@@ -490,7 +490,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       // after "Not now" a request waits here, at the top, until let in or refused
       type: "group", heading: "Waiting to be let in", visible: p.pending.length > 0, items: p.pending.map((r) =>
         row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`,
-          `Their tgsync shows the code ${r.code}.`,
+          "Nothing of this vault reaches them until you let them in.",
           (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open())),
           ["waiting", "join request", "let in", "asks to join"])),
     }, {
