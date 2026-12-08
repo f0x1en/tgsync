@@ -246,7 +246,7 @@ export class UndoModal extends Modal {
       new Setting(el).addButton((b) => b.setButtonText("Undo").setCta().onClick(() => busy(b, async () => {
         const done = await this.plugin.setup.undoMember(this.who.id, this.since(), false);
         for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
-        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${done.restored.length + done.removed.length} files.`);
+        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${done.restored.length + done.removed.length === 1 ? "1 file" : `${done.restored.length + done.removed.length} files`}.`);
         this.close();
         void this.plugin.sync(false);
       })));

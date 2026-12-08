@@ -1373,7 +1373,7 @@ class App {
               close(null);
               await this.sync(false);
               await this.render();
-              toast(`${name}'s changes are undone in ${done.restored.length + done.removed.length} files.`);
+              toast(`${name}'s changes are undone in ${done.restored.length + done.removed.length === 1 ? "1 file" : `${done.restored.length + done.removed.length} files`}.`);
             }) }, "Undo")) : h("p", {}, "Nothing to undo."));
         } catch (e) { list.replaceChildren(h("p", {}, `Could not look at the history: ${msg(e)}`)); }
       };
