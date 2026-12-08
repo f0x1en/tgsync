@@ -202,7 +202,10 @@ impl Engine {
     #[wasm_bindgen(js_name = lastListed)]
     pub fn last_listed(&self, recipient: &str) -> f64 {
         let h = &self.vault.replica.history;
-        h.iter().rev().find(|(_, s)| s.members.iter().any(|m| m.recipient == recipient)).map_or(0.0, |(id, _)| *id as f64)
+        h.iter()
+            .rev()
+            .find(|(_, s)| s.members.iter().any(|m| m.recipient == recipient))
+            .map_or(0.0, |(id, _)| *id as f64)
     }
     /// JSON of the tree: `{path: {sha, size, mtime, author, msg_id, doc}}`.
     pub fn tree(&self) -> String {
