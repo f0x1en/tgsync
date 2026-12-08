@@ -79,7 +79,7 @@ async function tab(name, first) {
     const end = Date.now() + ms;
     for (;;) {
       try { if (await ev(expr)) return; } catch { /* loading */ }
-      if (Date.now() > end) throw new Error(`${name}: timed out waiting for ${what}\nPAGE: ${(await ev("document.body.innerText").catch(() => "")).slice(0, 600)}`);
+      if (Date.now() > end) throw new Error(`${name}: timed out waiting for ${what}\nPAGE: ${(await ev("([...document.querySelectorAll(\"dialog[open]\")].pop() ?? document.body).innerText").catch(() => "")).slice(0, 600)}`);
       await sleep(250);
     }
   };
@@ -290,6 +290,25 @@ try {
   if (a !== b) throw new Error(`texts differ:\n${a}\n---\n${b}`);
   await shots(A, "08-editor");
 
+  step("bob writes junk into the note; alice undoes bob's changes: the junk goes, her edit stays");
+  await B.ev(`__type((t) => "JUNK FROM BOB\\n" + t)`);
+  await sleep(1500);
+  await B.ev(`__btn("Sync now")`); await B.synced("bob pushed junk");
+  await A.ev(`__btn("Sync now")`);
+  await A.until(`__text().includes("JUNK FROM BOB")`, "alice sees the junk", 30000);
+  await A.ev(`__btn("Members")`);
+  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Undo changes")`, "members with undo");
+  await A.ev(`__btn("Undo changes")`);
+  await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Back as before them")`, "what undo would do");
+  await shots(A, "08b-undo");
+  await A.ev(`__btn("Undo")`);
+  await A.until(`![...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Undo bob's changes"))`, "undo done", 30000);
+  await A.ev(`__btn("Close")`);
+  await A.ev(`__file("Ideas.md")`);
+  await A.until(`!__text().includes("JUNK FROM BOB") && __text().includes("Offline first (alice)")`, "junk gone, alice's edit kept", 30000);
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`!__text().includes("JUNK FROM BOB")`, "bob gets the undo", 30000);
+
   step("alice: vim keys: ggdd deletes the first line, u brings it back, :w saves");
   await A.ev(`__btn("Settings")`);
   await A.until(`!!document.querySelector("dialog[open]")`, "settings");
@@ -403,11 +422,11 @@ try {
   await A.ev(`__fill("#side input[type=search]", "sprint"); document.querySelector("#side input[type=search]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true`);
   await A.until(`document.body.innerText.includes("Results for")`, "search results");
   await shots(A, "16-search", false);
-  await A.ev(`__fill("#side input[type=search]", "bob was"); true`);
+  await A.ev(`__fill("#side input[type=search]", "offline first"); true`);
   await A.until(`!!document.querySelector(".find-in")`, "the search-inside row while typing");
   await shots(A, "16b-filter", false);
-  await A.ev(`__btn("Search inside notes for “bob was”")`);
-  await A.until(`document.body.innerText.includes("Results for “bob was”") && document.body.innerText.includes("Ideas.md")`, "search inside notes from the row");
+  await A.ev(`__btn("Search inside notes for “offline first”")`);
+  await A.until(`document.body.innerText.includes("Results for “offline first”") && document.body.innerText.includes("Ideas.md")`, "search inside notes from the row");
 
   step("keyboard: skip link, native controls only, focus is visible, Esc closes a menu");
   await A.go(URL0);

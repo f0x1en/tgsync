@@ -1303,8 +1303,10 @@ class App {
               h("span", { class: "hint", title: "Their check code" }, /\(([0-9a-f]{4}-[0-9a-f]{4})\)$/.exec(p.name)?.[1] ?? ""),
               p.you ? h("span", { class: "pill" }, "You") : null, can.length ? null : h("span", { class: "pill", title: ROLE_TEXT[p.role][1] }, ROLE_TEXT[p.role][0])),
             can.length ? roles(can, p.role, `Role of ${p.name}`, (r, sel) => void change(p, r, sel)) : null,
+            !p.you && (me === "owner" || (me === "admin" && plain(p.role))) && act("Undo changes", () => this.undoDialog(p)),
             !p.you && (me === "owner" || (me === "admin" && plain(p.role))) && act("Remove", async () => {
-              if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new.`, "Remove", true)) await this.setup.remove(p.id);
+              if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new. ` +
+                "To take back what they changed, use Undo changes first: once removed, they are no longer listed here.", "Remove", true)) await this.setup.remove(p.id);
             }, true),
           ); })),
           ...(m.readOnly ? [h("p", { class: "hint" }, "You are a viewer here: you get the others' changes; yours stay on this device.")] : []),
@@ -1333,6 +1335,39 @@ class App {
       };
       void fill().catch((e) => body.replaceChildren(h("p", {}, `Could not load the members: ${msg(e)}`)));
     }, true);
+  }
+
+  /** Take back what one member changed (as in the plugin's UndoModal): from when, the files, then Undo. */
+  private async undoDialog(p: { id: string; name: string }): Promise<void> {
+    await this.saveNow();
+    const name = p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "");
+    await modal<void>(`Undo ${name}'s changes`, (body, close) => {
+      const back = h("select", { "aria-label": "From when", onchange: () => void load() },
+        h("option", { value: "0" }, "Everything they ever changed"), h("option", { value: "86400" }, "The last 24 hours"), h("option", { value: "604800" }, "The last 7 days"));
+      const since = () => (+back.value ? Date.now() / 1000 - +back.value : 0);
+      const list = h("div");
+      const load = async () => {
+        list.replaceChildren(h("p", {}, "Loading…"));
+        try {
+          const plan = await this.setup.undoMember(p.id, since(), true);
+          const part = (title: string, ps: string[]) => (ps.length ? [h("p", { dir: "auto" }, h("strong", {}, `${title} (${ps.length}): `), ps.join(", "))] : []);
+          const any = plan.restored.length + plan.removed.length > 0;
+          list.replaceChildren(...part("Back as before them", plan.restored), ...part("Removed: they made these", plan.removed),
+            ...part("Left as they are: others changed these after them", plan.kept), ...part("Cannot be undone", plan.failed),
+            any ? h("div", { class: "row end" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+              const done = await this.setup.undoMember(p.id, since(), false);
+              for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
+              close(null);
+              await this.sync(false);
+              await this.render();
+              toast(`${name}'s changes are undone in ${done.restored.length + done.removed.length} files.`);
+            }) }, "Undo")) : h("p", {}, "Nothing to undo."));
+        } catch (e) { list.replaceChildren(h("p", {}, `Could not look at the history: ${msg(e)}`)); }
+      };
+      body.append(h("p", { class: "hint" }, "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
+        "Nothing leaves the history: Vault history can bring it all back."), h("label", {}, "From when", back), list);
+      void load();
+    });
   }
 
   async historyDialog(): Promise<void> {

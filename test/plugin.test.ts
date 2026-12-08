@@ -118,6 +118,44 @@ test("sync downloads others' changes and uploads yours; quiet unless asked", asy
   });
 });
 
+test("undo a member's changes: their edits go, others' later lines stay, deleted files come back, theirs go", async () => {
+  await both(async (a, b) => {
+    const u = (f: string, p: string) => join(f, "undo", p);
+    mkdirSync(join(A, "undo"), { recursive: true });
+    writeFileSync(u(A, "plan.md"), "plan\nmilk\n");
+    writeFileSync(u(A, "keep.md"), "keep me\n");
+    writeFileSync(u(A, "pic.bin"), "alice pic");
+    await a.sync(false);
+    await b.sync(false);
+    const since = Math.floor(Date.now() / 1000) + 1; // records carry whole seconds: bob's older notes stay
+    await new Promise((r) => setTimeout(r, since * 1000 - Date.now()));
+    writeFileSync(u(B, "plan.md"), "plan\nJUNK\n");
+    unlinkSync(u(B, "keep.md"));
+    writeFileSync(u(B, "pic.bin"), "bob junk");
+    writeFileSync(u(B, "spam.md"), "spam\n");
+    await b.sync(false);
+    await a.sync(false);
+    writeFileSync(u(A, "plan.md"), "plan\nJUNK\nbread\n"); // alice writes after bob
+    await a.sync(false);
+
+    const bob = (await a.setup.members()).members.find((m: any) => !m.you);
+    const dry = await a.setup.undoMember(bob.id, since, true);
+    assert.deepEqual([...dry.restored].sort(), ["undo/keep.md", "undo/pic.bin", "undo/plan.md"]);
+    assert.deepEqual(dry.removed, ["undo/spam.md"]);
+    assert.ok(existsSync(u(A, "spam.md")), "a dry run changes nothing");
+    await a.setup.undoMember(bob.id, since, false);
+    await a.sync(false);
+    await b.sync(false);
+    for (const f of [A, B]) {
+      assert.equal(readFileSync(u(f, "plan.md"), "utf8"), "plan\nmilk\nbread\n", "junk gone, milk back, alice's bread kept");
+      assert.equal(readFileSync(u(f, "keep.md"), "utf8"), "keep me\n");
+      assert.equal(readFileSync(u(f, "pic.bin"), "utf8"), "alice pic");
+      assert.ok(!existsSync(u(f, "spam.md")), "what bob made is gone");
+    }
+    assert.ok(existsSync(join(B, "from-bob.md")), "bob's changes from before `since` stay");
+  });
+});
+
 test("an edit is uploaded by itself a moment later", async () => {
   await both(async (a, b) => {
     const started: Promise<void>[] = [];

@@ -785,6 +785,75 @@ export class Vault {
     });
   }
 
+  /** Take back what member `author` changed since `since` (seconds; 0: ever). Notes: each of their edits
+   *  is taken back and what others wrote stays; notes they deleted come back. Other files: back to how
+   *  they were before them, unless someone changed them after (`kept`). Files they made go. Nothing leaves
+   *  the history; the next push shares it. `dry`: only say what would change. */
+  undoAuthor(author: string, since = 0, dry = false) {
+    return this.exclusive(async () => {
+      this.checkMember();
+      const rows = [...this.state.d.log].filter((r) => r[4] === "put" || r[4] === "delete")
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const byPath = new Map<string, LogRow[]>();
+      for (const r of rows) byPath.set(r[5], [...byPath.get(r[5]) ?? [], r]);
+      const theirs = (r: LogRow) => r[3] === author && r[2] >= since;
+      const rev = (r: LogRow) => `${r[0]}.${r[1]}`;
+      const out = { restored: [] as string[], removed: [] as string[], kept: [] as string[], failed: [] as string[] };
+      const todo: [string, () => Promise<void>][] = [];
+      for (const [p, rs] of byPath) {
+        if (!rs.some(theirs)) continue;
+        const before = (i: number) => (i > 0 && rs[i - 1][4] === "put" ? rs[i - 1] : null); // the version before row i
+        const last = rs[rs.length - 1];
+        const lastPut = rs.findLast((r) => r[4] === "put");
+        if (last[4] === "delete" && !theirs(last)) continue; // someone else deleted it since: leave it
+        if (isTextPath(p) && lastPut && this.state.d.versions[rev(lastPut)]) {
+          const doc = this.state.d.versions[rev(lastPut)][0];
+          const afters: string[] = [], befores: string[] = [];
+          let ok = true;
+          for (let i = rs.length - 1; i >= 0; i--) {
+            if (!theirs(rs[i]) || rs[i][4] !== "put") continue;
+            const a = this.state.d.versions[rev(rs[i])], b = before(i), bv = b && this.state.d.versions[rev(b)];
+            const bt = !b ? "" : bv && bv[0] === doc ? this.engine.textAt(bv[0], bv[1]) : null;
+            if (!a || a[0] !== doc || bt === null || bt === undefined) { ok = false; break; }
+            afters.push(a[1]);
+            befores.push(bt);
+          }
+          const text = ok ? this.engine.undoEdits(doc, afters, befores) : undefined;
+          if (text === undefined || text === null) { out.failed.push(`${p}: an older version of the note is no longer kept`); continue; }
+          const made = theirs(rs[0]); // they made the note: gone if nothing of anyone else's is left
+          if (made && !text.trim()) { out.removed.push(p); todo.push([p, async () => { if (await this.files.stat(p)) await this.files.remove(p); }]); continue; }
+          out.restored.push(p);
+          todo.push([p, () => this.putVersion(p, { text })]);
+          continue;
+        }
+        if (!theirs(last)) { out.kept.push(p); continue; }
+        let i = rs.length - 1;
+        while (i > 0 && theirs(rs[i - 1])) i--; // their changes at the end, in a row
+        const b = before(i);
+        if (b) { out.restored.push(p); todo.push([p, async () => this.putVersion(p, await this.findVersion(p, rev(b)))]); }
+        else if (last[4] === "put") { out.removed.push(p); todo.push([p, async () => { if (await this.files.stat(p)) await this.files.remove(p); }]); }
+      }
+      if (dry) return out;
+      const touched = new Set(todo.map(([p]) => p));
+      if ((await this.pendingChanges()).some((c) => touched.has(c.path))) {
+        throw new VaultError("there are changes not uploaded yet; sync first so they stay in the history");
+      }
+      const tree = parse<Tree>(this.engine.tree());
+      for (const [p, run] of todo) {
+        try {
+          await run();
+          if (out.removed.includes(p)) await this.pruneEmpty(parentOf(p), tree);
+        } catch (e) {
+          if (!(e instanceof VaultError)) throw e;
+          out.restored = out.restored.filter((x) => x !== p);
+          out.removed = out.removed.filter((x) => x !== p);
+          out.failed.push(`${p}: ${e.message}`);
+        }
+      }
+      return out;
+    });
+  }
+
   private memberNames(): Map<string, string> {
     return new Map(this.members.map((m) => [m.id!, m.name || m.recipient.slice(0, 12)]));
   }

@@ -129,4 +129,10 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       speed arrive intact (adb's whole-line bursts can misplace a letter: not seen at human speed). Left: install.
       Decided (2026-12-07, the user): no app. Fennec on the A23 offered only a plain shortcut that opens in a tab,
       so the install part (manifest, app icons, service worker, offline start) is removed: tgsync web is a website.
+- [x] 21. Undo a person's changes (2026-12-08, the user: "one button"). Members: "Undo changes…" beside each member an
+      owner or admin may remove (plugin and web): from when (everything / 24 h / 7 days), the files it touches, then Undo.
+      Their note edits are taken back as new edits, so what others wrote after them stays (core `undo_edits`); notes and
+      files they deleted come back; files they made go; a non-note file someone changed after them is left as it is.
+      Nothing leaves the history. Checked: core test, plugin test (two people), web e2e. Not done: a removed member is
+      no longer listed, so undo before removing (the Remove dialog says so).
 Later, to discuss first: a Telegram bot as a second backend (maybe no account needed).
