@@ -196,6 +196,53 @@ export class HistoryModal extends Modal {
   }
 }
 
+/** Take back what one member changed: pick from when, see the files, then undo. */
+export class UndoModal extends Modal {
+  private back = 0; // seconds back from now; 0: everything they ever changed
+  private list!: HTMLElement;
+  constructor(app: App, private plugin: TgsyncPlugin, private who: { id: string; name: string }) { super(app); }
+
+  onOpen(): void {
+    this.titleEl.setText(`Undo ${this.who.name}'s changes`);
+    const el = this.contentEl;
+    el.createEl("p", { text: "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
+      "Nothing leaves the history: Vault history can bring it all back." });
+    new Setting(el).setName("From when").addDropdown((d) => d
+      .addOption("0", "Everything they ever changed").addOption("86400", "The last 24 hours").addOption("604800", "The last 7 days")
+      .onChange((v) => { this.back = +v; void this.load(); }));
+    this.list = el.createDiv();
+    void this.load();
+  }
+
+  private since(): number { return this.back ? Date.now() / 1000 - this.back : 0; }
+
+  private async load(): Promise<void> {
+    const el = this.list;
+    el.empty();
+    el.createEl("p", { text: "Loading…" });
+    try {
+      const plan = await this.plugin.setup.undoMember(this.who.id, this.since(), true);
+      el.empty();
+      const part = (title: string, ps: string[]) => { if (ps.length) el.createEl("p", { text: `${title} (${ps.length}): ${ps.join(", ")}` }); };
+      part("Back as before them", plan.restored);
+      part("Removed: they made these", plan.removed);
+      part("Left as they are: others changed these after them", plan.kept);
+      part("Cannot be undone", plan.failed);
+      if (!plan.restored.length && !plan.removed.length) { el.createEl("p", { text: "Nothing to undo." }); return; }
+      new Setting(el).addButton((b) => b.setButtonText("Undo").setCta().onClick(() => busy(b, async () => {
+        const done = await this.plugin.setup.undoMember(this.who.id, this.since(), false);
+        for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
+        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${done.restored.length + done.removed.length} files.`);
+        this.close();
+        void this.plugin.sync(false);
+      })));
+    } catch (e) {
+      el.empty();
+      el.createEl("p", { text: `Could not look at the history: ${(e as Error).message}` });
+    }
+  }
+}
+
 /** "Someone asks to join": let in, or refuse (not asked again). Not now: it waits in the status bar. */
 export class AcceptModal extends Modal {
   /** Requests with a window open now: one window per request. */
@@ -608,10 +655,12 @@ export class TgsyncSettingTab extends PluginSettingTab {
           });
         }
         if (!m.you && (me === "owner" || (me === "admin" && plain(m.role)))) {
+          r.addButton((b) => b.setButtonText("Undo changes…").onClick(() => new UndoModal(this.app, p, m).open()));
           act(r, "Remove…", `${m.name} was removed.`, () => p.setup.remove(m.id),
-            [`Remove ${m.name}?`, "They keep what they already have, but cannot read anything new: the vault gets a new key.", "Remove"]);
+            [`Remove ${m.name}?`, "They keep what they already have, but cannot read anything new: the vault gets a new key. " +
+              "To take back what they changed, use Undo changes… first: once removed, they are no longer listed here.", "Remove"]);
         }
-      }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]));
+      }, ["member", "remove member", "undo changes", "role", "admin", "owner", "editor", "viewer", "read-only"]));
     if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Copy invite (at the top) and send it."));
     if (readOnly) out.push(note("You are a viewer here: you get the others' changes, yours stay on this device."));
     if (!admin) out.push(note("Only owners and admins can let people in."));

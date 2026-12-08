@@ -120,6 +120,11 @@ export class Engine {
      * JSON of the tree: `{path: {sha, size, mtime, author, msg_id, doc}}`.
      */
     tree(): string;
+    /**
+     * A note's current text with edits taken back, newest first: `afters[i]` is the sha right after
+     * edit i, `befores[i]` the text right before it. Undefined: a version is no longer kept.
+     */
+    undoEdits(doc: string, afters: string[], befores: string[]): string | undefined;
     vaultId(): string | undefined;
     /**
      * The vault keys, JSON `{"<epoch>": "<hex key>"}`, for a host that seals and opens big-file
@@ -201,19 +206,21 @@ export interface InitOutput {
     readonly engine_text: (a: number, b: number, c: number, d: number) => void;
     readonly engine_textAt: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_tree: (a: number, b: number) => void;
+    readonly engine_undoEdits: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly engine_vaultId: (a: number, b: number) => void;
     readonly engine_vaultKeys: (a: number, b: number) => void;
     readonly engine_wantsBody: (a: number, b: number, c: number, d: number) => number;
     readonly shortCode: (a: number, b: number, c: number) => void;
     readonly signerOf: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_export: (a: number) => void;
-    readonly __wbindgen_export2: () => number;
+    readonly __wbindgen_export: (a: number, b: number) => number;
+    readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export4: (a: number) => void;
+    readonly __wbindgen_export5: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
-    readonly __wbindgen_export3: (a: number, b: number) => number;
-    readonly __wbindgen_export4: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_export5: (a: number, b: number, c: number) => void;
     readonly __wbindgen_export6: (a: number) => void;
+    readonly __wbindgen_export7: (a: number, b: number) => void;
     readonly __wbindgen_start: () => void;
 }
 
