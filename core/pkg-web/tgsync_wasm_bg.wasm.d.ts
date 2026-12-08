@@ -16,6 +16,7 @@ export const engine_feed: (a: number, b: number, c: number, d: number, e: number
 export const engine_fingerprint: (a: number, b: number) => void;
 export const engine_finishPull: (a: number, b: number) => void;
 export const engine_hasKeys: (a: number) => number;
+export const engine_lastListed: (a: number, b: number, c: number) => number;
 export const engine_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const engine_materialized: (a: number, b: number, c: number, d: number) => void;
 export const engine_members: (a: number, b: number) => void;
