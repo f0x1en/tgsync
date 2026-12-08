@@ -74,6 +74,9 @@ test("alice starts a vault in Obsidian; bob asks to join, is let in with one cli
     assert.equal(asked.length, 1, "alice is asked about the request");
     assert.equal(asked[0].code, w!.code, "with bob's code");
     assert.match(a.bars[0].text, /1 waiting to join/, "the request waits in the status bar");
+    const top = a.tab.getSettingDefinitions().find((g: any) => g.heading === "Waiting to be let in");
+    assert.ok(top?.visible && top.items.length === 1 && /asks to join/.test(top.items[0].name), "and at the top of tgsync's settings");
+    assert.ok(a.commands.some((c: any) => c.id === "waiting"), "a command opens it");
     await a.sync(false);
     assert.equal(asked.length, 1, "asked once; then it waits");
     await b.sync(false);
@@ -82,6 +85,7 @@ test("alice starts a vault in Obsidian; bob asks to join, is let in with one cli
     await a.setup.accept(asked[0]);
     a.decided(asked[0]);
     assert.doesNotMatch(a.bars[0].text, /waiting to join/);
+    assert.equal(a.tab.getSettingDefinitions().find((g: any) => g.heading === "Waiting to be let in")?.visible, false);
     await assert.rejects(a.setup.accept(asked[0]), /no longer waiting/);
     await b.sync(false);
     assert.equal(b.state, "synced", "joined by himself");
