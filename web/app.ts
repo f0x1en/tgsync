@@ -319,7 +319,8 @@ class App {
     });
     window.addEventListener("focus", () => this.autoSync());
     window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
-    const want = new URLSearchParams(location.search).get("vault") ?? localStorage.getItem(LAST);
+    // Demo: only the vault in the link, so a second tab opened on ?demo gets the doors (to play another person).
+    const want = new URLSearchParams(location.search).get("vault") ?? (DEMO ? null : localStorage.getItem(LAST));
     if (want && (await vaultNames()).includes(want)) await this.openVault(want);
     else await this.home();
   }

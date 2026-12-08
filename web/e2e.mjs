@@ -429,7 +429,7 @@ try {
   await A.until(`document.body.innerText.includes("Results for “offline first”") && document.body.innerText.includes("Ideas.md")`, "search inside notes from the row");
 
   step("keyboard: skip link, native controls only, focus is visible, Esc closes a menu");
-  await A.go(URL0);
+  await A.go(await A.ev(`location.href`)); // the link names the vault (a bare ?demo shows the doors)
   await A.until(`document.querySelectorAll(".file").length > 0`, "vault again");
   await A.ev(`document.activeElement?.blur(); true`);
   await A.key("Tab");
