@@ -346,6 +346,7 @@ test("roles: owners give any role, an admin cannot touch the owner, a viewer's c
     assert.ok(!(await b.setup.members()).admin, "bob stepped down");
     await a.setup.remove(bob.id);
     assert.equal((await a.setup.members()).members.length, 1);
+    assert.deepEqual(await requests(a), [], "bob's old join request does not come back as waiting");
     await b.sync(false);
     assert.equal(b.state, "error");
     assert.match(b.lastError, /removed/);

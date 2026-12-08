@@ -903,7 +903,7 @@ export class Vault {
         if (e instanceof OfflineError) throw e; // not "no requests"
         continue;
       }
-      if (r && r.vault_id === this.vaultId && !have.has(r.recipient)) {
+      if (r && r.vault_id === this.vaultId && !have.has(r.recipient) && m.id > this.engine.lastListed(r.recipient)) {
         // Requests are not authenticated: anyone could post one with someone else's key and their own
         // signing key. Two requests for one key with different signing keys: accept neither.
         const prev = found.get(r.recipient);
