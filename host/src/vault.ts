@@ -788,8 +788,9 @@ export class Vault {
   /** Take back what member `author` changed since `since` (seconds; 0: ever). Notes: each of their edits
    *  is taken back and what others wrote stays; notes they deleted come back. Other files: back to how
    *  they were before them, unless someone changed them after (`kept`). Files they made go. Nothing leaves
-   *  the history; the next push shares it. `dry`: only say what would change. */
-  undoAuthor(author: string, since = 0, dry = false) {
+   *  the history; the next push shares it. `dry`: only say what would change. `only`: just these paths.
+   *  `files`: what is undone, newest first: what they did to each file (`did`) and when (`ts`, seconds). */
+  undoAuthor(author: string, since = 0, dry = false, only: string[] | null = null) {
     return this.exclusive(async () => {
       this.checkMember();
       const rows = [...this.state.d.log].filter((r) => r[4] === "put" || r[4] === "delete")
@@ -798,10 +799,14 @@ export class Vault {
       for (const r of rows) byPath.set(r[5], [...byPath.get(r[5]) ?? [], r]);
       const theirs = (r: LogRow) => r[3] === author && r[2] >= since;
       const rev = (r: LogRow) => `${r[0]}.${r[1]}`;
-      const out = { restored: [] as string[], removed: [] as string[], kept: [] as string[], failed: [] as string[] };
+      const out = { restored: [] as string[], removed: [] as string[], kept: [] as string[], failed: [] as string[],
+        files: [] as { path: string; did: "added" | "changed" | "deleted"; ts: number }[] };
       const todo: [string, () => Promise<void>][] = [];
+      const info = new Map<string, { did: "added" | "changed" | "deleted"; ts: number }>();
       for (const [p, rs] of byPath) {
-        if (!rs.some(theirs)) continue;
+        if (!rs.some(theirs) || (only && !only.includes(p))) continue;
+        const mine = rs.filter(theirs), lastMine = mine[mine.length - 1];
+        info.set(p, { did: theirs(rs[0]) ? "added" : lastMine[4] === "delete" ? "deleted" : "changed", ts: lastMine[2] });
         const before = (i: number) => (i > 0 && rs[i - 1][4] === "put" ? rs[i - 1] : null); // the version before row i
         const last = rs[rs.length - 1];
         const lastPut = rs.findLast((r) => r[4] === "put");
@@ -833,6 +838,7 @@ export class Vault {
         if (b) { out.restored.push(p); todo.push([p, async () => this.putVersion(p, await this.findVersion(p, rev(b)))]); }
         else if (last[4] === "put") { out.removed.push(p); todo.push([p, async () => { if (await this.files.stat(p)) await this.files.remove(p); }]); }
       }
+      out.files = [...out.restored, ...out.removed].map((path) => ({ path, ...info.get(path)! })).sort((a, b) => b.ts - a.ts);
       if (dry) return out;
       const touched = new Set(todo.map(([p]) => p));
       if ((await this.pendingChanges()).some((c) => touched.has(c.path))) {

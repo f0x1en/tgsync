@@ -279,8 +279,8 @@ export class VaultSetup {
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.
    *  What is there now is uploaded first, so it stays in the history. */
   /** Take back member `id`'s changes since `since` (seconds; 0: ever); see VaultHost undoAuthor. */
-  undoMember(id: string, since: number, dry: boolean) {
-    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.undoAuthor(id, since, dry); });
+  undoMember(id: string, since: number, dry: boolean, only: string[] | null = null) {
+    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.undoAuthor(id, since, dry, only); });
   }
 
   restoreTo(prefix: string, rev: string, dry: boolean) {

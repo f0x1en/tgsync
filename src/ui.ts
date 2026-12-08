@@ -210,10 +210,8 @@ export class HistoryModal extends Modal {
   }
 }
 
-/** Take back what one member changed: pick from when, see the files, then undo. */
+/** Take back what one member changed: see their files, untick what to keep, then undo. */
 export class UndoModal extends Modal {
-  private back = 0; // seconds back from now; 0: everything they ever changed
-  private list!: HTMLElement;
   constructor(app: App, private plugin: TgsyncPlugin, private who: { id: string; name: string }) { super(app); }
 
   onOpen(): void {
@@ -221,35 +219,36 @@ export class UndoModal extends Modal {
     const el = this.contentEl;
     el.createEl("p", { text: "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
       "Nothing leaves the history: Vault history can bring it all back." });
-    new Setting(el).setName("From when").addDropdown((d) => d
-      .addOption("0", "Everything they ever changed").addOption("86400", "The last 24 hours").addOption("604800", "The last 7 days")
-      .onChange((v) => { this.back = +v; void this.load(); }));
-    this.list = el.createDiv();
-    void this.load();
+    void this.load(el.createDiv());
   }
 
-  private since(): number { return this.back ? Date.now() / 1000 - this.back : 0; }
-
-  private async load(): Promise<void> {
-    const el = this.list;
-    el.empty();
+  private async load(el: HTMLElement): Promise<void> {
     el.createEl("p", { text: "Loading…" });
     try {
-      const plan = await this.plugin.setup.undoMember(this.who.id, this.since(), true);
+      const plan = await this.plugin.setup.undoMember(this.who.id, 0, true);
       el.empty();
+      const keep = new Set<string>();
+      if (plan.files.length) el.createEl("p", { text: "Untick what to keep." });
+      else el.createEl("p", { text: "Nothing to undo." });
+      let go: ButtonComponent | null = null;
+      const count = () => { const n = plan.files.length - keep.size; go?.setButtonText(n === 1 ? "Undo 1 file" : `Undo ${n} files`).setDisabled(!n); };
+      for (const f of plan.files) {
+        new Setting(el).setName(f.path).setDesc(`${f.did} ${ago(f.ts * 1000)}`)
+          .addToggle((t) => t.setValue(true).onChange((v) => { if (v) keep.delete(f.path); else keep.add(f.path); count(); }));
+      }
       const part = (title: string, ps: string[]) => { if (ps.length) el.createEl("p", { text: `${title} (${ps.length}): ${ps.join(", ")}` }); };
-      part("Back as before them", plan.restored);
-      part("Removed: they made these", plan.removed);
       part("Left as they are: others changed these after them", plan.kept);
       part("Cannot be undone", plan.failed);
-      if (!plan.restored.length && !plan.removed.length) { el.createEl("p", { text: "Nothing to undo." }); return; }
-      new Setting(el).addButton((b) => b.setButtonText("Undo").setCta().onClick(() => busy(b, async () => {
-        const done = await this.plugin.setup.undoMember(this.who.id, this.since(), false);
+      if (!plan.files.length) return;
+      new Setting(el).addButton((b) => { go = b; b.setCta().onClick(() => busy(b, async () => {
+        const done = await this.plugin.setup.undoMember(this.who.id, 0, false, plan.files.map((f) => f.path).filter((p) => !keep.has(p)));
         for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
-        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${done.restored.length + done.removed.length === 1 ? "1 file" : `${done.restored.length + done.removed.length} files`}.`);
+        const n = done.restored.length + done.removed.length;
+        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
         this.close();
         void this.plugin.sync(false);
-      })));
+      })); });
+      count();
     } catch (e) {
       el.empty();
       el.createEl("p", { text: `Could not look at the history: ${(e as Error).message}` });

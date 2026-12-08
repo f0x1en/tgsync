@@ -299,9 +299,9 @@ try {
   await A.ev(`__btn("Members")`);
   await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Undo changes")`, "members with undo");
   await A.ev(`__btn("Undo changes")`);
-  await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Back as before them")`, "what undo would do");
+  await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Untick what to keep") && [...document.querySelectorAll("dialog[open]")].pop().innerText.includes("Ideas.md")`, "bob's files, ticked");
   await shots(A, "08b-undo");
-  await A.ev(`__btn("Undo")`);
+  await A.ev(`[...[...document.querySelectorAll("dialog[open]")].pop().querySelectorAll("button")].find((b) => /^Undo \\d+ files?$/.test(b.textContent)).click(); true`);
   await A.until(`![...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Undo bob's changes"))`, "undo done", 30000);
   await A.ev(`__btn("Close")`);
   await A.ev(`__file("Ideas.md")`);
