@@ -380,6 +380,40 @@ try {
   if (!ideas.includes("`[[Plans/Sprint]]`") || !ideas.includes("```\n[[Plans/Sprint]]\n```"))
     throw new Error(`links in code must stay as written:\n${ideas}`);
 
+  step("alice removes bob; bob sees why, asks to join again; let back in, what he made while out is moved aside");
+  await A.ev(`__btn("Members")`);
+  await A.until(`!!document.querySelector(${JSON.stringify(bobRole)})`, "members for removal");
+  await A.ev(`__fill(${JSON.stringify(bobRole)}, "editor")`);
+  await A.until(`document.querySelector(${JSON.stringify(bobRole)})?.value === "editor" && !document.querySelector(${JSON.stringify(bobRole)}).disabled`, "bob is an editor", 30000);
+  await A.ev(`__btn("Remove")`);
+  await A.until(`[...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Remove member"))`, "asked to confirm removal");
+  await A.ev(`__btn("Remove")`);
+  await A.until(`!document.querySelector(${JSON.stringify(bobRole)})`, "bob removed", 30000);
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Sync now")`);
+  await B.until(`document.body.innerText.includes("You were removed from")`, "bob sees he was removed", 30000);
+  await shots(B, "10-removed");
+  await B.axe("removed page");
+  const bobDir = `(await (await navigator.storage.getDirectory()).getDirectoryHandle("demo-vaults")).getDirectoryHandle("Team (bob)")`;
+  await B.ev(`(async () => { const w = await (await (await ${bobDir}).getFileHandle("junk.md", { create: true })).createWritable(); await w.write("made while out\\n"); await w.close(); return true; })()`);
+  await B.ev(`__btn("Ask to join again")`);
+  await B.until(`document.body.innerText.includes("Waiting to be let in")`, "bob asks again", 30000);
+  const code2 = await B.ev(`document.querySelector(".code").textContent`);
+  await A.ev(`__btn("Sync now")`);
+  await A.synced("alice synced 3");
+  await A.ev(`__btn("Members")`);
+  await A.until(`document.querySelector("dialog[open]")?.innerText.includes(${JSON.stringify(code2)})`, "bob's new request", 30000);
+  await A.ev(`__btn("Let in")`);
+  await A.until(`!document.querySelector("dialog[open]")?.innerText.includes("Asking to join")`, "bob let in again");
+  await A.ev(`__btn("Close")`);
+  await B.ev(`__btn("Check now")`);
+  await B.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "bob back in, with the notes", 30000);
+  if (await B.ev(`[...document.querySelectorAll(".file")].some((b) => b.title === "junk.md")`)) throw new Error("junk made while out is still in bob's vault");
+  if (!(await B.ev(`(async () => { for await (const [n, d] of (await ${bobDir}).entries()) if (n.startsWith(".tgsync.was-removed-")) { await d.getFileHandle("junk.md"); return true; } return false; })()`))) throw new Error("junk not moved aside");
+  await A.ev(`__btn("Sync now")`);
+  await A.synced("alice synced 4");
+  if (await A.ev(`[...document.querySelectorAll(".file")].some((b) => b.title === "junk.md")`)) throw new Error("junk made while out reached alice");
+
   step("alice downloads a key backup (restored at the end)");
   await A.ev(`const o = URL.createObjectURL; URL.createObjectURL = (b) => { b.text().then((t) => { window.__backup = t; }); return o.call(URL, b); }; __btn("Settings")`);
   await A.until(`!!document.querySelector("dialog[open] input[type=password]")`, "settings");
@@ -479,7 +513,7 @@ try {
   await A.ev(`__fill("[aria-label='Backup password']", "long password"); __btn("Restore")`);
   await A.until(`[...document.querySelectorAll(".file")].some((b) => b.title === "Welcome.md")`, "Team back at once, with the notes", 30000);
   await A.ev(`__btn("Members")`);
-  await A.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && l.querySelector("select")?.value === "owner")`, "an owner, as before", 30000);
+  await A.until(`[...document.querySelectorAll("dialog[open] li")].some((l) => l.innerText.includes("You") && (l.querySelector("select")?.value ?? l.querySelector(".pill:last-child")?.textContent.toLowerCase()) === "owner")`, "an owner, as before", 30000);
   await A.ev(`__btn("Close")`);
 
   if (a11y.length) throw new Error(`accessibility problems (axe-core):\n  ${a11y.join("\n  ")}`);

@@ -348,8 +348,28 @@ test("roles: owners give any role, an admin cannot touch the owner, a viewer's c
     assert.equal((await a.setup.members()).members.length, 1);
     assert.deepEqual(await requests(a), [], "bob's old join request does not come back as waiting");
     await b.sync(false);
-    assert.equal(b.state, "error");
+    assert.equal(b.state, "removed");
     assert.match(b.lastError, /removed/);
+
+    // bob asks to join again; what he changed while out is moved aside, not uploaded
+    writeFileSync(join(B, "junk.md"), "made while out\n");
+    writeFileSync(join(B, "welcome.md"), "changed while out\n");
+    const w = await b.setup.rejoin();
+    assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asked again, with a code");
+    await b.sync(false);
+    assert.equal(b.state, "waiting");
+    const ask = (await requests(a)).find((r) => r.code === w.code);
+    assert.ok(ask, "alice sees bob's new request");
+    await a.setup.accept(ask, "editor");
+    await b.sync(false);
+    assert.equal(b.state, "synced", b.lastError);
+    await a.sync(false);
+    assert.ok(!existsSync(join(A, "junk.md")), "a file made while out is not uploaded");
+    assert.equal(readFileSync(join(B, "welcome.md"), "utf8"), readFileSync(join(A, "welcome.md"), "utf8"), "bob has the vault's version");
+    const aside = readdirSync(B).find((n) => n.startsWith(".tgsync.was-removed-"))!;
+    assert.equal(readFileSync(join(B, aside, "junk.md"), "utf8"), "made while out\n", "moved aside, not lost");
+    assert.equal(readFileSync(join(B, aside, "welcome.md"), "utf8"), "changed while out\n");
+    assert.ok(!existsSync(join(B, aside, "by-viewer.md")), "files the vault has as they are stay put");
   });
 });
 

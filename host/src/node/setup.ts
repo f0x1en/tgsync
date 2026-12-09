@@ -119,15 +119,15 @@ export async function joinStep(a: {
   if (found.get(inv.vaultId)!.replace(/ /g, "") !== inv.fingerprint.replace(/ /g, "")) {
     throw new SetupError("KEY FINGERPRINT MISMATCH between the invite and the vault - refusing to join");
   }
+  const stamp = Math.floor(Date.now() / 1000);
   if (rejoin) { // start the vault state fresh; the old one is kept next to it, files stay
-    const stamp = Math.floor(Date.now() / 1000);
     for (const f of [ENGINE_FILE, LOCAL_FILE]) {
       if (!(await a.files.stat(f))) continue;
       await a.files.write(`${f}.removed-${stamp}`, await a.files.read(f), Date.now());
       await a.files.remove(f);
     }
   }
-  const v = await Vault.join(a.files, ident, tr, inv.vaultId);
+  const v = await Vault.join(a.files, ident, tr, inv.vaultId, rejoin ? `.tgsync.was-removed-${stamp}` : undefined);
   await a.save({ chat: inv.link, chat_peer: tr instanceof TelegramTransport ? savedPeer(tr.chat) : undefined,
                     profile: a.profile, invite: inv.link, code: a.code });
   const m = mem();

@@ -131,13 +131,13 @@ export class VaultSetup {
     return Object.values(mem().joins ?? {}).find((j) => j.folder === this.dir) ?? null;
   }
 
-  /** Asked to join here and not let in yet? (No waiting(): this one is instant.) */
-  isWaiting(): boolean { return !!this.joinEntry() && !this.host.cfg(); }
+  /** Asked to join here (or again, after being removed) and not let in yet? (No waiting(): this one is instant.) */
+  isWaiting(): boolean { return !!this.joinEntry(); }
 
   /** Waiting to be let in? null if not. */
   async waiting(): Promise<Waiting | null> {
     const j = this.joinEntry();
-    if (!j || this.host.cfg()) return null;
+    if (!j) return null;
     const [ident] = await ensureIdentity(j.profile);
     return { code: w.shortCode(ident.recipient), id: ident.id };
   }
@@ -171,6 +171,9 @@ export class VaultSetup {
       } finally { if (!tg) await tr.close(); }
     });
   }
+
+  /** Removed from this vault: ask to join it again with the invite this folder joined with. -> as join(). */
+  rejoin(): Promise<Waiting | null> { return this.join(this.host.cfg()?.code); }
 
   /** A new device with an invite: the invite brings the Telegram API key, so log in (phone number and
    *  code) and ask to join in one go. -> as join(). */
