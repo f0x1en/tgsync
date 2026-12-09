@@ -323,15 +323,15 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** What decides which rows show; drawn: as of the last update(). */
   private shape(): string {
     const p = this.plugin, s = p.setup;
-    return [!!p.host?.cfg(), s.isWaiting(), s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
+    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
   }
   private drawn = "";
 
   getSettingDefinitions(): SettingDefinitionItem[] {
     const p = this.plugin, s = p.setup;
     this.drawn = this.shape();
-    if (p.host?.cfg()) { this.path = null; return this.synced(); }
-    if (s.isWaiting()) return [this.waiting()];
+    if (s.isWaiting()) return [this.waiting()]; // before set up: asking again after being removed
+    if (p.host?.cfg()) { this.path = null; return p.state === "removed" ? [this.removed(), this.advanced()] : this.synced(); }
     if (this.path === "join") return [this.joinSteps(), this.advanced()];
     if (this.path === "start") return [this.startSteps(), this.advanced()];
     if (this.path === "restore") return [this.restoreSteps(), this.advanced()];
@@ -390,6 +390,28 @@ export class TgsyncSettingTab extends PluginSettingTab {
             this.update();
           }));
         }),
+      ],
+    };
+  }
+
+  /** Removed from this vault: ask to come back, or stop syncing it here. */
+  private removed(): SettingDefinitionItem {
+    const s = this.plugin.setup;
+    return {
+      type: "group", heading: "You were removed from this vault", items: [
+        note("Your files here stay, but they no longer sync. If you are let back in, files you changed or made meanwhile " +
+             "move to the folder .tgsync.was-removed-<time> (not synced), and you get the vault as it is now."),
+        row("Ask to join again", "The vault's owner or an admin sees your request and can let you in.", (r) => r
+          .addButton((b) => b.setButtonText("Ask to join again").setCta().onClick(() => busy(b, async () => {
+            await s.rejoin();
+            this.update();
+          }))), ["removed", "join", "rejoin"]),
+        row("Stop syncing here", "Your files stay here. Afterwards you can join or start another vault here.", (r) => r
+          .addButton((b) => b.setButtonText("Stop syncing").onClick(() => busy(b, async () => {
+            await s.leave();
+            new Notice("tgsync: this vault no longer syncs on this device.");
+            this.update();
+          }))), ["removed", "leave"]),
       ],
     };
   }

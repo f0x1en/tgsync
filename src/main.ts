@@ -26,7 +26,7 @@ interface Settings extends Advanced {
 const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: [], skipFolders: "" };
 
 /** What the status bar shows. */
-type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error";
+type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
 
 export default class TgsyncPlugin extends Plugin {
   settings: Settings = { ...DEFAULTS };
@@ -193,7 +193,7 @@ export default class TgsyncPlugin extends Plugin {
     this.state = state;
     const text: Record<State, string> = {
       synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused",
-      "not set up": "tgsync: not set up", waiting: "tgsync: waiting to be let in", error: "⚠ Sync problem",
+      "not set up": "tgsync: not set up", waiting: "tgsync: waiting to be let in", removed: "tgsync: you were removed", error: "⚠ Sync problem",
     };
     const n = this.pending.length;
     this.bar.setText(text[state] + (this.readOnly && state === "synced" ? " · read-only" : "") + (n ? ` · ${n} waiting to join` : ""));
@@ -237,7 +237,7 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   private async syncOnce(loud: boolean): Promise<void> {
-    if (!this.host?.cfg() && !(await this.finishJoin(loud))) return;
+    if ((!this.host?.cfg() || this.setup.isWaiting()) && !(await this.finishJoin(loud))) return;
     this.show("syncing");
     try {
       await this.saveEditors();
@@ -252,7 +252,7 @@ export default class TgsyncPlugin extends Plugin {
     } catch (e) {
       if (e instanceof LockBusy) { this.show(this.settings.auto ? "synced" : "paused"); this.again = false; return; } // a terminal run is busy: next time
       this.lastError = (e as Error).message || String(e);
-      this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : "error");
+      this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : /you were removed/.test(this.lastError) ? "removed" : "error");
       this.note(`Problem: ${this.lastError}`);
       if (loud) new Notice(`tgsync: ${this.lastError}`, 10_000);
     }
@@ -274,7 +274,7 @@ export default class TgsyncPlugin extends Plugin {
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */
   async finishJoin(loud: boolean): Promise<boolean> {
-    if (this.host?.cfg()) return true;
+    if (this.host?.cfg() && !this.setup.isWaiting()) return true;
     const w = await this.setup.waiting();
     if (!w) {
       this.show("not set up");

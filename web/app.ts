@@ -270,7 +270,7 @@ function applyTheme(): void {
   else document.documentElement.dataset.theme = t;
 }
 
-type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "error" | "busy";
+type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error" | "busy";
 type Door = "host" | "join" | "backup";
 
 // ------------------------------------------------------------------ the app
@@ -532,9 +532,10 @@ class App {
   /** Set up: the workspace. Not yet: join or start. */
   async render(): Promise<void> {
     if (!this.host) return;
-    document.body.classList.toggle("no-side", !this.host.cfg());
+    const inside = !!this.host.cfg() && !this.setup.isWaiting() && this.state !== "removed";
+    document.body.classList.toggle("no-side", !inside);
     this.renderActions();
-    if (!this.host.cfg()) { $("side").replaceChildren(); await this.renderSetup(); return; }
+    if (!inside) { $("side").replaceChildren(); await this.renderSetup(); return; }
     await this.refreshTree();
     if (this.open) await this.openFile(this.open.path, this.open.mode);
     else this.welcome();
@@ -599,7 +600,41 @@ class App {
       ));
       return;
     }
+    if (this.state === "removed") { this.removedPage(); return; }
     await this.home(null, this.vault!); // never set up (or stopped): the doors, its name filled in
+  }
+
+  /** Removed from this vault: ask to come back, or leave it (its files can stay in this browser). */
+  private removedPage(): void {
+    const del = h("input", { type: "checkbox" });
+    $("view").replaceChildren(h("div", { class: "page" },
+      h("h1", {}, `You were removed from “${this.vault}”`),
+      h("p", {}, "Your files here stay, but they no longer sync. If you are let back in, files you changed or made meanwhile " +
+        "move to the folder .tgsync.was-removed-<time> (not synced), and you get the vault as it is now."),
+      h("div", { class: "row" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        this.show((await this.setup.rejoin()) ? "waiting" : "synced");
+        await this.render();
+      }) }, "Ask to join again")),
+      h("h3", {}, "Leave this vault"),
+      h("label", { class: "row" }, del, "Also delete its files from this browser"),
+      h("div", { class: "row" }, h("button", { class: "quiet danger-text", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        await this.setup.leave();
+        this.show("not set up");
+        if ((del as HTMLInputElement).checked) await this.forget(); else await this.render();
+      }) }, "Leave")),
+    ));
+  }
+
+  /** Delete the open vault and its files from this browser, then go home. */
+  private async forget(): Promise<void> {
+    const name = this.vault!;
+    await this.closeVault();
+    const root = await navigator.storage.getDirectory();
+    await (await root.getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true });
+    localStorage.removeItem(settingsKey(name));
+    localStorage.removeItem(LAST);
+    history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+    await this.home();
   }
 
   /** Who is logged in to Telegram here, with Log in / Log out. `keys`: where a first login finds its API
@@ -1168,7 +1203,7 @@ class App {
     this.state = state;
     const text: Record<State, string> = {
       synced: "Synced", syncing: "Syncing…", offline: "Offline", paused: "Sync paused", "not set up": "Not syncing yet",
-      waiting: "Waiting to be let in", error: "Sync problem", busy: "Open in another tab",
+      waiting: "Waiting to be let in", removed: "Removed from this vault", error: "Sync problem", busy: "Open in another tab",
     };
     const n = this.pending.length;
     const s = $("status");
@@ -1191,7 +1226,8 @@ class App {
   private async syncOnce(loud: boolean): Promise<void> {
     const host = this.host;
     if (!host) return;
-    if (!host.cfg() && !(await this.finishJoin(loud))) return;
+    if (this.state === "removed" && !this.setup.isWaiting()) return; // nothing to sync until asked to join again
+    if ((!host.cfg() || this.setup.isWaiting()) && !(await this.finishJoin(loud))) return;
     this.show("syncing");
     try {
       await this.saveNow();
@@ -1215,6 +1251,7 @@ class App {
       if (host !== this.host) return;
       if (e instanceof LockBusy) { this.show("busy"); this.again = false; return; }
       this.lastError = msg(e);
+      if (/you were removed/.test(this.lastError)) { this.show("removed"); this.open = null; this.editor = null; await this.render(); return; }
       const offline = e instanceof OfflineError || /reach Telegram/i.test(this.lastError);
       this.show(offline ? "offline" : "error");
       this.note(`Problem: ${this.lastError}`);
@@ -1543,14 +1580,8 @@ class App {
           const name = this.vault!;
           if (!(await confirmBox("Remove vault", `Delete "${name}" and its files from this browser? This cannot be undone here.`, "Delete", true))) return;
           if (set) await this.setup.leave();
-          await this.closeVault();
-          const root = await navigator.storage.getDirectory();
-          await (await root.getDirectoryHandle(VAULTS_DIR)).removeEntry(name, { recursive: true });
-          localStorage.removeItem(settingsKey(name));
-          localStorage.removeItem(LAST);
-          history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
           close(null);
-          await this.home();
+          await this.forget();
         }) }, "Remove from this browser"));
     }, true);
   }

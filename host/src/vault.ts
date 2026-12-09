@@ -230,7 +230,8 @@ export class Vault {
     return out;
   }
 
-  static async join(files: Files, me: Identity, transport: Transport, vaultId: string): Promise<Vault> {
+  /** `aside`: a member let back in; files changed or made while out move to this folder (see setAside). */
+  static async join(files: Files, me: Identity, transport: Transport, vaultId: string, aside?: string): Promise<Vault> {
     const v = await Vault.open(files, me, transport);
     if (v.vaultId && v.hasKeys) throw new VaultError("this folder is already a tgsync vault");
     v.engine.free();
@@ -246,8 +247,24 @@ export class Vault {
     for (const [p, n] of Object.entries(tree)) {
       if (p.startsWith(`${configDir()}/`) && n.sha !== "dir" && !v.ignores(p) && (await files.stat(p))?.type === "file") await files.remove(p);
     }
+    if (aside) await v.setAside(aside, tree);
     await v.initFiles(false); // the vault's own .tgsyncignore comes down with the files
     return v;
+  }
+
+  /** Files that differ from the vault's version, or that it lacks, move to `dir` (never synced): what a
+   *  removed member did while out does not upload, and the vault's versions come down instead. */
+  private async setAside(dir: string, tree: Tree): Promise<void> {
+    const out: string[] = [];
+    for await (const [p, kind] of this.walk()) {
+      if (kind === "file" && !p.startsWith(`${configDir()}/`) && tree[p]?.sha !== await this.hashFile(p)) out.push(p);
+    }
+    for (const p of out) {
+      const mtime = (await this.files.stat(p))!.mtime, w = await this.files.writer(`${dir}/${p}`);
+      for await (const part of this.files.readChunks(p, HASH_PIECE)) await w.write(part);
+      await w.finish(mtime);
+      await this.files.remove(p);
+    }
   }
 
   private async initFiles(template = true): Promise<void> {
