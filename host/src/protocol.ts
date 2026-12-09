@@ -42,5 +42,20 @@ export function decodeInvite(code: string): Invite {
   return { link: d.link, vaultId: d.vault_id, fingerprint: d.fingerprint, api: d.api ?? null };
 }
 
+/** The web app; an invite link opens its join page. */
+export const SITE = "https://f0x1en.github.io/tgsync/";
+
+/** The invite as a link: after the #, so the browser never sends it (with its API key) to the site. */
+export const inviteLink = (code: string, name: string, base = SITE): string =>
+  `${base}#invite=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`;
+
+/** What a person pasted or opened: an invite link (web or obsidian://), or the bare invite. */
+export function readInvite(text: string): { code: string; name: string } {
+  const t = text.trim(), at = t.search(/[#?]invite=/);
+  if (at < 0) return { code: t, name: "" };
+  const q = new URLSearchParams(t.slice(at + 1));
+  return { code: (q.get("invite") ?? "").trim(), name: (q.get("name") ?? "").trim() };
+}
+
 /** `fromMe`: posted from the Telegram account this device uses (likely another device of yours). */
 export interface JoinRequest { vaultId: string; recipient: string; name: string; msgId: number; signer?: string | null; conflict?: boolean; fromMe?: boolean }

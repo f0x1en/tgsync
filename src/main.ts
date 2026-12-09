@@ -115,6 +115,12 @@ export default class TgsyncPlugin extends Plugin {
     this.host.progress = (verb, done, total) => this.showProgress(verb, done, total); // another device changed something: fetch it now, not at the next look
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
+    // an invite link's "Open in Obsidian" (obsidian://tgsync?invite=…): the join path, filled in
+    this.registerObsidianProtocolHandler("tgsync", (q) => {
+      if (this.host?.cfg()) { new Notice("tgsync: this vault already syncs. To join another vault, open the link in an empty Obsidian vault."); return; }
+      this.tab?.openJoin(q.invite ?? "");
+      this.openSettings();
+    });
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
       this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
     }

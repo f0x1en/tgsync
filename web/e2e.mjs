@@ -203,13 +203,12 @@ try {
   await A.ev(`document.getElementById("menu").click(); true`);
   await A.size(1280, 800);
 
-  step("alice: copy the invite");
-  await A.ev(`__btn("Members")`);
-  await A.until(`!!document.querySelector("dialog[open]") && document.querySelector("dialog[open]").innerText.includes("Copy invite")`, "members");
-  await A.ev(`__btn("Copy invite")`);
-  await A.until(`!!document.querySelector("dialog[open] textarea")?.value`, "invite");
+  step("alice: the Invite button gives a link");
+  await A.ev(`__btn("Invite")`);
+  await A.until(`!!document.querySelector("dialog[open] textarea[aria-label='Invite link']")?.value`, "invite link");
   const invite = await A.ev(`document.querySelector("dialog[open] textarea").value`);
-  await A.shot("06-members");
+  if (!/\?demo#invite=tgsync1-.*&name=Team$/.test(invite)) throw new Error(`not an invite link: ${invite.slice(0, 80)}`);
+  await A.shot("06-invite");
   await A.ev(`__btn("Close")`);
 
   step("bob: join with the invite");
@@ -220,11 +219,17 @@ try {
   await shots(B, "01b-vaults");
   await B.axe("home with a vault");
   await B.ev(`__door("Join with an invite")`);
-  await B.until(`document.querySelector("[aria-label='Vault name']")?.value === "Shared vault"`, "join door, the name filled in");
+  await B.until(`!!document.querySelector("[aria-label='Invite']")`, "join door");
+  if (await B.ev(`!!document.querySelector("[aria-label='Vault name']")`)) throw new Error("the join page asks for a name to invent");
   await B.ev(`__fill("[aria-label='Invite']", "not an invite"); __btn("Join")`);
   await B.until(`document.getElementById("toasts").innerText.includes("not a whole tgsync invite")`, "a broken invite is named");
   if (await B.ev(`(async () => { for await (const [n] of (await (await navigator.storage.getDirectory()).getDirectoryHandle("demo-vaults")).entries()) if (n === "Shared vault") return true; return false; })()`)) throw new Error("a failed join left a vault behind");
-  await B.ev(`__fill("[aria-label='Vault name']", "Team (bob)"); __fill("details.more input", "bob"); __fill("[aria-label='Invite']", ${JSON.stringify(invite)}); __btn("Join")`);
+  await B.go(invite); // the link opens the join page, filled in, under the vault's name
+  await B.until(`document.querySelector("h1")?.textContent === "Join Team 2"`, "join page from the link");
+  if (await B.ev(`location.hash !== "" || !!document.querySelector("[aria-label='Invite']")`)) throw new Error("the invite stays in the address bar, or is asked for again");
+  if (!(await B.ev(`[...document.querySelectorAll("a")].some((a) => a.href.startsWith("obsidian://tgsync?invite=tgsync1-"))`))) throw new Error("no Open in Obsidian link");
+  await shots(B, "06b-join-link");
+  await B.ev(`__fill("details.more input", "bob"); __btn("Join")`);
   await B.until(`document.body.innerText.includes("Waiting to be let in")`, "bob waiting");
   const code = await B.ev(`document.querySelector(".code").textContent`);
   await B.shot("07-waiting");
@@ -232,11 +237,10 @@ try {
   step(`alice: let bob in (code ${code})`);
   await A.ev(`__btn("Sync now")`);
   await A.synced("alice synced 2");
-  await A.ev(`__btn("Members")`);
-  await A.until(`document.querySelector("dialog[open]")?.innerText.includes(${JSON.stringify(code)})`, "bob's request", 30000);
+  await A.until(`document.getElementById("asks").innerText.includes(${JSON.stringify(code)} + ") wants to join")`, "bob's request above the files", 30000);
+  await shots(A, "07b-asks");
   await A.ev(`__btn("Let in")`);
-  await A.until(`!document.querySelector("dialog[open]")?.innerText.includes("Asking to join")`, "bob let in");
-  await A.ev(`__btn("Close")`);
+  await A.until(`document.getElementById("asks").innerText === ""`, "bob let in");
 
   step("bob: gets the notes and the picture");
   await B.ev(`__btn("Check now")`);
@@ -394,7 +398,7 @@ try {
   await B.until(`document.body.innerText.includes("You were removed from")`, "bob sees he was removed", 30000);
   await shots(B, "10-removed");
   await B.axe("removed page");
-  const bobDir = `(await (await navigator.storage.getDirectory()).getDirectoryHandle("demo-vaults")).getDirectoryHandle("Team (bob)")`;
+  const bobDir = `(await (await navigator.storage.getDirectory()).getDirectoryHandle("demo-vaults")).getDirectoryHandle("Team 2")`;
   await B.ev(`(async () => { const w = await (await (await ${bobDir}).getFileHandle("junk.md", { create: true })).createWritable(); await w.write("made while out\\n"); await w.close(); return true; })()`);
   await B.ev(`__btn("Ask to join again")`);
   await B.until(`document.body.innerText.includes("Waiting to be let in")`, "bob asks again", 30000);
@@ -439,7 +443,7 @@ try {
   };
   await dialog("Settings", "10-settings");
   await dialog("History", "09-history", `!document.querySelector("dialog[open]").innerText.includes("Loading")`);
-  await dialog("Members", "06-members", `document.querySelector("dialog[open]").innerText.includes("Invite")`);
+  await dialog("Members", "06-members", `document.querySelector("dialog[open]").innerText.includes("Remove")`);
   await dialog("Deleted files", "11-deleted", `!document.querySelector("dialog[open]").innerText.includes("Loading")`);
   await dialog("Sync log", "12-log");
   await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".filebar .menu")`, "welcome");

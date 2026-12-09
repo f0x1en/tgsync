@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { KeyRing, hex, unhex } from "../src/crypto.ts";
 import { PathError, normalize } from "../src/paths.ts";
-import { caption, decodeInvite, encodeInvite, openChunk, parseCaption, sealChunk } from "../src/protocol.ts";
+import { caption, decodeInvite, encodeInvite, inviteLink, openChunk, parseCaption, readInvite, sealChunk } from "../src/protocol.ts";
 
 const V = JSON.parse(readFileSync(new URL("../../spec/vectors.json", import.meta.url), "utf8"));
 test("chunks and captions", async () => {
@@ -31,4 +31,13 @@ test("paths", () => {
     if (p.ok) assert.equal(normalize(p.in), p.out, p.in);
     else assert.throws(() => normalize(p.in), PathError, JSON.stringify(p.in));
   }
+});
+
+test("an invite link carries the invite after the # (never sent to the site) and opens on web or in Obsidian", () => {
+  const code = "tgsync1-AbC+/=_x", link = inviteLink(code, "Team notes/2");
+  assert.ok(link.startsWith("https://f0x1en.github.io/tgsync/#invite="));
+  assert.deepEqual(readInvite(link), { code, name: "Team notes/2" });
+  assert.deepEqual(readInvite(new URL(link).hash), { code, name: "Team notes/2" });
+  assert.deepEqual(readInvite(`obsidian://tgsync?${new URLSearchParams({ invite: code, name: "x" })}`), { code, name: "x" });
+  assert.deepEqual(readInvite(`  ${code}\n`), { code, name: "" });
 });

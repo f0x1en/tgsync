@@ -307,6 +307,12 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private path: "join" | "start" | "restore" | null = null;
   /** The invite pasted on the join path (kept across redraws). */
   private invite = "";
+
+  /** An obsidian://tgsync?invite=… link was opened: the join path, filled in. */
+  openJoin(invite: string): void {
+    this.invite = invite;
+    this.go("join");
+  }
   /** Members: null until loaded (when the Members rows are drawn); a string: why they could not load. */
   private team: Team | string | null = null;
   private loading = false;
@@ -421,10 +427,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, s = p.setup;
     return {
       type: "group", heading: "Join a vault", extraButtons: [this.back()], items: [
-        row("Paste the invite", s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
+        row("Paste the invite link", s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
           : `Then press Join and log in to Telegram: ${(Platform.isMobile ? "your phone number, then the code Telegram sends you" : "scan a QR code with Telegram on your phone (or use your phone number)")}. ` +
             "Notes already in this vault are added to the shared one.", (r) => r
-          .addText((t) => t.setPlaceholder("tgsync1-…").setValue(this.invite).onChange((v) => { this.invite = v; }))
+          .addText((t) => t.setPlaceholder("https://f0x1en.github.io/tgsync/#invite=…").setValue(this.invite).onChange((v) => { this.invite = v; }))
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
             const w = await s.joinNew(this.invite, p.settings, loginPrompts(this.app));
             if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
@@ -552,8 +558,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
           if (s.loggedIn()) {
             r.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })))
               .addButton((b) => b.setButtonText("Copy invite").setCta().onClick(() => busy(b, async () => {
-                await navigator.clipboard.writeText(await s.invite());
-                new Notice("tgsync: invite copied. Send it to a person or another device; when they use it, you are asked to let them in.");
+                await navigator.clipboard.writeText(await s.inviteLink());
+                new Notice("tgsync: invite link copied. Send it to one person, or open it on another device; when they use it, you are asked to let them in.");
               })));
           } else {
             r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {

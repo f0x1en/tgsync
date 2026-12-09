@@ -25,6 +25,7 @@ export class Plugin {
   addCommand(c: { id: string; callback: () => unknown }) { this.commands.push(c); }
   addSettingTab() {}
   registerEvent() {}
+  registerObsidianProtocolHandler() {}
   registerDomEvent() {}
   registerInterval(n: number) { return n; }
   async loadData() { return this.data; }

@@ -10,7 +10,7 @@ import { VaultHost } from "../host/src/node/host.ts";
 import { connect, saveCreds, type LoginPrompts } from "../host/src/node/telegram.ts";
 import { QR_HOW, qrCanvas } from "../src/qr.ts";
 import { readBackup, restoreBackup } from "../host/src/node/backup.ts";
-import { decodeInvite } from "../host/src/protocol.ts";
+import { decodeInvite, inviteLink, readInvite } from "../host/src/protocol.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform } from "../host/src/platform.ts";
 import { INTERNAL_DIR, TMP_SUFFIX, makeIgnore, setConfigDir } from "../host/src/paths.ts";
@@ -320,15 +320,25 @@ class App {
     window.addEventListener("focus", () => this.autoSync());
     window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
     // Demo: only the vault in the link, so a second tab opened on ?demo gets the doors (to play another person).
+    // an invite link (#invite=…): its join page, filled in; the invite leaves the address bar
+    const opened = () => {
+      if (!location.hash.startsWith("#invite=")) return null; // not #view (the skip link)
+      const got = readInvite(location.hash);
+      history.replaceState(null, "", location.pathname + location.search);
+      return got;
+    };
+    window.addEventListener("hashchange", () => { const got = opened(); if (got) void this.home("join", "", got); });
+    const link = opened();
     const want = new URLSearchParams(location.search).get("vault") ?? (DEMO ? null : localStorage.getItem(LAST));
-    if (want && (await vaultNames()).includes(want)) await this.openVault(want);
+    if (link) await this.home("join", "", link);
+    else if (want && (await vaultNames()).includes(want)) await this.openVault(want);
     else await this.home();
   }
 
   // ---------------------------------------------------------------- vaults in this browser, and the 3 doors
   /** The vaults in this browser and the 3 doors (start, join, key backup); with `door`, that door's page.
    *  `name`: a vault here that was never set up, filled in on the door pages. */
-  async home(door: Door | null = null, name = ""): Promise<void> {
+  async home(door: Door | null = null, name = "", link: { code: string; name: string } | null = null): Promise<void> {
     await this.closeVault();
     document.title = "tgsync web";
     $("vault-name").textContent = "tgsync web";
@@ -338,7 +348,7 @@ class App {
     $("side").replaceChildren();
     document.body.classList.add("no-side");
     this.drawer(false);
-    if (door) { await this.doorPage(door, name); return; }
+    if (door) { await this.doorPage(door, name, link); return; }
     const names = await vaultNames();
     const open = (d: Door, title: string, text: string) => h("button", { class: "door", onclick: () => void this.home(d, name) },
       h("span", { class: "door-title" }, title), h("span", { class: "door-text" }, text));
@@ -360,13 +370,13 @@ class App {
   }
 
   /** One door's page: what it needs, then one button that logs in (if needed) and starts, joins or restores. */
-  private async doorPage(door: Door, preset: string): Promise<void> {
+  private async doorPage(door: Door, preset: string, link: { code: string; name: string } | null = null): Promise<void> {
     const names = await vaultNames();
     let account = "";
     // who would log in, before any vault is made (no folder: nothing to read)
     const probe = () => new VaultSetup("", { cfg: () => null } as unknown as VaultHost, () => account);
     const free = (base: string) => { for (let i = 1; ; i++) { const n = i === 1 ? base : `${base} ${i}`; if (!names.includes(n)) return n; } };
-    const nameIn = h("input", { value: preset || (door === "join" ? free("Shared vault") : ""), placeholder: "for example Team notes", maxlength: 60, dir: "auto", "aria-label": "Vault name" });
+    const nameIn = h("input", { value: preset, placeholder: "for example Team notes", maxlength: 60, dir: "auto", "aria-label": "Vault name" });
     const checkName = () => {
       const n = nameIn.value.trim();
       if (!n) { nameIn.focus(); throw new Error("Give the vault a name."); }
@@ -374,7 +384,7 @@ class App {
       if (n !== preset && names.includes(n)) throw new Error(`A vault named ${n} is already in this browser. Pick another name.`);
       return n;
     };
-    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite here", spellcheck: false, "aria-label": "Invite" });
+    const invite = h("textarea", { rows: 3, placeholder: "Paste the invite link here", spellcheck: false, "aria-label": "Invite" });
     const apiId = h("input", { inputmode: "numeric", placeholder: "api_id", "aria-label": "API id" });
     const apiHash = h("input", { placeholder: "api_hash", autocomplete: "off", "aria-label": "API hash" });
     const picked: File[] = [];
@@ -394,9 +404,14 @@ class App {
     const keyBox = h("div", {});
     const login = h("div", { class: "row" });
     const verb = { host: "start", join: "join", backup: "restore" }[door];
-    const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.doorAction(door, {
-      account, checkName, invite: invite.value, apiId: apiId.value, apiHash: apiHash.value, picked, backup: backup.value, password: pw.value, hereAlready: names.length > 0,
-    })) });
+    // joining: no name to invent; the vault's own (from the link), made unique in this browser
+    const joinAs = (got: { name: string }) => preset || free(got.name.replace(/[/\\:*?"<>|]/g, " ").replace(/^[\s.]+/, "").trim().slice(0, 50) || "Shared vault");
+    const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => {
+      const got = link ?? readInvite(invite.value);
+      if (door === "join") nameIn.value = joinAs(got);
+      return this.doorAction(door, {
+      account, checkName, invite: door === "join" ? got.code : invite.value, apiId: apiId.value, apiHash: apiHash.value, picked, backup: backup.value, password: pw.value, hereAlready: names.length > 0,
+    }); }) });
     const draw = () => { // the parts that depend on the account: logged in? an API key needed?
       const s = probe(), inNow = s.loggedIn();
       go.textContent = inNow ? verb[0].toUpperCase() + verb.slice(1) : `Log in and ${verb}`;
@@ -416,21 +431,23 @@ class App {
         h("input", { placeholder: "for example work", onchange: (e: Event) => { account = (e.target as HTMLInputElement).value.trim(); draw(); } })));
     draw();
     const nameField = h("label", {}, "Name in this browser", nameIn);
-    const page = {
+    const page: Record<Door, [string, string, Node[]]> = {
       host: ["Start a new vault", "You become its owner: it gets its own private Telegram group, and you decide who joins.",
         [nameField, keyBox, h("div", { class: "tools-line" }, pick, pickNote)]],
-      join: ["Join with an invite", "Paste the invite a member sent you. One of the vault's admins then lets you in.",
-        [h("label", {}, "Invite", invite), nameField]],
+      join: link ? [`Join ${joinAs(link)}`, "You were invited. Ask to join: one of the vault's admins then lets you in.",
+        [h("p", { class: "hint" }, "Using the Obsidian app? ", h("a", { href: `obsidian://tgsync?${new URLSearchParams({ invite: link.code, name: link.name })}` }, "Open in Obsidian"), " instead.")]]
+        : ["Join with an invite", "Paste the invite link a member sent you. One of the vault's admins then lets you in.",
+        [h("label", {}, "Invite", invite)]],
       backup: ["I have a key backup", "Your vaults come back by name, with your old rights: no one has to let you in. Stop using the old device if you still have it.",
         [h("label", {}, "Key backup (the file, or its text)", backupFile, backup), h("label", {}, "Its password", pw)]],
-    } as const;
+    };
     const [title, intro, fields] = page[door];
     $("view").replaceChildren(h("div", { class: "page door-page" },
       h("button", { class: "quiet back", onclick: () => void this.home(null, preset) }, "Back"),
       h("h1", {}, title),
       h("p", { class: "hint" }, intro),
       h("div", { class: "panel" }, ...fields, login, h("div", { class: "row end" }, go), other)));
-    (door === "backup" ? backupFile : door === "join" ? invite : nameIn).focus();
+    (door === "backup" ? backupFile : door === "join" ? (link ? go : invite) : nameIn).focus();
   }
 
   /** A door's button: log in if needed, then start, join or restore. The vault appears only if it works. */
@@ -443,7 +460,7 @@ class App {
         await this.setup.create();
         if (d.picked.length) await this.importFiles(d.picked, true);
       });
-      toast("Vault started. Invite people from Members.");
+      toast("Vault started. Invite people with the Invite button.");
       return;
     }
     if (door === "join") {
@@ -554,12 +571,48 @@ class App {
         b(Library, "All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x);
     document.getElementById("vault-menu")?.remove();
     if (!set) { $("actions").replaceChildren(...items); return; }
-    // a working vault: everything about the vault sits in one menu under its name, the files get the room
-    $("actions").replaceChildren();
+    // a working vault: everything about the vault sits in one menu under its name, the files get the room;
+    // inviting is the one thing kept in sight, and a request to join shows above the files
+    $("actions").replaceChildren(h("button", { class: "invite", onclick: () => { this.drawer(false); void this.inviteDialog(); } }, icon(Users), "Invite"));
+    this.renderAsks();
     const m = menu(h("span", { class: "vm" }, h("span", { class: "vm-name", dir: "auto" }, this.vault ?? ""), n ? h("span", { class: "badge" }, String(n)) : null, icon(ChevronsUpDown)),
       `${this.vault}${n ? ` ${n}` : ""}: vault menu (members, history, settings)`, [...items.slice(0, -1), "-", items[items.length - 1]]);
     m.id = "vault-menu";
     $("vault-name").after(m);
+  }
+
+  /** "bob (code) wants to join: Let in / Refuse", for admins, above the files; Members has the role choice. */
+  private renderAsks(): void {
+    const r = this.pending[0];
+    if (!r || !this.host?.cfg()) { $("asks").replaceChildren(); return; }
+    const who = r.fromMe ? `Your device (${r.code})` : named(r.name, r.code);
+    const act = (text: string, fn: () => Promise<unknown>, cls: string) => h("button", { class: cls,
+      onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => { await fn(); await this.lookForRequests(true); }) }, text);
+    $("asks").replaceChildren(h("div", { class: "ask", role: "status" },
+      h("p", { dir: "auto" }, h("strong", {}, who), " wants to join.", this.pending.length > 1 ? ` ${this.pending.length - 1} more in Members.` : ""),
+      h("p", { class: "hint" }, "Check the code with them before you let them in."),
+      h("div", { class: "row" },
+        act("Let in", async () => { const role = firstRole(r); await this.setup.accept(r, role); toast(`${r.name || "They"} can sync now, as ${ROLE_TEXT[role][0].toLowerCase()}. Change it in Members.`); }, ""),
+        act("Refuse", async () => { this.settings.refused.push(r.recipient); this.saveSettings(); }, "ghost danger"))));
+  }
+
+  /** The invite link: copied at once, and shown to copy by hand. */
+  async inviteDialog(): Promise<void> {
+    await modal<void>("Invite someone", (body) => {
+      const out = h("div", {}, h("p", {}, "Making the invite…"));
+      body.replaceChildren(
+        h("p", { class: "hint" }, "Send this link to one person in a private chat, or open it on your other device (web or Obsidian). " +
+          "Nothing reaches them until you let them in."), out);
+      void (async () => {
+        const link = inviteLink(await this.setup.invite(), this.vault ?? "", `${location.origin}${location.pathname}${DEMO ? "?demo" : ""}`);
+        const copy = async () => navigator.clipboard.writeText(link).then(() => true, () => false);
+        const copied = await copy();
+        out.replaceChildren(
+          h("textarea", { readOnly: true, rows: 3, spellcheck: false, "aria-label": "Invite link", onfocus: (e: Event) => (e.target as HTMLTextAreaElement).select() }, link),
+          h("div", { class: "row" }, h("span", { class: "grow hint" }, copied ? "Copied." : ""),
+            h("button", { onclick: async () => toast((await copy()) ? "Invite link copied." : "Select the link and copy it.") }, "Copy link")));
+      })().catch((e) => out.replaceChildren(h("p", {}, `Could not make the invite: ${msg(e)}`)));
+    });
   }
 
   // ---------------------------------------------------------------- setup: join or start
@@ -835,7 +888,7 @@ class App {
       h("div", { class: "tools-line" },
         h("button", { onclick: () => void this.newNote() }, "New note"),
         !allPaths.length && h("button", { class: "quiet", onclick: () => this.pickFiles(true) }, "Import a folder"),
-        h("button", { class: "quiet", onclick: () => void this.membersDialog() }, "Invite people"))));
+        h("button", { class: "quiet", onclick: () => void this.inviteDialog() }, "Invite people"))));
   }
 
   private blobCache = new Map<string, Promise<string>>();
@@ -1207,7 +1260,8 @@ class App {
     };
     const n = this.pending.length;
     const s = $("status");
-    if (n !== Number(s.dataset.pending ?? 0) && this.host) { s.dataset.pending = String(n); this.renderActions(); }
+    const first = this.pending[0]?.recipient ?? "";
+    if ((n !== Number(s.dataset.pending ?? 0) || first !== (s.dataset.first ?? "")) && this.host) { s.dataset.pending = String(n); s.dataset.first = first; this.renderActions(); }
     s.textContent = text[state] + (this.readOnly && state === "synced" ? " · read-only" : "");
     s.title = state === "error" || state === "offline" ? this.lastError
       : this.readOnly ? "Read-only: you are a viewer in this vault. Click to sync now" : "Click to sync now";
@@ -1289,7 +1343,7 @@ class App {
       this.pending = reqs.filter((r) => !this.settings.refused.includes(r.recipient));
       this.show(this.state);
       const fresh = this.pending.find((r) => !known.has(r.recipient));
-      if (fresh) toast(`${fresh.fromMe ? "Your device" : named(fresh.name, fresh.code)} asks to join. Open Members to let ${fresh.fromMe ? "it" : "them"} in.`, 15_000);
+      if (fresh) toast(`${fresh.fromMe ? "Your device" : named(fresh.name, fresh.code)} wants to join: Let in or Refuse, above the files.`, 15_000);
     } catch { /* next time */ }
   }
 
@@ -1325,7 +1379,6 @@ class App {
         this.show(this.state);
         const act = (text: string, fn: () => Promise<unknown>, danger = false) => h("button", { class: danger ? "ghost danger" : "ghost",
           onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => { await fn(); await fill(); }) }, text);
-        const invite = h("div");
         // as in the plugin (src/ui.ts): one role per member, from the roles you may give
         const me: Role = m.members.find((x) => x.you)?.role ?? "editor";
         const owners = m.members.filter((x) => x.role === "owner").length;
@@ -1371,16 +1424,6 @@ class App {
           }),
           ...(this.pending.length ? [h("p", { class: "hint" }, "Check the code with the person (in person or on a call) before you let them in. " +
             "Editors read and change the notes, viewers only read, admins also let people in, owners can do everything.")] : []),
-          h("h3", {}, "Invite someone"),
-          h("p", { class: "hint" }, "Send the invite to a friend, or open it on your phone or another computer. It also works in the Obsidian plugin."),
-          h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-            const line = await this.setup.invite();
-            const copied = await navigator.clipboard.writeText(line).then(() => true, () => false);
-            invite.replaceChildren(h("p", { class: "hint" }, copied ? "Copied. Send it to them in a private chat:" : "Copy this and send it to them in a private chat:"),
-              h("textarea", { readOnly: true, rows: 3, spellcheck: false, onfocus: (e: Event) => (e.target as HTMLTextAreaElement).select() }, line));
-            if (copied) toast("Invite copied.");
-          }) }, "Copy invite"),
-          invite,
         );
       };
       void fill().catch((e) => body.replaceChildren(h("p", {}, `Could not load the members: ${msg(e)}`)));
