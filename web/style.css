@@ -171,6 +171,12 @@ button.new:hover { background: #2e2e2e; filter: none; }
 #actions button:hover { background: var(--hover); color: var(--ink); filter: none; }
 #actions .badge { margin-inline-start: auto; }
 #actions:empty { display: none; }
+#actions button.invite { background: var(--primary); color: var(--on-primary); justify-content: center; font-weight: 600; padding: .5rem; margin-bottom: .35rem; }
+#actions button.invite:hover { background: var(--primary); color: var(--on-primary); filter: brightness(1.08); }
+#asks:empty { display: none; }
+.ask { margin: .3rem .6rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.ask p { margin: 0 0 .4rem; }
+body.no-side #asks { display: none; }
 
 /* Home and setup: no file tree; the rail becomes a slim top strip. */
 body.no-side { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -260,7 +266,7 @@ body.no-side #view { background-color: var(--paper); }
 .preview th { background: var(--paper); font-weight: 650; }
 .preview blockquote { border-inline-start: 3px solid var(--accent); margin-inline: 0; padding: .1rem 0 .1rem 1rem; color: var(--muted); }
 .preview hr { border: none; border-top: 1px solid var(--line); margin: 2rem 0; }
-.preview a { color: var(--accent); text-underline-offset: 3px; }
+.preview a, .door-page a { color: var(--accent); text-underline-offset: 3px; }
 .media { max-width: 100%; }
 .media.pdf { width: 100%; height: 80vh; border: none; }
 
@@ -316,6 +322,12 @@ dialog .body > :first-child { margin-top: 0; }
   body.drawer #rail { position: fixed; inset: 0; z-index: 25; border: none; }
   body.drawer #side, body.drawer #actions { display: flex; }
   body.drawer #actions:empty { display: none; }
+#actions button.invite { background: var(--primary); color: var(--on-primary); justify-content: center; font-weight: 600; padding: .5rem; margin-bottom: .35rem; }
+#actions button.invite:hover { background: var(--primary); color: var(--on-primary); filter: brightness(1.08); }
+#asks:empty { display: none; }
+.ask { margin: .3rem .6rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.ask p { margin: 0 0 .4rem; }
+body.no-side #asks { display: none; }
   body.no-side #rail { flex-wrap: wrap; }
   body.no-side #actions { padding: 0 .5rem .3rem; }
   .page { padding: 1.5rem 1rem 2.5rem; }

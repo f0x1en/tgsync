@@ -13,7 +13,7 @@ import {
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
-import { decodeInvite, type JoinRequest, type Role } from "../host/src/protocol.ts";
+import { decodeInvite, inviteLink, readInvite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
 
@@ -177,9 +177,10 @@ export class VaultSetup {
 
   /** A new device with an invite: the invite brings the Telegram API key, so log in (phone number and
    *  code) and ask to join in one go. -> as join(). */
-  async joinNew(line: string, adv: Advanced, ask: LoginPrompts): Promise<Waiting | null> {
+  async joinNew(pasted: string, adv: Advanced, ask: LoginPrompts): Promise<Waiting | null> {
+    const line = readInvite(pasted).code; // the link, or the bare invite
     let inv;
-    try { inv = decodeInvite(line.trim()); } catch (e) { throw new SetupError((e as Error).message); }
+    try { inv = decodeInvite(line); } catch (e) { throw new SetupError((e as Error).message); }
     if (!this.loggedIn()) {
       if (this.needsApiKey() && !(adv.apiId.trim() && adv.apiHash.trim())) {
         if (!inv.api) throw new SetupError("This invite carries no Telegram API key (made by an older tgsync). Ask for a new invite, or fill in your own key below.");
@@ -212,6 +213,11 @@ export class VaultSetup {
     const c = loadCreds(this.profile());
     const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API;
     return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
+  }
+
+  /** The invite as a link to send: it opens the web join page, which can hand it to Obsidian. */
+  async inviteLink(): Promise<string> {
+    return inviteLink(await this.invite(), this.dir.split(/[\\/]/).pop() || "vault");
   }
 
   /** A password-locked backup of this device's keys, with this vault's invite line. */
