@@ -197,6 +197,16 @@ impl Engine {
             .collect();
         json!({"members": list, "admins": r.admins, "owners": r.owners}).to_string()
     }
+    /// Message id of the last member list that had `recipient` in it (0: never). A join request older
+    /// than that was already dealt with (let in, then maybe removed): it is not waiting any more.
+    #[wasm_bindgen(js_name = lastListed)]
+    pub fn last_listed(&self, recipient: &str) -> f64 {
+        let h = &self.vault.replica.history;
+        h.iter()
+            .rev()
+            .find(|(_, s)| s.members.iter().any(|m| m.recipient == recipient))
+            .map_or(0.0, |(id, _)| *id as f64)
+    }
     /// JSON of the tree: `{path: {sha, size, mtime, author, msg_id, doc}}`.
     pub fn tree(&self) -> String {
         let t: BTreeMap<&String, Value> = self.vault.replica.tree.nodes.iter().map(|(p, n)| (p, n.to_json())).collect();

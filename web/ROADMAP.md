@@ -135,4 +135,11 @@ Same rule as loop 2. Order: what can lose someone's notes first.
       files they deleted come back; files they made go; a non-note file someone changed after them is left as it is.
       Nothing leaves the history. Checked: core test, plugin test (two people), web e2e. Not done: a removed member is
       no longer listed, so undo before removing (the Remove dialog says so).
-Later, to discuss first: a Telegram bot as a second backend (maybe no account needed).
+- [x] 22. Log in by QR code (2026-12-09, the user: no bots, make the login easy). On computers the login shows a QR code
+      to scan in Telegram on the phone (Settings → Devices → Link Desktop Device); "Use phone number instead" falls back;
+      a 2FA password is still asked. Phones (plugin on mobile, web on touch screens) keep the number. Checked: real
+      Telegram issues the code and the fallback works (no scan); the QR window in real Obsidian 1.15.1. Not checked: a
+      real scan through to a session, and the web QR dialog on screen (demo mode has no login).
+      Bots instead of a login: not safe without a server (one shared bot token in the app could be taken out and used to
+      wipe every vault); a bot per person needs BotFather and adding it to the group. Dropped by the user.
+

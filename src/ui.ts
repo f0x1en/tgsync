@@ -5,6 +5,7 @@ import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
+import { QR_HOW, qrCanvas } from "./qr.ts";
 import type { Role } from "../host/src/protocol.ts";
 import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
 
@@ -33,6 +34,19 @@ export const loginPrompts = (app: App): LoginPrompts => ({
   phone: () => ask(app, "Log in to Telegram", "Your phone number, with the country code (for example +491701234567)."),
   code: (where) => ask(app, "Log in to Telegram", `Type the login code. ${where}.`),
   password: () => ask(app, "Log in to Telegram", "Your account has two-step verification. Type its password.", true),
+  // a phone cannot scan its own screen: phones log in with the number
+  ...(Platform.isMobile ? {} : { qr: () => {
+    const m = new Modal(app);
+    let pick!: () => void, cancel!: (e: Error) => void, done = false;
+    const phone = new Promise<void>((ok, no) => { pick = ok; cancel = no; });
+    m.titleEl.setText("Log in to Telegram");
+    m.contentEl.createEl("p", { text: QR_HOW });
+    const box = m.contentEl.createDiv({ cls: "tgsync-qr", text: "Getting a code from Telegram…" });
+    new Setting(m.contentEl).addButton((b) => b.setButtonText("Use phone number instead").onClick(() => { done = true; pick(); m.close(); }));
+    m.onClose = () => { if (!done) cancel(new Error("Cancelled.")); };
+    m.open();
+    return { show: (url: string) => box.replaceChildren(qrCanvas(url)), phone, close: () => { done = true; m.close(); } };
+  } }),
 });
 
 /** Run a button's action: the button waits while it runs; a problem is shown, not thrown. */
@@ -196,10 +210,8 @@ export class HistoryModal extends Modal {
   }
 }
 
-/** Take back what one member changed: pick from when, see the files, then undo. */
+/** Take back what one member changed: see their files, untick what to keep, then undo. */
 export class UndoModal extends Modal {
-  private back = 0; // seconds back from now; 0: everything they ever changed
-  private list!: HTMLElement;
   constructor(app: App, private plugin: TgsyncPlugin, private who: { id: string; name: string }) { super(app); }
 
   onOpen(): void {
@@ -207,35 +219,36 @@ export class UndoModal extends Modal {
     const el = this.contentEl;
     el.createEl("p", { text: "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
       "Nothing leaves the history: Vault history can bring it all back." });
-    new Setting(el).setName("From when").addDropdown((d) => d
-      .addOption("0", "Everything they ever changed").addOption("86400", "The last 24 hours").addOption("604800", "The last 7 days")
-      .onChange((v) => { this.back = +v; void this.load(); }));
-    this.list = el.createDiv();
-    void this.load();
+    void this.load(el.createDiv());
   }
 
-  private since(): number { return this.back ? Date.now() / 1000 - this.back : 0; }
-
-  private async load(): Promise<void> {
-    const el = this.list;
-    el.empty();
+  private async load(el: HTMLElement): Promise<void> {
     el.createEl("p", { text: "Loading…" });
     try {
-      const plan = await this.plugin.setup.undoMember(this.who.id, this.since(), true);
+      const plan = await this.plugin.setup.undoMember(this.who.id, 0, true);
       el.empty();
+      const keep = new Set<string>();
+      if (plan.files.length) el.createEl("p", { text: "Untick what to keep." });
+      else el.createEl("p", { text: "Nothing to undo." });
+      let go: ButtonComponent | null = null;
+      const count = () => { const n = plan.files.length - keep.size; go?.setButtonText(n === 1 ? "Undo 1 file" : `Undo ${n} files`).setDisabled(!n); };
+      for (const f of plan.files) {
+        new Setting(el).setName(f.path).setDesc(`${f.did} ${ago(f.ts * 1000)}`)
+          .addToggle((t) => t.setValue(true).onChange((v) => { if (v) keep.delete(f.path); else keep.add(f.path); count(); }));
+      }
       const part = (title: string, ps: string[]) => { if (ps.length) el.createEl("p", { text: `${title} (${ps.length}): ${ps.join(", ")}` }); };
-      part("Back as before them", plan.restored);
-      part("Removed: they made these", plan.removed);
       part("Left as they are: others changed these after them", plan.kept);
       part("Cannot be undone", plan.failed);
-      if (!plan.restored.length && !plan.removed.length) { el.createEl("p", { text: "Nothing to undo." }); return; }
-      new Setting(el).addButton((b) => b.setButtonText("Undo").setCta().onClick(() => busy(b, async () => {
-        const done = await this.plugin.setup.undoMember(this.who.id, this.since(), false);
+      if (!plan.files.length) return;
+      new Setting(el).addButton((b) => { go = b; b.setCta().onClick(() => busy(b, async () => {
+        const done = await this.plugin.setup.undoMember(this.who.id, 0, false, plan.files.map((f) => f.path).filter((p) => !keep.has(p)));
         for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
-        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${done.restored.length + done.removed.length} files.`);
+        const n = done.restored.length + done.removed.length;
+        new Notice(`tgsync: ${this.who.name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
         this.close();
         void this.plugin.sync(false);
-      })));
+      })); });
+      count();
     } catch (e) {
       el.empty();
       el.createEl("p", { text: `Could not look at the history: ${(e as Error).message}` });
@@ -387,7 +400,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     return {
       type: "group", heading: "Join a vault", extraButtons: [this.back()], items: [
         row("Paste the invite", s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
-          : "Then press Join and log in to Telegram: your phone number, then the code Telegram sends you. " +
+          : `Then press Join and log in to Telegram: ${(Platform.isMobile ? "your phone number, then the code Telegram sends you" : "scan a QR code with Telegram on your phone (or use your phone number)")}. ` +
             "Notes already in this vault are added to the shared one.", (r) => r
           .addText((t) => t.setPlaceholder("tgsync1-…").setValue(this.invite).onChange((v) => { this.invite = v; }))
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
@@ -439,7 +452,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (r) => r.addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps"))),
           ["api key", "api id", "api hash"]), ...this.keyFields());
       }
-      items.push(row(`${++n}. Log in to Telegram`, "With your phone number; Telegram sends you a code.",
+      items.push(row(`${++n}. Log in to Telegram`, Platform.isMobile ? "With your phone number; Telegram sends you a code." : "Scan a QR code with Telegram on your phone, or use your phone number.",
         (r) => r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
           new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
           this.update();

@@ -143,13 +143,15 @@ test("undo a member's changes: their edits go, others' later lines stay, deleted
     assert.deepEqual([...dry.restored].sort(), ["undo/keep.md", "undo/pic.bin", "undo/plan.md"]);
     assert.deepEqual(dry.removed, ["undo/spam.md"]);
     assert.ok(existsSync(u(A, "spam.md")), "a dry run changes nothing");
-    await a.setup.undoMember(bob.id, since, false);
+    assert.deepEqual(Object.fromEntries(dry.files.map((f: any) => [f.path, f.did])),
+      { "undo/keep.md": "deleted", "undo/pic.bin": "changed", "undo/plan.md": "changed", "undo/spam.md": "added" });
+    await a.setup.undoMember(bob.id, since, false, dry.files.map((f: any) => f.path).filter((p: string) => p !== "undo/pic.bin")); // untick pic.bin
     await a.sync(false);
     await b.sync(false);
     for (const f of [A, B]) {
       assert.equal(readFileSync(u(f, "plan.md"), "utf8"), "plan\nmilk\nbread\n", "junk gone, milk back, alice's bread kept");
       assert.equal(readFileSync(u(f, "keep.md"), "utf8"), "keep me\n");
-      assert.equal(readFileSync(u(f, "pic.bin"), "utf8"), "alice pic");
+      assert.equal(readFileSync(u(f, "pic.bin"), "utf8"), "bob junk", "an unticked file is left as it is");
       assert.ok(!existsSync(u(f, "spam.md")), "what bob made is gone");
     }
     assert.ok(existsSync(join(B, "from-bob.md")), "bob's changes from before `since` stay");
@@ -344,6 +346,7 @@ test("roles: owners give any role, an admin cannot touch the owner, a viewer's c
     assert.ok(!(await b.setup.members()).admin, "bob stepped down");
     await a.setup.remove(bob.id);
     assert.equal((await a.setup.members()).members.length, 1);
+    assert.deepEqual(await requests(a), [], "bob's old join request does not come back as waiting");
     await b.sync(false);
     assert.equal(b.state, "error");
     assert.match(b.lastError, /removed/);

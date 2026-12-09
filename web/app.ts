@@ -8,6 +8,7 @@ import { applyPatch, createPatch } from "diff";
 import { unzipSync, zipSync } from "fflate";
 import { VaultHost } from "../host/src/node/host.ts";
 import { connect, saveCreds, type LoginPrompts } from "../host/src/node/telegram.ts";
+import { QR_HOW, qrCanvas } from "../src/qr.ts";
 import { readBackup, restoreBackup } from "../host/src/node/backup.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 import { Pace } from "../host/src/node/pace.ts";
@@ -318,7 +319,8 @@ class App {
     });
     window.addEventListener("focus", () => this.autoSync());
     window.addEventListener("beforeunload", (e) => { if (this.open?.dirty) { void this.saveNow(); e.preventDefault(); } });
-    const want = new URLSearchParams(location.search).get("vault") ?? localStorage.getItem(LAST);
+    // Demo: only the vault in the link, so a second tab opened on ?demo gets the doors (to play another person).
+    const want = new URLSearchParams(location.search).get("vault") ?? (DEMO ? null : localStorage.getItem(LAST));
     if (want && (await vaultNames()).includes(want)) await this.openVault(want);
     else await this.home();
   }
@@ -566,6 +568,17 @@ class App {
       phone: async () => need(await ask("Log in to Telegram", "Phone number, with country code", { hint: "Telegram sends a login code to this number.", placeholder: "+98 912 345 6789", type: "tel", ok: "Send code" })),
       code: async (where) => need(await ask("Log in to Telegram", "Login code", { hint: where, ok: "Log in" })),
       password: async () => need(await ask("Log in to Telegram", "Two-step verification password", { type: "password", ok: "Log in" })),
+      // a touch screen is likely the phone itself, which cannot scan its own screen: the number there
+      ...(matchMedia("(pointer: coarse)").matches ? {} : { qr: () => {
+        let pick!: () => void, cancel!: (e: Error) => void, close!: (v: null) => void, done = false;
+        const phone = new Promise<void>((ok, no) => { pick = ok; cancel = no; });
+        const box = h("div", { class: "qr" }, "Getting a code from Telegram…");
+        void modal<"phone">("Log in to Telegram", (body, c) => {
+          close = c;
+          body.append(h("p", {}, QR_HOW), box, h("div", { class: "row end" }, h("button", { class: "ghost", onclick: () => c("phone") }, "Use phone number instead")));
+        }).then((v) => (v === "phone" ? pick() : done ? undefined : cancel(new Error("Login cancelled."))));
+        return { show: (url: string) => box.replaceChildren(qrCanvas(url)), phone, close: () => { done = true; close(null); } };
+      } }),
     };
   }
 
@@ -611,7 +624,7 @@ class App {
       return box;
     }
     box.append(
-      h("p", { class: "hint" }, "With your phone number and the code Telegram sends you. The login stays in this browser only."),
+      h("p", { class: "hint" }, "Scan a QR code with Telegram on your phone, or use your phone number and the code Telegram sends you. The login stays in this browser only."),
       this.setup.needsApiKey() ? h("p", { class: "hint" }, "First time in this browser: joining? Paste the invite in step 2 first, it brings the key Telegram needs. Hosting? Enter your API key in step 2 first.") : "",
       h("div", { class: "row" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
         await this.logIn(keys());
@@ -1342,30 +1355,35 @@ class App {
     await this.saveNow();
     const name = p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "");
     await modal<void>(`Undo ${name}'s changes`, (body, close) => {
-      const back = h("select", { "aria-label": "From when", onchange: () => void load() },
-        h("option", { value: "0" }, "Everything they ever changed"), h("option", { value: "86400" }, "The last 24 hours"), h("option", { value: "604800" }, "The last 7 days"));
-      const since = () => (+back.value ? Date.now() / 1000 - +back.value : 0);
       const list = h("div");
       const load = async () => {
         list.replaceChildren(h("p", {}, "Loading…"));
         try {
-          const plan = await this.setup.undoMember(p.id, since(), true);
+          const plan = await this.setup.undoMember(p.id, 0, true);
           const part = (title: string, ps: string[]) => (ps.length ? [h("p", { dir: "auto" }, h("strong", {}, `${title} (${ps.length}): `), ps.join(", "))] : []);
-          const any = plan.restored.length + plan.removed.length > 0;
-          list.replaceChildren(...part("Back as before them", plan.restored), ...part("Removed: they made these", plan.removed),
-            ...part("Left as they are: others changed these after them", plan.kept), ...part("Cannot be undone", plan.failed),
-            any ? h("div", { class: "row end" }, h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-              const done = await this.setup.undoMember(p.id, since(), false);
-              for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
-              close(null);
-              await this.sync(false);
-              await this.render();
-              toast(`${name}'s changes are undone in ${done.restored.length + done.removed.length} files.`);
-            }) }, "Undo")) : h("p", {}, "Nothing to undo."));
+          const boxes = plan.files.map((f) => h("input", { type: "checkbox", checked: true, value: f.path, onchange: () => count() }) as HTMLInputElement);
+          const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+            const done = await this.setup.undoMember(p.id, 0, false, boxes.filter((b) => b.checked).map((b) => b.value));
+            for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
+            close(null);
+            await this.sync(false);
+            await this.render();
+            const n = done.restored.length + done.removed.length;
+            toast(`${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
+          }) }) as HTMLButtonElement;
+          const count = () => { const n = boxes.filter((b) => b.checked).length; go.textContent = n === 1 ? "Undo 1 file" : `Undo ${n} files`; go.disabled = !n; };
+          count();
+          list.replaceChildren(...(plan.files.length ? [
+            h("p", { class: "hint" }, "Untick what to keep."),
+            h("div", { class: "undo-files" }, ...plan.files.map((f, i) => h("label", { class: "undo-file" }, boxes[i],
+              h("span", { class: "grow", dir: "auto" }, f.path), h("span", { class: "hint" }, `${f.did} ${ago(f.ts)}`)))),
+          ] : [h("p", {}, "Nothing to undo.")]),
+          ...part("Left as they are: others changed these after them", plan.kept), ...part("Cannot be undone", plan.failed),
+          ...(plan.files.length ? [h("div", { class: "row end" }, go)] : []));
         } catch (e) { list.replaceChildren(h("p", {}, `Could not look at the history: ${msg(e)}`)); }
       };
       body.append(h("p", { class: "hint" }, "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
-        "Nothing leaves the history: Vault history can bring it all back."), h("label", {}, "From when", back), list);
+        "Nothing leaves the history: Vault history can bring it all back."), list);
       void load();
     });
   }

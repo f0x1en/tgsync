@@ -32,6 +32,11 @@ export class Engine {
      */
     finishPull(): string;
     hasKeys(): boolean;
+    /**
+     * Message id of the last member list that had `recipient` in it (0: never). A join request older
+     * than that was already dealt with (let in, then maybe removed): it is not waiting any more.
+     */
+    lastListed(recipient: string): number;
     static load(secret: string, recipient: string, signing_hex: string | null | undefined, state: Uint8Array | number[]): Engine;
     /**
      * The ops are done: `synced_json` is the `synced` map `planMaterialize` returned.
@@ -181,6 +186,7 @@ export interface InitOutput {
     readonly engine_fingerprint: (a: number, b: number) => void;
     readonly engine_finishPull: (a: number, b: number) => void;
     readonly engine_hasKeys: (a: number) => number;
+    readonly engine_lastListed: (a: number, b: number, c: number) => number;
     readonly engine_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly engine_materialized: (a: number, b: number, c: number, d: number) => void;
     readonly engine_members: (a: number, b: number) => void;

@@ -350,3 +350,9 @@ dialog .body > :first-child { margin-top: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* the login QR code: black on white even in dark mode, so cameras read it */
+.qr { display: flex; justify-content: center; margin: 12px 0; }
+.qr canvas { max-width: 100%; image-rendering: pixelated; }
+.undo-files { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow: auto; margin-bottom: 12px; }
+.undo-file { display: flex; gap: 10px; align-items: center; padding: 6px 4px; cursor: pointer; }

@@ -6,7 +6,7 @@ How to start, join and use a vault, in the browser and in Obsidian. Back to the 
 
 1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. It is a website, not an app to install.
 2. Pick a door: **Start a new vault**, **Join with an invite** a friend sent you, or **I have a key backup**.
-3. Press **Log in and start** (or join, or restore): phone number, then the code Telegram sends.
+3. Press **Log in and start** (or join, or restore): scan the QR code with Telegram on your phone (Settings → Devices → Link Desktop Device), or use your phone number and the code Telegram sends. On a phone, the number is used.
    Starting a vault also needs a free Telegram API key, once (my.telegram.org, API development tools);
    joining does not, the invite brings it.
 4. Write. The dot next to the vault's name shows the sync state; tap it to sync now. Invite people
@@ -46,11 +46,11 @@ Starting (you, the owner):
 
 1. **Get your Telegram API key** (once, 1 minute): my.telegram.org → API development tools →
    create an app (any name) → paste its api_id and api_hash into the two boxes.
-2. **Log in to Telegram**: phone number, then the code Telegram sends you.
+2. **Log in to Telegram**: scan the QR code with Telegram on your phone (Settings → Devices → Link Desktop Device), or press **Use phone number instead**. On a phone: phone number, then the code Telegram sends you.
 3. **Start**: makes the private group and uploads the vault.
 4. **Copy invite** and send it to a friend (or to yourself, for your phone or another computer).
 
-Joining (the new device): **Join a vault** → paste the invite → **Join** → phone number → code.
+Joining (the new device): **Join a vault** → paste the invite → **Join** → scan the QR code (or phone number → code).
 No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
 Telegram account shows as *"Your device"*, with your role picked.

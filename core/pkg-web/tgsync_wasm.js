@@ -218,6 +218,18 @@ export class Engine {
         return ret !== 0;
     }
     /**
+     * Message id of the last member list that had `recipient` in it (0: never). A join request older
+     * than that was already dealt with (let in, then maybe removed): it is not waiting any more.
+     * @param {string} recipient
+     * @returns {number}
+     */
+    lastListed(recipient) {
+        const ptr0 = passStringToWasm0(recipient, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_lastListed(this.__wbg_ptr, ptr0, len0);
+        return ret;
+    }
+    /**
      * @param {string} secret
      * @param {string} recipient
      * @param {string | null | undefined} signing_hex

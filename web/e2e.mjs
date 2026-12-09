@@ -213,8 +213,7 @@ try {
   await A.ev(`__btn("Close")`);
 
   step("bob: join with the invite");
-  await B.go(URL0);
-  await B.ev(`__btn("All vaults")`).catch(() => {});
+  await B.go(URL0); // a second tab on ?demo shows the doors, not alice's last vault
   await B.until(`document.querySelectorAll(".door").length === 3`, "bob home");
   await B.until(`/\\d+ files/.test(document.querySelector(".cover")?.textContent ?? "")`, "the vault's cover: its files and last sync");
   if (await B.ev(`!!document.getElementById("vault-menu")`)) throw new Error("home still shows the last vault's menu");
@@ -296,16 +295,18 @@ try {
   await B.ev(`__btn("Sync now")`); await B.synced("bob pushed junk");
   await A.ev(`__btn("Sync now")`);
   await A.until(`__text().includes("JUNK FROM BOB")`, "alice sees the junk", 30000);
+  await A.shot("08a-junk");
   await A.ev(`__btn("Members")`);
   await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Undo changes")`, "members with undo");
   await A.ev(`__btn("Undo changes")`);
-  await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Back as before them")`, "what undo would do");
+  await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Untick what to keep") && [...document.querySelectorAll("dialog[open]")].pop().innerText.includes("Ideas.md")`, "bob's files, ticked");
   await shots(A, "08b-undo");
-  await A.ev(`__btn("Undo")`);
+  await A.ev(`[...[...document.querySelectorAll("dialog[open]")].pop().querySelectorAll("button")].find((b) => /^Undo \\d+ files?$/.test(b.textContent)).click(); true`);
   await A.until(`![...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Undo bob's changes"))`, "undo done", 30000);
   await A.ev(`__btn("Close")`);
   await A.ev(`__file("Ideas.md")`);
   await A.until(`!__text().includes("JUNK FROM BOB") && __text().includes("Offline first (alice)")`, "junk gone, alice's edit kept", 30000);
+  await A.shot("08c-after-undo");
   await B.ev(`__btn("Sync now")`);
   await B.until(`!__text().includes("JUNK FROM BOB")`, "bob gets the undo", 30000);
 
@@ -429,7 +430,7 @@ try {
   await A.until(`document.body.innerText.includes("Results for “offline first”") && document.body.innerText.includes("Ideas.md")`, "search inside notes from the row");
 
   step("keyboard: skip link, native controls only, focus is visible, Esc closes a menu");
-  await A.go(URL0);
+  await A.go(await A.ev(`location.href`)); // the link names the vault (a bare ?demo shows the doors)
   await A.until(`document.querySelectorAll(".file").length > 0`, "vault again");
   await A.ev(`document.activeElement?.blur(); true`);
   await A.key("Tab");
