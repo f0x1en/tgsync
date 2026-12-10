@@ -208,7 +208,7 @@ export class VaultSetup {
     });
   }
 
-  /** The invite line to send a friend (copied by the settings tab). */
+  /** The invite line to send a friend (shown by the settings tab). */
   invite(): Promise<string> {
     const c = loadCreds(this.profile());
     const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API;
