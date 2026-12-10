@@ -25,17 +25,14 @@ The same vaults and invites work in the Obsidian plugin, on computers and phones
   <img src="phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="190">
 </p>
 
-### Install (2 minutes, the same on a computer and a phone)
+### Install (1 minute, the same on a computer and a phone)
 
-1. Install **BRAT**: open this link (paste it into your browser's address bar) →
-   `obsidian://show-plugin?id=obsidian42-brat` → **Install** → **Enable**.
-   (Or Settings → Community plugins → Browse → search BRAT.)
-2. Install tgsync: open `obsidian://brat?plugin=f0x1en/tgsync` → **Add plugin**.
-   (Or command palette → **BRAT: Add a beta plugin** → paste `f0x1en/tgsync`.)
-3. Settings → Community plugins → enable **tgsync**. If Obsidian asks, turn off restricted mode first.
+1. Settings → Community plugins. If Obsidian asks, turn off restricted mode first.
+2. **Browse** → search **tgsync** → **Install** → **Enable**.
+   (Or open `obsidian://show-plugin?id=tgsync`.)
 
-BRAT keeps it updated on every device. No BRAT? Download `main.js`, `manifest.json` and `styles.css` from the
-[latest release](https://github.com/f0x1en/tgsync/releases/latest) into
+Obsidian updates it like any community plugin. Without the store: download `main.js`, `manifest.json` and
+`styles.css` from the [latest release](https://github.com/f0x1en/tgsync/releases/latest) into
 `<vault>/.obsidian/plugins/tgsync/`.
 
 ### Use
@@ -48,7 +45,8 @@ Starting (you, the owner):
    create an app (any name) → paste its api_id and api_hash into the two boxes.
 2. **Log in to Telegram**: scan the QR code with Telegram on your phone (Settings → Devices → Link Desktop Device), or press **Use phone number instead**. On a phone: phone number, then the code Telegram sends you.
 3. **Start**: makes the private group and uploads the vault.
-4. **Copy invite** and send it to a friend (or to yourself, for your phone or another computer).
+4. **Invite…** shows the invite link, already selected, and its QR code: copy the link and send it to a
+   friend (or to yourself), or scan the code with your phone's camera.
 
 Joining (the new device): **Join a vault** → paste the invite → **Join** → scan the QR code (or phone number → code).
 No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
@@ -70,8 +68,13 @@ file → **Older versions (tgsync)**. Removing a member changes the key: they ca
 Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy (desktop);
 on a phone, use a VPN app.
 
-**Phones:** install the same way (BRAT works on phones), then log in and join from an invite, like a
-second computer. Keys and the Telegram login stay in that vault's Keychain on the phone (Obsidian's encrypted
-secret storage; each vault on a phone logs in once): reinstalling Obsidian there means joining again. A phone reads each file whole while uploading it, so very big files need the memory.
+**Phones:** install the same way, then log in and join from an invite, like a second computer. A phone
+reads each file whole while uploading it, so very big files need the memory.
+
+**Keys:** each device keeps its keys and Telegram login in that vault's Keychain (Obsidian's secret storage),
+never in the vault: each vault logs in once per device, and reinstalling Obsidian means joining again. Settings →
+tgsync → **Key backup** makes a backup locked with a password; with it, a new device takes the old one's place
+(**I have a key backup**). On Linux without a keyring (Sway, i3, Hyprland) Obsidian shows *"Secrets are stored
+without encryption"*; tgsync still works, and keeps its keys if you add a keyring later.
 
 <img src="synced.png" alt="The plugin once synced: status, history, what syncs on this device" width="560">

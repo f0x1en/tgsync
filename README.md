@@ -31,7 +31,7 @@ server of our own. When two people edit the same note at once, both edits are ke
 
 - **In the browser:** open <https://f0x1en.github.io/tgsync-web/>, pick **Start a new vault**,
   **Join with an invite**, or **I have a key backup**, and log in to Telegram.
-- **In Obsidian:** install with BRAT (`obsidian://brat?plugin=f0x1en/tgsync`), then
+- **In Obsidian:** Settings → Community plugins → Browse → search **tgsync** → Install → Enable, then
   Settings → tgsync → **Join a vault** or **Start a vault**.
 
 Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
@@ -97,8 +97,12 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
   safety numbers).
 * A removed member keeps what they already synced; they cannot read data written after the key
   rotation, and their new records are rejected.
-* Your age secret key and Ed25519 signing key live in your user config dir (`0600` on Unix; per-user
-  profile ACLs on Windows). Protect your disk, and back them up: losing them means losing access.
+* Your age secret key, Ed25519 signing key and Telegram login live in Obsidian's Keychain, per vault
+  (in the browser: that browser's local storage). Obsidian encrypts the Keychain with the system's
+  keychain on Windows, macOS and Linux with a keyring (GNOME, KDE). On Linux without one (Sway, i3,
+  Hyprland) Obsidian keeps it as plain text; if a keyring is added later, Obsidian wipes the old
+  Keychain and tgsync puts its keys back by itself. Back them up (Settings → tgsync → Key backup):
+  losing them means losing access.
 * Not synced: symlinks, files matching `.tgsyncignore`. Empty folders are synced. A renamed,
   moved or copied file uploads no content again (the group already has it).
 * Vaults made by older versions (protocol v1) keep working in a compatible mode (no merging, no
@@ -109,19 +113,19 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
   Each flood wait doubles the account's slow-down (sends, downloads and how often Obsidian looks
   for changes); every calm 10 minutes halve it again, down to the account's floor. The floor is
   what the account learned: each flood wait raises it 1.5x (a wait of 60 s or more: twice), up to
-  8x, and every calm 3 days lower it one step, back to the set speed. Both are kept in
-  `<profile>/pace.json`. Nothing about it is sent anywhere.
+  8x, and every calm 3 days lower it one step, back to the set speed. Both are kept on the device,
+  with the keys. Nothing about it is sent anywhere.
 * Speed is bounded by Telegram and your network: ~100 MB took ~4 minutes each way through a proxy.
 
 ## Disclosures
 
-* **Network use:** tgsync connects to Telegram's servers (MTProto; on phones over WebSocket, as
-  web.telegram.org does) to store and fetch your vault's encrypted files in a private group. It
-  connects nowhere else. No telemetry.
+* **Network use:** tgsync connects to Telegram's servers (MTProto: on computers over TCP, or the
+  SOCKS/HTTP proxy you set; on phones over WebSocket, as web.telegram.org does) to store and fetch
+  your vault's encrypted files in a private group. It connects nowhere else. No telemetry.
 * **Account required:** a Telegram account. Starting a vault also needs a free Telegram API key
   (my.telegram.org); joining one does not (the invite brings it).
-* **Outside the vault:** your keys and Telegram login are kept in your user config folder (computers)
-  or Obsidian's Keychain (phones), never in the vault files.
+* **Outside the vault:** your keys and Telegram login are kept in Obsidian's Keychain, never in the
+  vault files. tgsync reads no other files on your computer and never uses the clipboard.
 * **Obsidian Sync:** tgsync never changes it. If it also syncs a vault tgsync syncs, tgsync warns once
   per start (two sync tools on one vault fight over every file).
 * No ads, no payments.
