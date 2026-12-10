@@ -62,7 +62,7 @@ changes notes; **Viewer** only reads (their changes stay on their device; everyo
 The code next to a name tells two Sams apart: ask your friend which code they see.
 
 Then just write. The status bar shows ✓ Synced; click it to sync now. Settings → tgsync has the
-status, **What syncs on this device**, **Deleted files**, **Vault history**, the **Sync log**,
+status, **What syncs on this device**, **Put things back** (by person, by time, deleted files), the **Sync log**,
 members, and **Stop syncing** (files stay; then join or start another vault there). Right-click a
 file → **Older versions (tgsync)**. Removing a member changes the key: they can't read anything new.
 

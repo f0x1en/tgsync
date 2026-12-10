@@ -8,3 +8,5 @@
 /* the login QR code, centred */
 .tgsync-qr { display: flex; justify-content: center; margin: var(--size-4-3) 0; }
 .tgsync-qr canvas { max-width: 100%; image-rendering: pixelated; }
+/* Put things back: the three tabs */
+.tgsync-tabs { display: flex; gap: var(--size-4-2); margin-bottom: var(--size-4-3); flex-wrap: wrap; }

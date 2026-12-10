@@ -300,14 +300,11 @@ try {
   await A.ev(`__btn("Sync now")`);
   await A.until(`__text().includes("JUNK FROM BOB")`, "alice sees the junk", 30000);
   await A.shot("08a-junk");
-  await A.ev(`__btn("Members")`);
-  await A.until(`[...document.querySelectorAll("dialog[open] button")].some((b) => b.textContent === "Undo changes")`, "members with undo");
-  await A.ev(`__btn("Undo changes")`);
+  await A.ev(`__btn("Put things back")`);
   await A.until(`[...document.querySelectorAll("dialog[open]")].pop()?.innerText.includes("Untick what to keep") && [...document.querySelectorAll("dialog[open]")].pop().innerText.includes("Ideas.md")`, "bob's files, ticked");
   await shots(A, "08b-undo");
   await A.ev(`[...[...document.querySelectorAll("dialog[open]")].pop().querySelectorAll("button")].find((b) => /^Undo \\d+ files?$/.test(b.textContent)).click(); true`);
-  await A.until(`![...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Undo bob's changes"))`, "undo done", 30000);
-  await A.ev(`__btn("Close")`);
+  await A.until(`![...document.querySelectorAll("dialog[open]")].some((d) => d.innerText.includes("Put things back"))`, "undo done", 30000);
   await A.ev(`__file("Ideas.md")`);
   await A.until(`!__text().includes("JUNK FROM BOB") && __text().includes("Offline first (alice)")`, "junk gone, alice's edit kept", 30000);
   await A.shot("08c-after-undo");
@@ -427,14 +424,17 @@ try {
   await A.ev(`__btn("Close")`);
 
   step("history");
-  await A.ev(`__btn("History")`);
-  await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Go back here")`, "history rows");
+  await A.ev(`__btn("Put things back")`);
+  await A.until(`!!document.querySelector("dialog[open] [data-tab=time]")`, "put things back");
+  await A.ev(`__btn("By time")`);
+  await A.until(`document.querySelector("dialog[open]")?.innerText.includes("Go back to here")`, "history rows");
   await A.shot("09-history");
   await A.ev(`__btn("Close")`);
 
   step("tour: every remaining screen, for a look");
-  const dialog = async (button, name, ready = "true") => {
+  const dialog = async (button, name, ready = "true", tab = "") => {
     await A.ev(`__btn(${JSON.stringify(button)})`);
+    if (tab) { await A.until(`!!document.querySelector("dialog[open] [role=tab]")`, name); await A.ev(`__btn(${JSON.stringify(tab)})`); }
     await A.until(`!!document.querySelector("dialog[open]") && (${ready})`, name);
     await sleep(500);
     await shots(A, name, true);
@@ -442,9 +442,9 @@ try {
     await A.ev(`__btn("Close")`);
   };
   await dialog("Settings", "10-settings");
-  await dialog("History", "09-history", `!document.querySelector("dialog[open]").innerText.includes("Loading")`);
+  await dialog("Put things back", "09-history", `!document.querySelector("dialog[open]").innerText.includes("Loading")`, "By time");
   await dialog("Members", "06-members", `document.querySelector("dialog[open]").innerText.includes("Remove")`);
-  await dialog("Deleted files", "11-deleted", `!document.querySelector("dialog[open]").innerText.includes("Loading")`);
+  await dialog("Put things back", "11-deleted", `!document.querySelector("dialog[open]").innerText.includes("Loading")`, "Deleted files");
   await dialog("Sync log", "12-log");
   await A.ev(`__file("Welcome.md")`); await A.until(`!!document.querySelector(".filebar .menu")`, "welcome");
   await A.ev(`document.querySelector(".filebar .menu summary").click(); true`);
