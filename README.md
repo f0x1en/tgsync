@@ -7,7 +7,7 @@
 browser, on a phone, or in Obsidian. Telegram stores the data but sees only ciphertext; there is no
 server of our own. When two people edit the same note at once, both edits are kept.
 
-**Try it now, no account needed:** <https://f0x1en.github.io/tgsync/?demo>
+**Try it now, no account needed:** <https://f0x1en.github.io/tgsync-web/?demo>
 (demo mode: everything stays in your browser; open a second tab to play a second person)
 
 <p>
@@ -29,7 +29,7 @@ server of our own. When two people edit the same note at once, both edits are ke
 
 ## Get started
 
-- **In the browser:** open <https://f0x1en.github.io/tgsync/>, pick **Start a new vault**,
+- **In the browser:** open <https://f0x1en.github.io/tgsync-web/>, pick **Start a new vault**,
   **Join with an invite**, or **I have a key backup**, and log in to Telegram.
 - **In Obsidian:** install with BRAT (`obsidian://brat?plugin=f0x1en/tgsync`), then
   Settings → tgsync → **Join a vault** or **Start a vault**.
@@ -78,7 +78,7 @@ Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
 | WebAssembly bindings | Rust | `core/tgsync-wasm` |
 | Host: files, Telegram client, pace | TypeScript | `host/` |
 | Obsidian plugin | TypeScript | `src/` |
-| Web app | TypeScript | `web/` |
+| Web app | TypeScript | [tgsync-web](https://github.com/f0x1en/tgsync-web) (its own repo; uses this one as a submodule) |
 
 More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HACKING.md) (code tour).
 
@@ -135,10 +135,6 @@ make install VAULT=~/my-vault     # copy the plugin into a vault
 npm test                          # TypeScript tests (plugin and host)
 cd core && cargo test             # Rust core, against the shared test vectors
 cargo run --release -p tgsync-sim -- --seeds 200   # deterministic multi-client simulation (from core/)
-npm run web                       # build the web app into web/dist/ (any static host works)
-npm run web-dev                   # serve web/dist/, reload on save (open the printed address + ?demo)
-npm run web-test                  # storage and sync tests in headless Chromium
-npm run web-e2e                   # two people in headless Firefox, with accessibility checks
 ```
 `TGSYNC_API_ID`/`TGSYNC_API_HASH` in the environment build your own key into a private build;
 never publish such a build. Releases carry none.

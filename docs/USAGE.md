@@ -4,7 +4,7 @@ How to start, join and use a vault, in the browser and in Obsidian. Back to the 
 
 ## Use it in your browser
 
-1. Open <https://f0x1en.github.io/tgsync/> on a phone or a computer. It is a website, not an app to install.
+1. Open <https://f0x1en.github.io/tgsync-web/> on a phone or a computer. It is a website, not an app to install.
 2. Pick a door: **Start a new vault**, **Join with an invite** a friend sent you, or **I have a key backup**.
 3. Press **Log in and start** (or join, or restore): scan the QR code with Telegram on your phone (Settings → Devices → Link Desktop Device), or use your phone number and the code Telegram sends. On a phone, the number is used.
    Starting a vault also needs a free Telegram API key, once (my.telegram.org, API development tools);

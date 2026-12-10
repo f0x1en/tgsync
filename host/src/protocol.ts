@@ -43,7 +43,7 @@ export function decodeInvite(code: string): Invite {
 }
 
 /** The web app; an invite link opens its join page. */
-export const SITE = "https://f0x1en.github.io/tgsync/";
+export const SITE = "https://f0x1en.github.io/tgsync-web/";
 
 /** The invite as a link: after the #, so the browser never sends it (with its API key) to the site. */
 export const inviteLink = (code: string, name: string, base = SITE): string =>

@@ -45,7 +45,7 @@ export const loginPrompts = (app: App): LoginPrompts => ({
     new Setting(m.contentEl).addButton((b) => b.setButtonText("Use phone number instead").onClick(() => { done = true; pick(); m.close(); }));
     m.onClose = () => { if (!done) cancel(new Error("Cancelled.")); };
     m.open();
-    return { show: (url: string) => box.replaceChildren(qrCanvas(url)), phone, close: () => { done = true; m.close(); } };
+    return { show: (url: string) => box.replaceChildren(qrCanvas(createEl("canvas"), url)), phone, close: () => { done = true; m.close(); } };
   } }),
 });
 
@@ -462,7 +462,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         row("Paste the invite link", s.loggedIn() ? "Then press Join. Notes already in this vault are added to the shared one."
           : `Then press Join and log in to Telegram: ${(Platform.isMobile ? "your phone number, then the code Telegram sends you" : "scan a QR code with Telegram on your phone (or use your phone number)")}. ` +
             "Notes already in this vault are added to the shared one.", (r) => r
-          .addText((t) => t.setPlaceholder("https://f0x1en.github.io/tgsync/#invite=…").setValue(this.invite).onChange((v) => { this.invite = v; }))
+          .addText((t) => t.setPlaceholder("https://f0x1en.github.io/tgsync-web/#invite=…").setValue(this.invite).onChange((v) => { this.invite = v; }))
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
             const w = await s.joinNew(this.invite, p.settings, loginPrompts(this.app));
             if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
