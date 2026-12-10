@@ -30,7 +30,11 @@ const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "
 
 export async function loadIdentity(profile: string): Promise<Identity> {
   const text = platform().store.get(`${checkProfileName(profile)}/identity.age-key`);
-  if (text === null) throw new HomeError(`no identity for profile '${profile}'; log in from tgsync's settings in Obsidian`);
+  // desktop versions up to 0.3.20 kept keys in files (~/.config/tgsync); only 0.3.21 moves them into the Keychain
+  if (text === null) throw new HomeError(`this device's tgsync keys (profile '${profile}') are not in this vault's Keychain. ` +
+    "If this vault synced on this computer with tgsync 0.3.20 or older: install tgsync 0.3.21 once " +
+    "(github.com/f0x1en/tgsync/releases/tag/0.3.21), open this vault, then update again. " +
+    "Otherwise: Settings > tgsync > Stop syncing, then I have a key backup > Restore keys; or ask an owner of the vault for a new invite");
   const secret = text.trim().split("\n").at(-1)!.trim();
   const recipient = await identityToRecipient(secret);
   return { secret, recipient, id: await memberId(recipient), signing: signingKey(profile), seqs: seqStore(profile) };
