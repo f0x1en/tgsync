@@ -1,10 +1,10 @@
 name: web
-# Builds tgsync web (web/) and publishes it on GitHub Pages.
-# Once: Settings -> Pages -> Source: GitHub Actions.
+# tgsync web moved to https://github.com/f0x1en/tgsync-web (https://f0x1en.github.io/tgsync-web/).
+# This keeps the old address working: site/index.html sends every visit on, with its ?... and #invite=...
 on:
   push:
-    branches: [main, web]
-    paths: ["web/**", "host/src/**", "src/**", "core/pkg-web/**", "package*.json", ".github/workflows/web.yml"]
+    branches: [main]
+    paths: ["site/**", ".github/workflows/web.yml"]
   workflow_dispatch:
 permissions: { contents: read, pages: write, id-token: write }
 concurrency: { group: pages, cancel-in-progress: true }
@@ -13,14 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "22", cache: npm }
-      - run: npm ci
-      - run: npm run web-test
-        env: { CHROME: google-chrome }
-      - run: npm run web
       - uses: actions/upload-pages-artifact@v3
-        with: { path: web/dist }
+        with: { path: site }
   deploy:
     needs: build
     runs-on: ubuntu-latest

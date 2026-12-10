@@ -35,7 +35,7 @@ test("paths", () => {
 
 test("an invite link carries the invite after the # (never sent to the site) and opens on web or in Obsidian", () => {
   const code = "tgsync1-AbC+/=_x", link = inviteLink(code, "Team notes/2");
-  assert.ok(link.startsWith("https://f0x1en.github.io/tgsync/#invite="));
+  assert.ok(link.startsWith("https://f0x1en.github.io/tgsync-web/#invite="));
   assert.deepEqual(readInvite(link), { code, name: "Team notes/2" });
   assert.deepEqual(readInvite(new URL(link).hash), { code, name: "Team notes/2" });
   assert.deepEqual(readInvite(`obsidian://tgsync?${new URLSearchParams({ invite: code, name: "x" })}`), { code, name: "x" });

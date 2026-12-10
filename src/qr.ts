@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// A QR code on a canvas (plugin and web): black on white with a quiet zone, so phone cameras read it in dark mode too.
+// A QR code drawn on the canvas given (plugin and web each make their own), black on white with a quiet zone,
+// so phone cameras read it in dark mode too.
 import { encode } from "uqr";
 
-export function qrCanvas(text: string, px = 6): HTMLCanvasElement {
+export function qrCanvas(c: HTMLCanvasElement, text: string, px = 6): HTMLCanvasElement {
   const { data, size } = encode(text, { border: 2 });
-  const c = document.createElement("canvas");
   c.width = c.height = size * px;
   c.setAttribute("role", "img");
   c.setAttribute("aria-label", "QR code to scan in Telegram");
