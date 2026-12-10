@@ -21,7 +21,7 @@ loads anyway).
 The same vaults and invites work in the Obsidian plugin, on computers and phones.
 
 <p>
-  <img src="setup.png" alt="The plugin's first screen: join a vault with an invite, or start a new one" width="480">
+  <img src="setup.png" alt="The plugin's first screen: join a vault with an invite, start a new one, or restore a key backup" width="480">
   <img src="phone-join.png" alt="Joining on a phone: paste the invite, then log in" width="190">
 </p>
 
