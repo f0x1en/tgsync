@@ -481,10 +481,39 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
   desk.engine.free(); phone.engine.free();
 });
 
+/** Obsidian's app, as far as the Keychain goes: secrets in `keychain`, local storage in `local`, encrypted or not. */
+function fakeApp(keychain: Map<string, string>, local: Map<string, unknown>, encrypted: boolean) {
+  return {
+    vault: { adapter: {} },
+    secretStorage: {
+      getSecret: (k: string) => keychain.get(k) ?? null, setSecret: (k: string, v: string) => { keychain.set(k, v); },
+      listSecrets: () => [...keychain.keys()], isEncryptionAvailable: () => encrypted,
+    },
+    loadLocalStorage: (k: string) => local.get(k) ?? null,
+    saveLocalStorage: (k: string, v: unknown) => { if (v === null) local.delete(k); else local.set(k, v); },
+  };
+}
+
+test("desktop: Obsidian gets a keyring and wipes its plain-text Keychain; tgsync's keys come back by themselves", async () => {
+  const keychain = new Map([["other-plugin", "x"]]), local = new Map<string, unknown>();
+  const before = await realDevice.call({ app: fakeApp(keychain, local, false) } as any); // no keyring: plain text
+  before.store.set("p/identity.age-key", "secret");
+  assert.ok(before.store.add("p/signing.key", "sig"));
+  assert.equal(Object.keys(local.get("tgsync-keys") as object).length, 2, "a copy while plain text");
+  keychain.clear(); // Obsidian with a keyring cannot read the old secrets: it wipes them
+  const after = await realDevice.call({ app: fakeApp(keychain, local, true) } as any);
+  assert.equal(after.store.get("p/identity.age-key"), "secret");
+  assert.equal(after.store.get("p/signing.key"), "sig");
+  assert.equal(local.has("tgsync-keys"), false, "no plain-text copy once encrypted");
+  after.store.set("p/telegram.json", "creds");
+  assert.equal(local.has("tgsync-keys"), false);
+  assert.equal(keychain.size, 3);
+});
+
 test("desktop: keys in the Keychain only (no files), Telegram through the proxy", async () => {
   nodePlatform.store.set("p/telegram.json", "creds"); // as a version before 0.3.21 saved it: no longer read
   const m = new Map<string, string>();
-  const app = { vault: { adapter: {} }, secretStorage: { getSecret: (k: string) => m.get(k) ?? null, setSecret: (k: string, v: string) => { m.set(k, v); } } };
+  const app = fakeApp(m, new Map(), true);
   const d = await realDevice.call({ app } as any);
   assert.equal(d.store.get("p/telegram.json"), null);
   d.store.set("p/telegram.json", "new");
