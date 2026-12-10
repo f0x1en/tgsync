@@ -12,7 +12,7 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
-import { AcceptModal, DeletedModal, LogModal, HistoryModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, LogModal, PutBackModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
@@ -82,10 +82,10 @@ export default class TgsyncPlugin extends Plugin {
       },
     });
     this.addCommand({
-      id: "history", name: "Vault history (go back to an earlier point)",
+      id: "put-back", name: "Put things back (undo someone's changes, go back in time, deleted files)",
       checkCallback: (checking) => {
         if (!this.host?.cfg()) return false;
-        if (!checking) new HistoryModal(this.app, this).open();
+        if (!checking) new PutBackModal(this.app, this).open();
         return true;
       },
     });
@@ -94,14 +94,6 @@ export default class TgsyncPlugin extends Plugin {
       callback: () => (this.pending.length ? this.openSettings() : new Notice("tgsync: no one is waiting to join.")),
     });
     this.addCommand({ id: "log", name: "Sync log (what synced, and problems)", callback: () => new LogModal(this.app, this).open() });
-    this.addCommand({
-      id: "deleted", name: "Deleted files (bring one back)",
-      checkCallback: (checking) => {
-        if (!this.host?.cfg()) return false;
-        if (!checking) new DeletedModal(this.app, this).open();
-        return true;
-      },
-    });
     // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;

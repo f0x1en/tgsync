@@ -564,8 +564,7 @@ class App {
     const n = this.pending.length;
     const items = [set && b(RefreshCw, "Sync now", () => void this.sync(true), "Upload your changes and get everyone else's"),
         set && b(Users, "Members", () => void this.membersDialog(), n ? `${n} waiting to join` : "Members and invites", n ? h("span", { class: "badge" }, String(n)) : null),
-        set && b(History, "History", () => void this.historyDialog(), "Vault history: go back to an earlier point"),
-        set && b(Trash, "Deleted files", () => void this.deletedDialog()),
+        set && b(History, "Put things back", () => void this.putBackDialog(), "Undo someone's changes, go back to an earlier point, or bring back a deleted file"),
         b(ScrollText, "Sync log", () => void this.logDialog()),
         b(Settings, "Settings", () => void this.settingsDialog()),
         b(Library, "All vaults", () => void this.home(), "All vaults in this browser")].filter((x): x is HTMLButtonElement => !!x);
@@ -576,7 +575,7 @@ class App {
     $("actions").replaceChildren(h("button", { class: "invite", onclick: () => { this.drawer(false); void this.inviteDialog(); } }, icon(Users), "Invite"));
     this.renderAsks();
     const m = menu(h("span", { class: "vm" }, h("span", { class: "vm-name", dir: "auto" }, this.vault ?? ""), n ? h("span", { class: "badge" }, String(n)) : null, icon(ChevronsUpDown)),
-      `${this.vault}${n ? ` ${n}` : ""}: vault menu (members, history, settings)`, [...items.slice(0, -1), "-", items[items.length - 1]]);
+      `${this.vault}${n ? ` ${n}` : ""}: vault menu (members, put things back, settings)`, [...items.slice(0, -1), "-", items[items.length - 1]]);
     m.id = "vault-menu";
     $("vault-name").after(m);
   }
@@ -1216,7 +1215,7 @@ class App {
   }
 
   async remove(path: string): Promise<void> {
-    if (!(await confirmBox("Delete", `Delete ${path}? It stays in Deleted files and can come back.`, "Delete", true))) return;
+    if (!(await confirmBox("Delete", `Delete ${path}? Put things back can bring it back.`, "Delete", true))) return;
     clearTimeout(this.saveTimer);
     await this.host!.files.remove(path);
     this.open = null;
@@ -1406,10 +1405,9 @@ class App {
               h("span", { class: "hint", title: "Their check code" }, /\(([0-9a-f]{4}-[0-9a-f]{4})\)$/.exec(p.name)?.[1] ?? ""),
               p.you ? h("span", { class: "pill" }, "You") : null, can.length ? null : h("span", { class: "pill", title: ROLE_TEXT[p.role][1] }, ROLE_TEXT[p.role][0])),
             can.length ? roles(can, p.role, `Role of ${p.name}`, (r, sel) => void change(p, r, sel)) : null,
-            !p.you && (me === "owner" || (me === "admin" && plain(p.role))) && act("Undo changes", () => this.undoDialog(p)),
             !p.you && (me === "owner" || (me === "admin" && plain(p.role))) && act("Remove", async () => {
               if (await confirmBox("Remove member", `Remove ${p.name}? The vault key changes: they cannot read anything new. ` +
-                "To take back what they changed, use Undo changes first: once removed, they are no longer listed here.", "Remove", true)) await this.setup.remove(p.id);
+                "To take back what they changed, use Put things back, By person, first: once removed, they are no longer listed there.", "Remove", true)) await this.setup.remove(p.id);
             }, true),
           ); })),
           ...(m.readOnly ? [h("p", { class: "hint" }, "You are a viewer here: you get the others' changes; yours stay on this device.")] : []),
@@ -1430,63 +1428,93 @@ class App {
     }, true);
   }
 
-  /** Take back what one member changed (as in the plugin's UndoModal): from when, the files, then Undo. */
-  private async undoDialog(p: { id: string; name: string }): Promise<void> {
+  /** One place to put things back: by person (undo what one member changed), by time (the vault's history, go back
+   *  to a point), deleted files. Versions of one file stay on the file menu. */
+  async putBackDialog(tab: "person" | "time" | "deleted" = "person"): Promise<void> {
     await this.saveNow();
-    const name = p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "");
-    await modal<void>(`Undo ${name}'s changes`, (body, close) => {
-      const list = h("div");
-      const load = async () => {
-        list.replaceChildren(h("p", {}, "Loading…"));
-        try {
-          const plan = await this.setup.undoMember(p.id, 0, true);
-          const part = (title: string, ps: string[]) => (ps.length ? [h("p", { dir: "auto" }, h("strong", {}, `${title} (${ps.length}): `), ps.join(", "))] : []);
-          const boxes = plan.files.map((f) => h("input", { type: "checkbox", checked: true, value: f.path, onchange: () => count() }) as HTMLInputElement);
-          const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-            const done = await this.setup.undoMember(p.id, 0, false, boxes.filter((b) => b.checked).map((b) => b.value));
-            for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
-            close(null);
-            await this.sync(false);
-            await this.render();
-            const n = done.restored.length + done.removed.length;
-            toast(`${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
-          }) }) as HTMLButtonElement;
-          const count = () => { const n = boxes.filter((b) => b.checked).length; go.textContent = n === 1 ? "Undo 1 file" : `Undo ${n} files`; go.disabled = !n; };
-          count();
-          list.replaceChildren(...(plan.files.length ? [
-            h("p", { class: "hint" }, "Untick what to keep."),
-            h("div", { class: "undo-files" }, ...plan.files.map((f, i) => h("label", { class: "undo-file" }, boxes[i],
-              h("span", { class: "grow", dir: "auto" }, f.path), h("span", { class: "hint" }, `${f.did} ${ago(f.ts)}`)))),
-          ] : [h("p", {}, "Nothing to undo.")]),
-          ...part("Left as they are: others changed these after them", plan.kept), ...part("Cannot be undone", plan.failed),
-          ...(plan.files.length ? [h("div", { class: "row end" }, go)] : []));
-        } catch (e) { list.replaceChildren(h("p", {}, `Could not look at the history: ${msg(e)}`)); }
+    await modal<void>("Put things back", (body, close) => {
+      let panel = h("div");
+      const tabs: [typeof tab, string][] = [["person", "By person"], ["time", "By time"], ["deleted", "Deleted files"]];
+      const bar = h("div", { class: "seg", role: "tablist" }, ...tabs.map(([t, text]) =>
+        h("button", { role: "tab", "data-tab": t, onclick: () => show(t) }, text)));
+      const show = (t: typeof tab) => {
+        for (const x of bar.querySelectorAll("button")) { const on = x.dataset.tab === t; x.classList.toggle("on", on); x.setAttribute("aria-selected", String(on)); }
+        // a fresh panel: a tab still loading then writes into the old one, out of sight
+        const old = panel; panel = h("div"); old.replaceWith(panel);
+        if (t === "person") this.personPanel(panel, close);
+        else if (t === "time") this.timePanel(panel);
+        else this.deletedPanel(panel);
       };
-      body.append(h("p", { class: "hint" }, "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
-        "Nothing leaves the history: Vault history can bring it all back."), list);
-      void load();
-    });
+      body.append(bar, panel);
+      show(tab);
+    }, true);
   }
 
-  async historyDialog(): Promise<void> {
-    await modal<void>("Vault history", (body) => {
-      let timer = 0;
-      const prefix = h("input", { type: "search", placeholder: "Only this folder or file (empty: the whole vault)", dir: "auto",
-        oninput: () => { clearTimeout(timer); timer = window.setTimeout(() => void load().catch(() => {}), 300); } });
-      const list = h("div");
-      const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
-      const load = async () => {
-        list.replaceChildren(h("p", {}, "Loading…"));
-        const rows = await this.setup.history(prefix.value);
-        list.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
-          h("div", { class: "grow" }, h("div", { dir: "auto" }, h("strong", {}, r.path), " ", h("span", { class: "hint" }, verb[r.op] ?? r.op)),
-            h("div", { class: "hint" }, time(r.ts), ` by ${r.who}${r.copy ? `; the other version is ${r.copy}` : ""}`)),
-          h("button", { class: "quiet small", title: "Put it back as it was right after this change", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.backTo(prefix.value, r.rev, when(r.ts))) }, "Go back here"))) : [h("p", {}, "No changes here yet.")]));
-      };
-      body.append(h("p", { class: "hint" }, "Every change anyone made, newest first. Going back is a new change too: nothing is lost."),
-        prefix, list);
-      void load().catch((e) => list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)));
-    }, true);
+  /** By person: pick a member, see their files, untick what to keep, then Undo (as in the plugin's PutBackModal). */
+  private personPanel(panel: HTMLElement, close: (v: null) => void): void {
+    const list = h("div");
+    const load = async (p: { id: string; name: string }) => {
+      const name = p.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, "");
+      list.replaceChildren(h("p", {}, "Loading…"));
+      try {
+        const plan = await this.setup.undoMember(p.id, 0, true);
+        const part = (title: string, ps: string[]) => (ps.length ? [h("p", { dir: "auto" }, h("strong", {}, `${title} (${ps.length}): `), ps.join(", "))] : []);
+        const boxes = plan.files.map((f) => h("input", { type: "checkbox", checked: true, value: f.path, onchange: () => count() }) as HTMLInputElement);
+        const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+          const done = await this.setup.undoMember(p.id, 0, false, boxes.filter((b) => b.checked).map((b) => b.value));
+          for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
+          close(null);
+          await this.sync(false);
+          await this.render();
+          const n = done.restored.length + done.removed.length;
+          toast(`${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
+        }) }) as HTMLButtonElement;
+        const count = () => { const n = boxes.filter((b) => b.checked).length; go.textContent = n === 1 ? "Undo 1 file" : `Undo ${n} files`; go.disabled = !n; };
+        count();
+        list.replaceChildren(...(plan.files.length ? [
+          h("p", { class: "hint" }, "Untick what to keep."),
+          h("div", { class: "undo-files" }, ...plan.files.map((f, i) => h("label", { class: "undo-file" }, boxes[i],
+            h("span", { class: "grow", dir: "auto" }, f.path), h("span", { class: "hint" }, `${f.did} ${ago(f.ts)}`)))),
+        ] : [h("p", {}, `Nothing of ${name}'s to undo.`)]),
+        ...part("Left as they are: others changed these after them", plan.kept), ...part("Cannot be undone", plan.failed),
+        ...(plan.files.length ? [h("div", { class: "row end" }, go)] : []));
+      } catch (e) { list.replaceChildren(h("p", {}, `Could not look at the history: ${msg(e)}`)); }
+    };
+    panel.append(h("p", {}, "Loading…"));
+    void this.setup.members().then((m) => {
+      // as in Members: owners undo anyone, admins undo editors and viewers
+      const me: Role = m.members.find((x) => x.you)?.role ?? "editor";
+      const them = m.members.filter((x) => !x.you && (me === "owner" || (me === "admin" && (x.role === "editor" || x.role === "viewer"))));
+      if (!them.length) {
+        panel.replaceChildren(h("p", {}, me === "owner" || me === "admin" ? "No one else here yet whose changes you can undo." : "Only owners and admins can undo someone's changes."));
+        return;
+      }
+      const who = h("select", { "aria-label": "Whose changes", onchange: () => void load(them[who.selectedIndex]) },
+        ...them.map((x) => h("option", {}, x.name.replace(/\s*\([0-9a-f]{4}-[0-9a-f]{4}\)$/, ""))));
+      panel.replaceChildren(h("p", { class: "hint" }, "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
+        "Nothing leaves the history: By time can bring it all back."), h("label", { class: "row" }, "Whose changes ", who), list);
+      void load(them[0]);
+    }, (e) => panel.replaceChildren(h("p", {}, `Could not load the members: ${msg(e)}`)));
+  }
+
+  /** By time: every change, newest first; any one is a point to go back to. */
+  private timePanel(panel: HTMLElement): void {
+    let timer = 0;
+    const prefix = h("input", { type: "search", placeholder: "Only this folder or file (empty: the whole vault)", dir: "auto",
+      oninput: () => { clearTimeout(timer); timer = window.setTimeout(() => void load().catch(() => {}), 300); } });
+    const list = h("div");
+    const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
+    const load = async () => {
+      list.replaceChildren(h("p", {}, "Loading…"));
+      const rows = await this.setup.history(prefix.value);
+      list.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
+        h("div", { class: "grow" }, h("div", { dir: "auto" }, h("strong", {}, r.path), " ", h("span", { class: "hint" }, verb[r.op] ?? r.op)),
+          h("div", { class: "hint" }, time(r.ts), ` by ${r.who}${r.copy ? `; the other version is ${r.copy}` : ""}`)),
+        h("button", { class: "quiet small", title: "Put it back as it was right after this change", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, () => this.backTo(prefix.value, r.rev, when(r.ts))) }, "Go back to here"))) : [h("p", {}, "No changes here yet.")]));
+    };
+    panel.append(h("p", { class: "hint" }, "Every change anyone made, newest first. Going back is a new change too: nothing is lost."),
+      prefix, list);
+    void load().catch((e) => list.replaceChildren(h("p", {}, `Could not load the history: ${msg(e)}`)));
   }
 
   private async backTo(prefix: string, rev: string, at: string): Promise<void> {
@@ -1504,21 +1532,22 @@ class App {
     toast(`${where} is back to ${at}.`);
   }
 
-  async deletedDialog(): Promise<void> {
-    await modal<void>("Deleted files", (body) => {
-      body.append(h("p", {}, "Loading…"));
-      void this.setup.deleted().then((rows) => body.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
-        h("div", { class: "grow" }, h("div", { dir: "auto" }, r.path), h("div", { class: "hint" }, "Deleted ", time(r.ts), ` by ${r.who}`)),
-        h("button", { class: "quiet small", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
-          const item = (e.currentTarget as HTMLElement).closest(".item");
-          await this.setup.restore(r.path, r.rev);
-          item?.remove();
-          toast(`${r.path} is back.`);
-          await this.sync(false);
-          await this.refreshTree();
-        }) }, "Bring back"))) : [h("p", {}, "No deleted files.")])),
-      (e) => body.replaceChildren(h("p", {}, `Could not load: ${msg(e)}`)));
-    }, true);
+  /** Deleted files: bring one back as it was last uploaded. */
+  private deletedPanel(panel: HTMLElement): void {
+    panel.append(h("p", {}, "Loading…"));
+    void this.setup.deleted().then((rows) => panel.replaceChildren(...(rows.length ? rows.map((r) => h("div", { class: "row item" },
+      h("div", { class: "grow" }, h("div", { dir: "auto" }, r.path), h("div", { class: "hint" }, "Deleted ", time(r.ts), ` by ${r.who}`)),
+      h("button", { class: "quiet small", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
+        const item = (e.currentTarget as HTMLElement).closest(".item");
+        if (!(await confirmBox("Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when(r.ts)}.`, "Bring back"))) return;
+        await this.setup.restore(r.path, r.rev);
+        item?.remove();
+        if (!panel.querySelector(".item")) panel.replaceChildren(h("p", {}, "No deleted files."));
+        toast(`${r.path} is back.`);
+        await this.sync(false);
+        await this.refreshTree();
+      }) }, "Bring back"))) : [h("p", {}, "No deleted files.")])),
+    (e) => panel.replaceChildren(h("p", {}, `Could not load: ${msg(e)}`)));
   }
 
   async versionsDialog(path: string): Promise<void> {
