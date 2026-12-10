@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Phones (Android, iOS): no Node. Vault files through Obsidian's adapter, keys in the app's
+// Phones (Android, iOS), and desktop too (src/desktop.ts): no Node files. Vault files through Obsidian's adapter, keys in the app's
 // localStorage (this device only, never in the vault), Telegram over WebSocket (as web.telegram.org).
 import { WebCryptoProvider, WebPlatform, WebSocketTransport } from "@mtcute/web";
 import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
@@ -112,7 +112,7 @@ export function memoryLock(): Platform["lock"] {
 }
 
 /** mtcute's crypto, with its wasm inside our bundle instead of fetched from a URL. */
-class Crypto extends WebCryptoProvider {
+export class Crypto extends WebCryptoProvider {
   override async initialize(): Promise<void> {
     initSync(SIMD_AVAILABLE ? wasmSimd : wasmPlain);
   }
@@ -124,12 +124,13 @@ export function webMtcute(proxy: string | null) {
   return { platform: new WebPlatform(), crypto: new Crypto(), transport: new WebSocketTransport() };
 }
 
-const noSandbox = (): never => { throw new Error("sandbox vaults work only on desktop"); };
+const noSandbox = (): never => { throw new Error("sandbox vaults work only in the test tools, not in Obsidian"); };
 
-export function phonePlatform(app: App): Platform {
+/** `old`: where keys of older versions are (moved into the Keychain when first read). */
+export function phonePlatform(app: App, old: Pick<Storage, "getItem"> | null = window.localStorage): Platform {
   const files = new AdapterFiles(app.vault.adapter);
   return {
-    store: keychainStore(app.secretStorage, window.localStorage),
+    store: keychainStore(app.secretStorage, old),
     files: () => files,
     lock: memoryLock(),
     mtcute: webMtcute,

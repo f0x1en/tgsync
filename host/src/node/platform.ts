@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Desktop: files through Node, keys in the user config dir, Telegram over TCP (or a proxy).
 // The plugin loads this with import() only on desktop.
-import { HttpProxyTcpTransport, NodePlatform, SocksProxyTcpTransport, TcpTransport } from "@mtcute/node";
+import { NodePlatform, TcpTransport } from "@mtcute/node";
 import { NodeCryptoProvider } from "@mtcute/node/utils.js";
 import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
 import wasmSimd from "@mtcute/wasm/mtcute-simd.wasm";
@@ -10,6 +10,7 @@ import { PREFIX, checkProfileName, isSandboxLink } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { NodeFiles } from "./files.ts";
 import { DirTransport } from "./sandbox.ts";
+import { parseProxy } from "./proxy.ts";
 import { TransportError } from "../transport.ts";
 import { env, type Platform, type Store } from "../platform.ts";
 // Node's modules: only Obsidian's desktop window has require() (this file is loaded on desktop only)
@@ -69,21 +70,6 @@ const store: Store = {
     }
   },
 };
-
-/** 'socks5://host:port' / 'http://host:port' (optionally user:pass@). A "mixed" port works with either. */
-export function parseProxy(url: string | null | undefined) {
-  url = url || env("TGSYNC_PROXY");
-  if (!url) return null;
-  let u: URL;
-  try { u = new URL(url.includes("://") ? url : "socks5://" + url); } catch { u = new URL("bad://"); }
-  const scheme = ({ "socks5:": "socks5", "socks5h:": "socks5", "socks4:": "socks4", "http:": "http", "https:": "http" } as const)[u.protocol as "http:"];
-  if (!scheme || !u.hostname || !u.port) throw new TransportError(`bad proxy '${url}'; use e.g. socks5://127.0.0.1:10808`);
-  const auth = { user: decodeURIComponent(u.username) || undefined, password: decodeURIComponent(u.password) || undefined };
-  const host = u.hostname.replace(/^\[|\]$/g, ""), port = Number(u.port);
-  return scheme === "http"
-    ? new HttpProxyTcpTransport({ host, port, ...auth })
-    : new SocksProxyTcpTransport({ host, port, version: scheme === "socks4" ? 4 : 5, ...auth });
-}
 
 /** mtcute's crypto, with its wasm inside our bundle instead of looked up in node_modules (one-file plugin). */
 class Crypto extends NodeCryptoProvider {
