@@ -6,7 +6,7 @@
 import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
 import { VaultHost } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
-import { LockBusy, usePlatform } from "../host/src/platform.ts";
+import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { deviceIgnore } from "./choices.ts";
@@ -99,8 +99,7 @@ export default class TgsyncPlugin extends Plugin {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
       menu.addItem((i) => i.setTitle("Older versions (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
     }));
-    // Node modules only on desktop: a phone has none, and loading them would stop the plugin there
-    usePlatform(Platform.isMobile ? phonePlatform(this.app) : (await import("../host/src/node/platform.ts")).nodePlatform);
+    usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
     await this.host.load();
     this.host.onNews(() => this.autoSync());
@@ -136,6 +135,16 @@ export default class TgsyncPlugin extends Plugin {
   onunload(): void {
     this.stopTimers();
     void this.host?.close();
+  }
+
+  /** This device's parts (the tests swap in Node's, with sandbox groups). net/tls only on desktop: a phone has
+   *  none, and loading them would stop the plugin there. */
+  async devicePlatform(): Promise<Device> {
+    if (Platform.isMobile) return phonePlatform(this.app);
+    // Desktop versions before 0.3.21 kept keys in files (~/.config/tgsync): each moves into the Keychain when first read.
+    // TODO(0.3.22): pass null and drop this import, so main.js has no Node file access.
+    const old = (await import("../host/src/node/platform.ts")).nodePlatform.store;
+    return (await import("./desktop.ts")).desktopPlatform(this.app, { getItem: (k) => old.get(k.replace(/^tgsync\//, "")) });
   }
 
   private folder(): string {

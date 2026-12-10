@@ -13,6 +13,7 @@ import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
 import { LockBusy } from "../host/src/platform.ts";
+import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
@@ -23,6 +24,8 @@ import { decodeInvite } from "../host/src/protocol.ts";
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
 process.env.TGSYNC_SANDBOX = join(tmp, "sb"); // keys and the "Telegram group" live in the sandbox
 delete process.env.TGSYNC_HOME;
+const realDevice = TgsyncPlugin.prototype.devicePlatform;
+TgsyncPlugin.prototype.devicePlatform = async () => nodePlatform; // Node's files: the sandbox groups need them
 const A = join(tmp, "alice"), B = join(tmp, "bob");
 
 const editor = new MarkdownView();
@@ -476,6 +479,17 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
   assert.ok(existsSync(join(P, "sub")), "the desk still has the empty folder: so does the phone");
   assert.deepEqual((await phone.status()).pending, [], "nothing left to upload");
   desk.engine.free(); phone.engine.free();
+});
+
+test("desktop: keys in the Keychain (older ones moved over from the config folder), Telegram through the proxy", async () => {
+  nodePlatform.store.set("p/telegram.json", "creds"); // as a version before 0.3.21 saved it
+  const m = new Map<string, string>();
+  const app = { vault: { adapter: {} }, secretStorage: { getSecret: (k: string) => m.get(k) ?? null, setSecret: (k: string, v: string) => { m.set(k, v); } } };
+  const d = await realDevice.call({ app } as any);
+  assert.equal(d.store.get("p/telegram.json"), "creds", "a key from an older version is found");
+  assert.equal(m.size, 1, "and moved into the Keychain");
+  assert.equal(d.mtcute("socks5://127.0.0.1:10808").transport?.constructor.name, "SocksProxyTcpTransport");
+  assert.throws(() => d.mtcute("socks5://nohost"), /bad proxy/);
 });
 
 test("phones: keys in the Keychain (older ones moved over from localStorage), a lock in memory", async () => {
