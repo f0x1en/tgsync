@@ -182,7 +182,7 @@ export class PutBackModal extends Modal {
       "Nothing leaves the history: By time can bring it all back." });
     const list = createDiv();
     new Setting(el).setName("Whose changes").addDropdown((d) => {
-      them.forEach((x, i) => d.addOption(String(i), x.name));
+      for (const [i, x] of them.entries()) d.addOption(String(i), x.name);
       d.onChange((v) => void this.undo(list, them[Number(v)]));
     });
     el.append(list);
