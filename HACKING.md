@@ -11,13 +11,12 @@ make sim            # 10 000 simulated seeds
 make live           # two-person test on REAL Telegram (accounts `default` and `b`); KEEP=1 keeps folders
 ```
 
-## Try it by hand without Telegram (sandbox)
+## Without Telegram (sandbox, tests only)
 
-A folder on disk plays the Telegram group. No accounts, no login, no network. Your real keys and
-accounts are never touched (sandbox ones live in `$TGSYNC_SANDBOX/config`). Start Obsidian with
-`TGSYNC_SANDBOX=~/tgs obsidian`, open two empty vaults, give them the Accounts `alice` and `bob`
-(Settings → tgsync → Advanced), Start in one, Copy invite, Join in the other. Delete `~/tgs` to
-start over. The plugin's tests (`test/plugin.test.ts`) do exactly this.
+A folder on disk plays the Telegram group: no accounts, no login, no network. It needs Node's files, so
+only the tests and scripts use it (`TGSYNC_SANDBOX`, keys in `$TGSYNC_SANDBOX/config`): the plugin's tests
+(`test/plugin.test.ts`) run two plugins on one with `TgsyncPlugin.prototype.devicePlatform` swapped for
+`nodePlatform`. The plugin inside Obsidian always talks to real Telegram.
 
 ## Protocol
 
@@ -32,19 +31,25 @@ then `scripts/fetch-wasm.sh` and commit `core/pkg-web` (CI fails until it matche
 (pinned exact version, `host/src/node/telegram.ts`); the login is a session string in `<profile>/mtcute.session`.
 How fast an account may go is its Pace (`host/src/node/pace.ts`, `<profile>/pace.json`): each flood wait doubles a
 slow-down factor, each calm 10 minutes halve it, down to 1; sends, downloads and the plugin's look interval follow it.
-Profiles and age keys live in `~/.config/tgsync/<profile>/`; the Ed25519 signing key is `<profile>/signing.key` (made on first use). `<profile>/seqs/<vault id>` keeps the last record
-seq posted in that vault, so a re-joined (fresh) folder never reuses one (one file per vault: runs in two
-vaults never write the same file; the older `seqs.json` is still read).
+These names are keys of the platform's `Store`: in the plugin, entries of Obsidian's Keychain (`keychainStore` in
+`src/mobile.ts`, one per key, ids `tgsync-<sha256>`); in tests and scripts, files under `~/.config/tgsync/` (or
+`$TGSYNC_HOME`). Per profile: the age key (`identity.age-key`), the Ed25519 signing key (`signing.key`, made on first
+use), and `seqs/<vault id>`, the last record seq posted in that vault, so a re-joined (fresh) folder never reuses one
+(the older `seqs.json` is still read). While Obsidian keeps the Keychain as plain text (Linux without a keyring),
+`KeyMirror` keeps a copy of tgsync's entries in the vault's local storage and puts them back after Obsidian wipes the
+Keychain on getting a keyring; once encrypted, the copy is deleted.
 Local state: `.tgsync/engine.json` (the engine's saved state; no keys) and `.tgsync/local.json` (stat cache, log,
-note versions, problems). `.tgsync/lock` (the running process's id) lets one sync run at a time per
-folder (two Obsidian windows on one vault); a lock left by a process that is gone is taken over.
+note versions, problems). One sync runs at a time per folder: in the plugin a lock in memory (one Obsidian process
+per vault); in tests and scripts `.tgsync/lock` (the process's id; a lock left by a process that is gone is taken over).
 `.tgsync/config.json` `chat` is the group's invite link (the group is found by it). Old versions of a file come
 back from the group (notes: from the merged history); a version id is like `812.0` (record message, entry).
 
 **The plugin** (`src/`, `make plugin`) runs the engine itself through `host/src/node/host.ts` (one
 Telegram connection; the vault opened under the folder lock for each sync) and syncs automatically.
 Setup (log in, start, join, invite, let in, members) is `src/setup.ts` over `host/src/node/setup.ts`;
-the windows are `src/ui.ts`. Releases: push a tag equal to `manifest.json`'s version (bump `versions.json` too); `.github/workflows/release.yml` builds and publishes `main.js` + `manifest.json` (what BRAT installs). Releases carry no Telegram API key: each person makes their own. The shared Telegram API key is built in from `TGSYNC_API_ID`/`TGSYNC_API_HASH` at build time
+the windows are `src/ui.ts`. Releases: push a tag equal to `manifest.json`'s version (bump `versions.json` too); `.github/workflows/release.yml` builds and publishes `main.js`, `manifest.json` and `styles.css` with build attestations;
+the store rebuilds `main.js` from the tagged commit and checks that it matches byte for byte. `main.js` must stay free
+of Node file access and the clipboard (the store flags both): desktop gets only `node:net` and `node:tls`. Releases carry no Telegram API key: each person makes their own. The shared Telegram API key is built in from `TGSYNC_API_ID`/`TGSYNC_API_HASH` at build time
 and never committed: a build without them asks users for their own key (Advanced settings).
 
 Big-file benchmark (sandbox, no network): `npm run bench -- 1024 ~/.cache`. Measured 2026-11-23 on this
@@ -108,8 +113,9 @@ off the old-key rule or the membership rule each fails within two seeds (members
 |---|---|
 | `src/vault.ts` | `Vault`: open/create/join, pull (feed the group's messages to the engine), push (scan the folder, upload big files, post records), materialize (write what the engine plans), status, log, restore, members. No printing, no prompts. |
 | `src/core.ts` | Loads the WebAssembly core (`core/pkg-web`). |
-| `src/platform.ts` | What differs between desktop and phones: a `Store` for keys and logins, `Files`, the lock, mtcute's parts, sandbox groups. Shared code imports no Node module (the plugin would not load on a phone). |
-| `src/node/platform.ts` | Desktop: Node files, keys in the user config dir, TCP or a proxy, the folder lock. Loaded with `import()` only on desktop. Phones: `src/mobile.ts` at the repo root (Obsidian's adapter, `localStorage`, WebSocket). |
+| `src/platform.ts` | What differs between platforms: a `Store` for keys and logins, `Files`, the lock, mtcute's parts, sandbox groups. Shared code imports no Node module (the plugin would not load on a phone). |
+| `../src/mobile.ts`, `../src/desktop.ts` | The plugin's platforms: the vault through Obsidian's adapter, keys in the Keychain, a lock in memory; phones talk to Telegram over WebSocket, desktop over TCP or a proxy (`src/node/proxy.ts`: `node:net`/`node:tls` only, loaded with `import()` on desktop). |
+| `src/node/platform.ts` | Tests and scripts: Node files, keys in `~/.config/tgsync`, the `.tgsync/lock` file, sandbox groups. Not in `main.js`. |
 | `src/node/telegram.ts` | Telegram transport (mtcute), login, rate limiting; `src/node/pace.ts` the learned pace. `src/node/sandbox.ts`: folder-on-disk transport. |
 | `src/node/setup.ts`, `host.ts` | Start / join / invite for a folder; a vault kept open by the plugin. |
 | `src/node/home.ts`, `files.ts` | Profiles (age key, signing key, Telegram login) in the `Store`, join requests in progress; the folder as `Files` (Node). |
