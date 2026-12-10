@@ -67,6 +67,21 @@ jobs:
             main.js
             manifest.json
 
+  # tgsync web (f0x1en/tgsync-web) uses this repo's shared code: test it against this change, so a change
+  # that breaks the web app shows here, before merge. It follows tgsync's releases by itself.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: f0x1en/tgsync-web }
+      - uses: actions/checkout@v4
+        with: { path: tgsync }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: node scripts/shared-deps.mjs && npm install --no-audit --no-fund
+      - run: npm run web-test
+        env: { CHROME: google-chrome }
+
   lint:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: core } }
