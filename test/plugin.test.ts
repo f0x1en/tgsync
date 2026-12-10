@@ -481,13 +481,15 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
   desk.engine.free(); phone.engine.free();
 });
 
-test("desktop: keys in the Keychain (older ones moved over from the config folder), Telegram through the proxy", async () => {
-  nodePlatform.store.set("p/telegram.json", "creds"); // as a version before 0.3.21 saved it
+test("desktop: keys in the Keychain only (no files), Telegram through the proxy", async () => {
+  nodePlatform.store.set("p/telegram.json", "creds"); // as a version before 0.3.21 saved it: no longer read
   const m = new Map<string, string>();
   const app = { vault: { adapter: {} }, secretStorage: { getSecret: (k: string) => m.get(k) ?? null, setSecret: (k: string, v: string) => { m.set(k, v); } } };
   const d = await realDevice.call({ app } as any);
-  assert.equal(d.store.get("p/telegram.json"), "creds", "a key from an older version is found");
-  assert.equal(m.size, 1, "and moved into the Keychain");
+  assert.equal(d.store.get("p/telegram.json"), null);
+  d.store.set("p/telegram.json", "new");
+  assert.equal(d.store.get("p/telegram.json"), "new");
+  assert.equal(m.size, 1, "in the Keychain");
   assert.equal(d.mtcute("socks5://127.0.0.1:10808").transport?.constructor.name, "SocksProxyTcpTransport");
   assert.throws(() => d.mtcute("socks5://nohost"), /bad proxy/);
 });
