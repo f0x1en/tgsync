@@ -230,8 +230,8 @@ function renderMarkdown(text: string): HTMLElement {
     .replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t: string, alias?: string) => `[${alias || t}](tgsync:${linkEnc(resolveLink(t) ?? t)})`)
     // Obsidian takes ![](my file.png) with plain spaces; Markdown needs it as ![](<my file.png>)
     .replace(/(!?\[[^\]\n]*\])\(([^()<>\n"]* [^()<>\n"]*)\)/g, "$1(<$2>)");
-  const tpl = document.createElement("template");
-  tpl.innerHTML = md.parse(pre, { async: false });
+  // parsed into an inert document: nothing in it runs or loads until walk() has cleaned it
+  const doc = new DOMParser().parseFromString(md.parse(pre, { async: false }), "text/html");
   const walk = (el: Element | DocumentFragment) => {
     for (const c of [...el.children]) {
       if (!ALLOWED.has(c.tagName)) { c.replaceWith(document.createTextNode(c.textContent ?? "")); continue; }
@@ -249,9 +249,9 @@ function renderMarkdown(text: string): HTMLElement {
       walk(c);
     }
   };
-  walk(tpl.content);
+  walk(doc.body);
   const out = h("div", { class: "preview" });
-  out.append(tpl.content);
+  out.append(...doc.body.childNodes);
   return out;
 }
 
