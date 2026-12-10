@@ -3,11 +3,11 @@
 // so phone cameras read it in dark mode too.
 import { encode } from "uqr";
 
-export function qrCanvas(c: HTMLCanvasElement, text: string, px = 6): HTMLCanvasElement {
+export function qrCanvas(c: HTMLCanvasElement, text: string, px = 6, label = "QR code to scan in Telegram"): HTMLCanvasElement {
   const { data, size } = encode(text, { border: 2 });
   c.width = c.height = size * px;
   c.setAttribute("role", "img");
-  c.setAttribute("aria-label", "QR code to scan in Telegram");
+  c.setAttribute("aria-label", label);
   const g = c.getContext("2d")!;
   g.fillStyle = "#fff";
   g.fillRect(0, 0, c.width, c.height);

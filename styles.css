@@ -10,3 +10,5 @@
 .tgsync-qr canvas { max-width: 100%; image-rendering: pixelated; }
 /* Put things back: the three tabs */
 .tgsync-tabs { display: flex; gap: var(--size-4-2); margin-bottom: var(--size-4-3); flex-wrap: wrap; }
+/* a text to take elsewhere (invite, key backup): select and copy it */
+.tgsync-text { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); resize: vertical; word-break: break-all; }

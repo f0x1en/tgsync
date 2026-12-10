@@ -49,6 +49,21 @@ export const loginPrompts = (app: App): LoginPrompts => ({
   } }),
 });
 
+/** Show a text to take elsewhere (an invite, a key backup): selected in a box, to copy with Ctrl+C or a long press.
+ *  tgsync itself copies nothing. `qr`: also as a QR code, for a phone's camera. */
+export function showText(app: App, title: string, desc: string, text: string, qr = false): void {
+  const m = new Modal(app);
+  m.titleEl.setText(title);
+  m.contentEl.createEl("p", { text: desc });
+  const box = m.contentEl.createEl("textarea", { cls: "tgsync-text", attr: { readonly: "", rows: "4", spellcheck: "false" } });
+  box.value = text;
+  box.addEventListener("focus", () => box.select());
+  window.setTimeout(() => { box.focus(); box.select(); }, 0);
+  if (qr) m.contentEl.createDiv({ cls: "tgsync-qr" }).appendChild(qrCanvas(createEl("canvas"), text, 4, "QR code of the invite link"));
+  new Setting(m.contentEl).addButton((b) => b.setButtonText("Done").setCta().onClick(() => m.close()));
+  m.open();
+}
+
 /** Run a button's action: the button waits while it runs; a problem is shown, not thrown. */
 async function busy(b: ButtonComponent, fn: () => Promise<void>): Promise<void> {
   b.setDisabled(true);
@@ -589,9 +604,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
           r.setName(this.statusLine());
           if (s.loggedIn()) {
             r.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })))
-              .addButton((b) => b.setButtonText("Copy invite").setCta().onClick(() => busy(b, async () => {
-                await navigator.clipboard.writeText(await s.inviteLink());
-                new Notice("tgsync: invite link copied. Send it to one person, or open it on another device; when they use it, you are asked to let them in.");
+              .addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
+                showText(this.app, "Invite", "Copy this link and send it to one person, or open it on another device (or scan the code " +
+                  "with its camera). When they use it, you are asked to let them in.", await s.inviteLink(), true);
               })));
           } else {
             r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
@@ -599,7 +614,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
               this.update();
             })));
           }
-        }, ["status", "sync now", "copy invite", "invite", "add device", "share"]),
+        }, ["status", "sync now", "copy invite", "invite", "invite link", "qr", "add device", "share"]),
         row("Put things back", "Undo someone's changes, go back to an earlier point, or bring back a deleted file.", (r) => r
           .addButton((b) => b.setButtonText("Put things back").onClick(() => new PutBackModal(this.app, p).open()))
           .addButton((b) => b.setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open())),
@@ -640,8 +655,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
             const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
             if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
-            await navigator.clipboard.writeText(await s.keyBackup(pw));
-            new Notice("tgsync: key backup copied. Paste it somewhere safe off this device, for example a password manager or an email to yourself.", 15_000);
+            showText(this.app, "Key backup", "Copy this and keep it somewhere safe off this device, for example a password manager or an email " +
+              "to yourself. Keep the password too.", await s.keyBackup(pw));
           }))), ["backup", "keys", "lost device", "export"]),
       ],
     }, this.advanced(), {
@@ -732,7 +747,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
               "To take back what they changed, use Put things back, By person, first: once removed, they are no longer listed there.", "Remove"]);
         }
       }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]));
-    if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Copy invite (at the top) and send it."));
+    if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Invite (at the top) and send it."));
     if (readOnly) out.push(note("You are a viewer here: you get the others' changes, yours stay on this device."));
     if (!admin) out.push(note("Only owners and admins can let people in."));
     else if (me !== "owner") out.push(note("Only owners can make owners and admins."));
