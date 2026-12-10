@@ -63,7 +63,7 @@ await test("files: writing over a file swaps it in place; readers never find it 
   const f = await fresh("t-over");
   await f.write("a.md", enc.encode("old"), 0);
   let missing = 0, stop = false;
-  const watch = (async () => { while (!stop) { if (!(await f.stat("a.md"))) missing++; await new Promise((r) => setTimeout(r, 0)); } })();
+  const watch = (async () => { while (!stop) { if (!(await f.stat("a.md"))) missing++; await new Promise((r) => window.setTimeout(r, 0)); } })();
   for (let i = 0; i < 30; i++) await f.write("a.md", enc.encode(`new ${i}`), 0);
   stop = true;
   await watch;
@@ -86,7 +86,7 @@ await test("tab lock: second holder is refused until release", async () => {
   try { (await tabLock("t-lock"))(); } catch (e) { busy = e instanceof LockBusy; }
   eq(busy, true, "busy");
   release();
-  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => window.setTimeout(r, 0));
   (await tabLock("t-lock"))();
 });
 
