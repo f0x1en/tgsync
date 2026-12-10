@@ -141,10 +141,8 @@ export default class TgsyncPlugin extends Plugin {
    *  none, and loading them would stop the plugin there. */
   async devicePlatform(): Promise<Device> {
     if (Platform.isMobile) return phonePlatform(this.app);
-    // Desktop versions before 0.3.21 kept keys in files (~/.config/tgsync): each moves into the Keychain when first read.
-    // TODO(0.3.22): pass null and drop this import, so main.js has no Node file access.
-    const old = (await import("../host/src/node/platform.ts")).nodePlatform.store;
-    return (await import("./desktop.ts")).desktopPlatform(this.app, { getItem: (k) => old.get(k.replace(/^tgsync\//, "")) });
+    // 0.3.21 moved desktop keys from files (~/.config/tgsync) into the Keychain; main.js has no Node file access since 0.3.22
+    return (await import("./desktop.ts")).desktopPlatform(this.app, null);
   }
 
   private folder(): string {
