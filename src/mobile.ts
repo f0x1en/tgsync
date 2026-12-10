@@ -82,23 +82,53 @@ export class AdapterFiles implements Files {
   }
 }
 
+/** A copy of tgsync's Keychain entries, kept only while Obsidian stores secrets as plain text (Linux with no
+ *  keyring found). When Obsidian later gets a keyring, it cannot read the old secrets and wipes them all: the copy
+ *  puts tgsync's back. It is no more exposed than the Keychain itself, which then sits as plain text in the same place. */
+export interface KeyMirror {
+  /** Obsidian stores secrets as plain text now. */
+  plain(): boolean;
+  load(): Record<string, string> | null;
+  save(m: Record<string, string> | null): void;
+}
+
 /** Keys and logins in Obsidian's Keychain: encrypted, this vault's own. Versions before 0.3.14 kept them in
  *  localStorage (`old`), shared by the app's vaults: a key found only there is moved over when first read. */
-export function keychainStore(secrets: Pick<SecretStorage, "getSecret" | "setSecret">, old: Pick<Storage, "getItem"> | null): Store {
+export function keychainStore(secrets: Pick<SecretStorage, "getSecret" | "setSecret" | "listSecrets">, old: Pick<Storage, "getItem"> | null,
+  mirror: KeyMirror | null = null): Store {
   // Keychain ids: lowercase letters, digits and dashes, at most 64 characters
   const id = (k: string) => "tgsync-" + Array.from(sha256(new TextEncoder().encode(k)).subarray(0, 20), (b) => b.toString(16).padStart(2, "0")).join("");
+  const put = (i: string, t: string) => {
+    secrets.setSecret(i, t);
+    if (mirror?.plain()) mirror.save({ ...mirror.load(), [i]: t });
+  };
+  if (mirror) {
+    for (const [i, t] of Object.entries(mirror.load() ?? {})) if (secrets.getSecret(i) === null) secrets.setSecret(i, t); // wiped: put back
+    mirror.save(mirror.plain() ? Object.fromEntries(secrets.listSecrets().filter((i) => i.startsWith("tgsync-")).map((i) => [i, secrets.getSecret(i) ?? ""])) : null);
+  }
   const s: Store = {
     get: (k) => {
       const v = secrets.getSecret(id(k));
       if (v !== null) return v;
       const was = old?.getItem("tgsync/" + k) ?? null;
-      if (was !== null) secrets.setSecret(id(k), was);
+      if (was !== null) put(id(k), was);
       return was;
     },
-    set: (k, t) => secrets.setSecret(id(k), t),
+    set: (k, t) => put(id(k), t),
     add: (k, t) => { if (s.get(k) !== null) return false; s.set(k, t); return true; },
   };
   return s;
+}
+
+/** The KeyMirror in Obsidian's local storage of this vault. Obsidian does not say in its API whether it encrypts
+ *  secrets: if it cannot tell (phones), no copy is kept. */
+export function keyMirror(app: App): KeyMirror {
+  const k = "tgsync-keys";
+  return {
+    plain: () => (app.secretStorage as unknown as { isEncryptionAvailable?: () => boolean }).isEncryptionAvailable?.() === false,
+    load: () => (app.loadLocalStorage(k) as Record<string, string> | null) ?? null,
+    save: (m) => app.saveLocalStorage(k, m),
+  };
 }
 
 /** One app process on a phone: a lock in memory is enough. */
@@ -130,7 +160,7 @@ const noSandbox = (): never => { throw new Error("sandbox vaults work only in th
 export function phonePlatform(app: App, old: Pick<Storage, "getItem"> | null = window.localStorage): Platform {
   const files = new AdapterFiles(app.vault.adapter);
   return {
-    store: keychainStore(app.secretStorage, old),
+    store: keychainStore(app.secretStorage, old, keyMirror(app)),
     files: () => files,
     lock: memoryLock(),
     mtcute: webMtcute,
