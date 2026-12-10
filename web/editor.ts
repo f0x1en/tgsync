@@ -223,7 +223,7 @@ function build(view: EditorView, hooks: EditorHooks): DecorationSet {
       p = l.to + 1;
       if (code.has(l.number)) continue;
       for (const m of l.text.matchAll(WIKI)) {
-        const a = l.from + m.index!, b = a + m[0].length;
+        const a = l.from + m.index, b = a + m[0].length;
         const [, bang, target, opt] = m;
         if (bang && IMG.test(target.trim())) {
           const w = /^\s*(\d+)(?:x\d+)?\s*$/.exec(opt ?? "")?.[1];

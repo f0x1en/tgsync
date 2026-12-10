@@ -68,12 +68,12 @@ function progress(text: string): void { $("status").textContent = text; $("statu
 /** One message line at a time; messages of the same moment ("1 uploaded", "1 downloaded") join into it. */
 function toast(text: string, ms = 5000): void {
   let t = $("toasts").firstElementChild as HTMLElement | null;
-  if (t && Date.now() - Number(t.dataset.at) < 1500) t.textContent = `${t.textContent!.replace(/[^.!?]$/, "$&.")} ${text}`;
+  if (t && Date.now() - Number(t.dataset.at) < 1500) t.textContent = `${t.textContent.replace(/[^.!?]$/, "$&.")} ${text}`;
   else { t?.remove(); const n = h("div", { class: "toast", role: "status", title: "Tap to close", onclick: () => n.remove() }, text); $("toasts").append(n); t = n; }
   t.dataset.at = String(Date.now());
-  clearTimeout(Number(t.dataset.timer));
+  window.clearTimeout(Number(t.dataset.timer));
   const el = t;
-  t.dataset.timer = String(setTimeout(() => el.remove(), ms));
+  t.dataset.timer = String(window.setTimeout(() => el.remove(), ms));
 }
 
 /** Formatting buttons under the editor (phones only, see style.css). They keep the focus in the text. */
@@ -117,7 +117,7 @@ function ask(title: string, label: string, opts: { type?: string; value?: string
       h("label", {}, label, input), opts.hint ? h("p", { class: "hint" }, opts.hint) : null,
       h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => close(null) }, "Cancel"), h("button", { type: "submit" }, opts.ok ?? "OK")));
     body.append(form);
-    setTimeout(() => input.focus(), 0);
+    window.setTimeout(() => input.focus(), 0);
   });
 }
 
@@ -672,7 +672,7 @@ class App {
       h("div", { class: "row" }, h("button", { class: "quiet danger-text", onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
         await this.setup.leave();
         this.show("not set up");
-        if ((del as HTMLInputElement).checked) await this.forget(); else await this.render();
+        if (del.checked) await this.forget(); else await this.render();
       }) }, "Leave")),
     ));
   }
@@ -773,7 +773,7 @@ class App {
     allPaths = await this.listFiles();
     const dirs = await this.listDirs();
     const search = h("input", { type: "search", placeholder: "Search", "aria-label": "Search file names; Enter searches inside notes", title: "Enter searches inside notes too", value: this.filter, dir: "auto",
-      oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; void this.refreshTree().then(() => ($("side").querySelector("input[type=search]") as HTMLInputElement | null)?.focus()); },
+      oninput: (e: Event) => { this.filter = (e.target as HTMLInputElement).value; void this.refreshTree().then(() => $("side").querySelector<HTMLInputElement>("input[type=search]")?.focus()); },
       onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") void this.searchContents(this.filter); } });
     const q = this.filter.trim().toLowerCase();
     const tree = h("nav", { class: "tree", title: "" });
@@ -857,9 +857,9 @@ class App {
     await this.saveNow();
     const files: Record<string, Uint8Array> = {};
     for (const p of await this.listFiles("", true)) files[p] = await this.host!.files.read(p);
-    const url = URL.createObjectURL(new Blob([zipSync(files) as Uint8Array<ArrayBuffer>], { type: "application/zip" }));
+    const url = URL.createObjectURL(new Blob([zipSync(files)], { type: "application/zip" }));
     h("a", { href: url, download: `${this.vault}.zip` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   private async searchContents(query: string): Promise<void> {
@@ -953,7 +953,7 @@ class App {
           }
           if (!this.open || now === this.open.base) return; // a sync put new text in: nothing typed
           this.open.dirty = true;
-          clearTimeout(this.saveTimer);
+          window.clearTimeout(this.saveTimer);
           this.saveTimer = window.setTimeout(() => void this.saveNow().then(() => this.edited()), 800);
         },
         image: async (target, wiki) => {
@@ -1090,7 +1090,7 @@ class App {
 
   /** Write what is typed in the open note to the vault. */
   async saveNow(): Promise<void> {
-    clearTimeout(this.saveTimer);
+    window.clearTimeout(this.saveTimer);
     const o = this.open;
     if (!o?.dirty || !this.editor || !this.host) return;
     const text = this.editor.state.doc.toString();
@@ -1216,7 +1216,7 @@ class App {
 
   async remove(path: string): Promise<void> {
     if (!(await confirmBox("Delete", `Delete ${path}? Put things back can bring it back.`, "Delete", true))) return;
-    clearTimeout(this.saveTimer);
+    window.clearTimeout(this.saveTimer);
     await this.host!.files.remove(path);
     this.open = null;
     this.editor = null;
@@ -1228,10 +1228,10 @@ class App {
   pace(): Pace { return Pace.of(this.setup.profile()); }
   pollEvery(): number { return this.settings.every * 1000 * this.pace().now(); }
 
-  private stopTimers(): void { clearTimeout(this.pollTimer); clearTimeout(this.editTimer); clearTimeout(this.saveTimer); }
+  private stopTimers(): void { window.clearTimeout(this.pollTimer); window.clearTimeout(this.editTimer); window.clearTimeout(this.saveTimer); }
 
   schedule(): void {
-    clearTimeout(this.pollTimer);
+    window.clearTimeout(this.pollTimer);
     if (!this.settings.auto) { this.show("paused"); return; }
     const next = () => { this.pollTimer = window.setTimeout(() => { this.autoSync(); next(); }, this.pollEvery()); };
     next();
@@ -1239,7 +1239,7 @@ class App {
 
   edited(): void {
     if (!this.settings.auto) return;
-    clearTimeout(this.editTimer);
+    window.clearTimeout(this.editTimer);
     this.editTimer = window.setTimeout(() => this.autoSync(), 5000);
   }
 
@@ -1459,7 +1459,7 @@ class App {
       try {
         const plan = await this.setup.undoMember(p.id, 0, true);
         const part = (title: string, ps: string[]) => (ps.length ? [h("p", { dir: "auto" }, h("strong", {}, `${title} (${ps.length}): `), ps.join(", "))] : []);
-        const boxes = plan.files.map((f) => h("input", { type: "checkbox", checked: true, value: f.path, onchange: () => count() }) as HTMLInputElement);
+        const boxes = plan.files.map((f) => h("input", { type: "checkbox", checked: true, value: f.path, onchange: () => count() }));
         const go = h("button", { onclick: (e: Event) => busy(e.currentTarget as HTMLButtonElement, async () => {
           const done = await this.setup.undoMember(p.id, 0, false, boxes.filter((b) => b.checked).map((b) => b.value));
           for (const f of done.failed) toast(`Not undone: ${f}`, 15_000);
@@ -1468,7 +1468,7 @@ class App {
           await this.render();
           const n = done.restored.length + done.removed.length;
           toast(`${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
-        }) }) as HTMLButtonElement;
+        }) });
         const count = () => { const n = boxes.filter((b) => b.checked).length; go.textContent = n === 1 ? "Undo 1 file" : `Undo ${n} files`; go.disabled = !n; };
         count();
         list.replaceChildren(...(plan.files.length ? [
@@ -1501,7 +1501,7 @@ class App {
   private timePanel(panel: HTMLElement): void {
     let timer = 0;
     const prefix = h("input", { type: "search", placeholder: "Only this folder or file (empty: the whole vault)", dir: "auto",
-      oninput: () => { clearTimeout(timer); timer = window.setTimeout(() => void load().catch(() => {}), 300); } });
+      oninput: () => { window.clearTimeout(timer); timer = window.setTimeout(() => void load().catch(() => {}), 300); } });
     const list = h("div");
     const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
     const load = async () => {
