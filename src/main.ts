@@ -222,7 +222,9 @@ export default class TgsyncPlugin extends Plugin {
   /** A big upload or download (the first sync, say): "Uploading 120 / 3400 files". Small ones show nothing extra. */
   private showProgress(verb: string, done: number, total: number): void {
     if (total < 20) return;
-    const text = `${verb} ${done} / ${total} files`;
+    const f = this.pace().now(), until = this.pace().until;
+    const text = `${verb} ${done} / ${total} files` + (f > 1 ? ` · Telegram slow-down ${Math.round(f * 10) / 10}x` : "") +
+      (until > Date.now() ? `, paused until ${new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "");
     this.bar.setText(`↻ ${text}`);
     if (!Platform.isMobile) return;
     if (!this.progressNotice) this.progressNotice = new Notice(`tgsync: ${text}`, 0);

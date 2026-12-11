@@ -636,6 +636,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
             ? `Telegram asked tgsync to slow down, so for now it is every ${Math.round(p.settings.every * f)} seconds; ` +
               "it goes back by itself once Telegram is calm."
             : "If Telegram asks tgsync to slow down, it waits longer by itself, then goes back to this.") },
+        ...(f > 1 ? [row(`Telegram slow-down: ${Math.round(f * 10) / 10}x`,
+          "Telegram asked this account to slow down, so uploads and downloads go slower for a while. Going full speed now " +
+          "finishes sooner if Telegram is calm again, but if it is not, Telegram makes the account wait longer.",
+          (r) => r.addButton((b) => b.setButtonText("Go full speed").onClick(() => { p.pace().reset(); this.update(); })),
+          ["slow", "slow-down", "speed", "fast", "full speed", "pace", "flood"])] : []),
       ],
     }, {
       type: "group", heading: "What syncs on this device", items: [
