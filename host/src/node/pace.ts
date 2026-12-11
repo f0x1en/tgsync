@@ -66,6 +66,13 @@ export class Pace {
     this.save();
   }
 
+  /** By hand: back to normal speed now, forgetting what was learned. Telegram's current wait (`until`) still holds. */
+  reset(): void {
+    this.factor = this.floor = 1;
+    this.since = this.floorSince = Date.now();
+    this.save();
+  }
+
   private save(): void {
     if (!this.key) return;
     try { platform().store.set(this.key, JSON.stringify({ factor: this.factor, since: this.since, until: this.until, floor: this.floor, floorSince: this.floorSince })); } catch { /* best effort */ }
