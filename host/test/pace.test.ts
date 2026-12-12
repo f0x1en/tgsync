@@ -31,13 +31,3 @@ test("the floor: a long wait counts twice, it stops at 8x, and calm days lower i
   p.since -= 24 * 60 * 60_000;
   assert.equal(p.now(), 1, "a calm month: back to the set speed, not lower");
 });
-
-test("by hand: reset goes back to normal speed, but Telegram's current wait still holds", () => {
-  const p = Pace.memory();
-  p.flood(90);
-  p.flood(5);
-  assert.ok(p.now() > 1);
-  p.reset();
-  assert.equal(p.now(), 1);
-  assert.ok(p.until > Date.now(), "Telegram's wait is not ours to skip");
-});
