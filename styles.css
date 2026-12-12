@@ -12,3 +12,8 @@
 .tgsync-tabs { display: flex; gap: var(--size-4-2); margin-bottom: var(--size-4-3); flex-wrap: wrap; }
 /* a text to take elsewhere (invite, key backup): select and copy it */
 .tgsync-text { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); resize: vertical; word-break: break-all; }
+/* Sync activity pane */
+.tgsync-pane progress { width: 100%; }
+.tgsync-now { font-size: var(--font-ui-small); color: var(--text-muted); word-break: break-all; }
+.tgsync-speed { font-size: var(--font-ui-small); margin: var(--size-4-2) 0; }
+.tgsync-buttons { display: flex; gap: var(--size-4-2); flex-wrap: wrap; margin-bottom: var(--size-4-3); }

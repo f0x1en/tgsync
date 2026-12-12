@@ -31,3 +31,15 @@ test("the floor: a long wait counts twice, it stops at 8x, and calm days lower i
   p.since -= 24 * 60 * 60_000;
   assert.equal(p.now(), 1, "a calm month: back to the set speed, not lower");
 });
+
+test("fast, by hand for one sync: normal speed now, but it still learns, and Telegram's wait still holds", () => {
+  const p = Pace.memory();
+  p.flood(5);
+  p.fast = true;
+  assert.equal(p.now(), 1);
+  p.flood(5);
+  assert.equal(p.now(), 1);
+  assert.ok(p.until > Date.now(), "Telegram's wait is not ours to skip");
+  p.fast = false;
+  assert.equal(p.now(), 4, "after the sync: the learned slow-down, as if fast had not been on");
+});

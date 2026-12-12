@@ -25,6 +25,7 @@ export class Plugin {
   addCommand(c: { id: string; callback: () => unknown }) { this.commands.push(c); }
   addSettingTab() {}
   registerEvent() {}
+  registerView() {}
   registerObsidianProtocolHandler() {}
   registerDomEvent() {}
   registerInterval(n: number) { return n; }
@@ -34,5 +35,7 @@ export class Plugin {
 export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
 export class Setting { constructor(_el: unknown) {} setName() { return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; } addButton() { return this; } }
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
-export type ButtonComponent = any;
+export class ButtonComponent { constructor(_el: unknown) {} setButtonText() { return this; } setCta() { return this; } setTooltip() { return this; } onClick() { return this; } }
+export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
+export type WorkspaceLeaf = any;
 export type App = any;

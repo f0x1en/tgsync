@@ -115,6 +115,9 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
   what the account learned: each flood wait raises it 1.5x (a wait of 60 s or more: twice), up to
   8x, and every calm 3 days lower it one step, back to the set speed. Both are kept on the device,
   with the keys. Nothing about it is sent anywhere.
+  The Sync activity pane (click the status bar) shows the file syncing now, a progress bar, the
+  slow-down and any Telegram wait. Pause holds syncing before the next file; Fast ignores the learned
+  slow-down until that sync ends. Telegram's own waits always hold.
 * Speed is bounded by Telegram and your network: ~100 MB took ~4 minutes each way through a proxy.
 
 ## Disclosures

@@ -12,6 +12,7 @@ import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
 import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
+import { SYNC_VIEW, SyncView } from "./view.ts";
 import { AcceptModal, LogModal, PutBackModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 import { setConfigDir } from "../host/src/paths.ts";
 
@@ -59,7 +60,14 @@ export default class TgsyncPlugin extends Plugin {
   pending: Ask[] = [];
   private tab: TgsyncSettingTab | null = null;
   private bar!: HTMLElement;
-  private running: Promise<void> | null = null;
+  /** The sync run now, if any. */
+  running: Promise<void> | null = null;
+  /** Paused by hand (Sync activity pane): a run holds before its next file, and no new one starts. Not saved. */
+  paused = false;
+  private unpaused: Promise<void> | null = null;
+  private open: (() => void) | null = null;
+  /** The file a big or small upload or download is at now (Sync activity pane). */
+  progressNow: { verb: string; done: number; total: number; path: string } | null = null;
   private again = false;
   private editTimer: number | null = null;
   private pollTimer: number | null = null;
@@ -70,6 +78,8 @@ export default class TgsyncPlugin extends Plugin {
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
     this.bar.onClickEvent(() => this.clickBar());
+    this.registerView(SYNC_VIEW, (leaf) => new SyncView(leaf, this));
+    this.addCommand({ id: "activity", name: "Sync activity (files, progress, pause, speed)", callback: () => void this.openActivity() });
     this.addRibbonIcon("refresh-cw", "Sync now (tgsync)", () => this.sync(true));
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.sync(true) });
     this.addCommand({
@@ -103,7 +113,8 @@ export default class TgsyncPlugin extends Plugin {
     this.host = new VaultHost(this.folder());
     await this.host.load();
     this.host.onNews(() => this.autoSync());
-    this.host.progress = (verb, done, total) => this.showProgress(verb, done, total); // another device changed something: fetch it now, not at the next look
+    this.host.progress = (verb, done, total, path) => this.showProgress(verb, done, total, path); // another device changed something: fetch it now, not at the next look
+    this.host.gate = () => this.unpaused ?? Promise.resolve();
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
     // an invite link's "Open in Obsidian" (obsidian://tgsync?invite=…): the join path, filled in
@@ -159,7 +170,7 @@ export default class TgsyncPlugin extends Plugin {
   /** (Re)start the timers after a settings change. */
   schedule(): void {
     this.stopTimers();
-    if (!this.settings.auto) { this.show("paused"); return; }
+    if (!this.settings.auto || this.paused) { this.show("paused"); return; }
     const next = () => { // a timeout each time: the gap follows the Pace
       this.pollTimer = window.setTimeout(() => { this.autoSync(); next(); }, this.pollEvery());
     };
@@ -174,14 +185,53 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   private autoSync(): void {
-    if (this.settings.auto) void this.sync(false);
+    if (this.settings.auto && !this.paused) void this.sync(false);
   }
 
   private clickBar(): void {
     if (this.pending.length) { this.askAccept(this.pending[0]); return; }
     if (this.state === "not set up" || this.state === "waiting") { this.openSettings(); return; }
     if (this.state === "error" || this.state === "offline") new Notice(`tgsync: ${this.lastError}`, 10_000);
-    void this.sync(true);
+    void this.openActivity();
+  }
+
+  /** Open the Sync activity pane in the right sidebar (or show it if open). */
+  async openActivity(): Promise<void> {
+    const leaf = this.app.workspace.getLeavesOfType(SYNC_VIEW)[0] ?? this.app.workspace.getRightLeaf(false);
+    if (!leaf) return;
+    await leaf.setViewState({ type: SYNC_VIEW, active: true });
+    void this.app.workspace.revealLeaf(leaf);
+  }
+
+  /** Redraw the Sync activity pane, if open. */
+  private drawActivity(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(SYNC_VIEW)) if (leaf.view instanceof SyncView) leaf.view.draw();
+  }
+
+  /** Hold syncing: a run stops before its next file (the one being sent finishes), no new run starts. */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.unpaused = new Promise((r) => { this.open = r; });
+    this.schedule(); // stops the timers, shows "Sync paused"
+    this.drawActivity();
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.open?.();
+    this.unpaused = this.open = null;
+    this.schedule();
+    if (this.running) this.show("syncing");
+    this.drawActivity();
+    this.autoSync();
+  }
+
+  /** Ignore the learned slow-down until this sync ends (Telegram's own waits still hold). */
+  goFast(): void {
+    this.pace().fast = true;
+    this.drawActivity();
   }
 
   show(state: State): void {
@@ -220,8 +270,10 @@ export default class TgsyncPlugin extends Plugin {
   private progressNotice: Notice | null = null;
 
   /** A big upload or download (the first sync, say): "Uploading 120 / 3400 files". Small ones show nothing extra. */
-  private showProgress(verb: string, done: number, total: number): void {
-    if (total < 20) return;
+  private showProgress(verb: string, done: number, total: number, path: string): void {
+    this.progressNow = { verb, done, total, path };
+    this.drawActivity();
+    if (total < 20 || this.paused) return;
     const text = `${verb} ${done} / ${total} files`;
     this.bar.setText(`↻ ${text}`);
     if (!Platform.isMobile) return;
@@ -231,13 +283,20 @@ export default class TgsyncPlugin extends Plugin {
 
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
   sync(loud: boolean): Promise<void> {
+    if (this.paused && loud) this.resume(); // "Sync now" by hand ends a pause
     if (this.running) { this.again = true; return this.running; }
     this.running = (async () => {
       do {
         this.again = false;
         await this.syncOnce(loud);
       } while (this.again);
-    })().finally(() => { this.running = null; this.progressNotice?.hide(); this.progressNotice = null; });
+    })().finally(() => {
+      this.running = this.progressNow = null;
+      this.pace().fast = false;
+      this.progressNotice?.hide(); this.progressNotice = null;
+      this.drawActivity();
+    });
+    this.drawActivity();
     return this.running;
   }
 
