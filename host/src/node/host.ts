@@ -41,12 +41,16 @@ export class VaultHost {
   private async transport(cfg: Cfg): Promise<Transport> {
     if (this.tr) return this.tr;
     const chat = String(cfg.chat);
-    if (isSandboxLink(chat)) return (this.tr = platform().sandboxGroup(chat));
-    this.tg ??= await connect(cfg.profile ?? "default");
-    const t = new TelegramTransport(this.tg, await resolveChat(this.tg, chat, cfg.chat_peer));
-    const peer = savedPeer(t.chat); // find the group without its link next time
-    if (peer && cfg.chat_peer !== peer) await this.saveCfg({ ...cfg, chat_peer: peer });
-    if (this.news) t.onNew(this.news);
+    let t: Transport;
+    if (isSandboxLink(chat)) t = platform().sandboxGroup(chat);
+    else {
+      this.tg ??= await connect(cfg.profile ?? "default");
+      const tg = new TelegramTransport(this.tg, await resolveChat(this.tg, chat, cfg.chat_peer));
+      const peer = savedPeer(tg.chat); // find the group without its link next time
+      if (peer && cfg.chat_peer !== peer) await this.saveCfg({ ...cfg, chat_peer: peer });
+      t = tg;
+    }
+    if (this.news) t.onNew?.(this.news); // demo groups too: else a join request waits for the next poll
     return (this.tr = t);
   }
 
