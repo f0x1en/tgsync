@@ -194,6 +194,7 @@ export class VaultSetup {
   /** This device stops syncing this vault, to start or join another one here. The files stay; the group
    *  and the other members are not touched. tgsync's state for it moves to `.tgsync.was-<time>/` (never synced). */
   leave(): Promise<void> {
+    this.host.stop(true); // else it waits for a running download to finish
     return this.host.exclusive(async () => {
       const release = await platform().lock(this.dir);
       try {
@@ -205,7 +206,7 @@ export class VaultSetup {
         }
       } finally { release(); }
       await this.host.forget();
-    });
+    }).finally(() => this.host.stop(false));
   }
 
   /** The invite line to send a friend (shown by the settings tab). */

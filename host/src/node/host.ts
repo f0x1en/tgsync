@@ -11,6 +11,9 @@ import { isSandboxLink, loadIdentity } from "./home.ts";
 import { CFG_FILE, type Cfg } from "./setup.ts";
 import { TelegramTransport, connect, resolveChat, savedPeer } from "./telegram.ts";
 
+/** A run ended by stop() (Stop syncing): not a problem to show. */
+export class Stopped extends Error {}
+
 export class VaultHost {
   private tg: TelegramClient | null = null;
   private tr: Transport | null = null;
@@ -20,6 +23,8 @@ export class VaultHost {
   /** Passed on to every vault opened here (Vault.progress, Vault.gate). */
   progress: Vault["progress"] = () => {};
   gate: Vault["gate"] = async () => {};
+  private halted = false;
+  private wake = () => {};
   readonly files: Files;
 
   constructor(readonly dir: string) { this.files = platform().files(dir); }
@@ -82,7 +87,10 @@ export class VaultHost {
       const tr = await this.transport(cfg);
       const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
       v.progress = this.progress;
-      v.gate = this.gate;
+      v.gate = async () => { // stop() ends the run at its next file, even while paused
+        if (!this.halted) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
+        if (this.halted) throw new Stopped("Stopped.");
+      };
       return await fn(v);
     } catch (e) {
       if (e instanceof OfflineError || e instanceof TransportError) await this.close();
@@ -90,6 +98,12 @@ export class VaultHost {
     } finally {
       release();
     }
+  }
+
+  /** on: the run in progress (and any next one) stops at its next file; off: runs go on again. */
+  stop(on: boolean): void {
+    this.halted = on;
+    if (on) this.wake();
   }
 
   /** Not a vault any more (leave): forget the config and the connection. */
