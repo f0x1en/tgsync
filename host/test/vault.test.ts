@@ -675,7 +675,8 @@ test("progress: each file uploaded or downloaded is counted against the total", 
   const { a, b, cleanup } = await pair();
   for (let i = 0; i < 25; i++) await a.write(`n${i}.md`, `note ${i}\n`);
   const seen: string[] = [];
-  a.vault.progress = (verb, done, total) => seen.push(`${verb} ${done}/${total}`);
+  const paths = new Set<string>();
+  a.vault.progress = (verb, done, total, path) => { seen.push(`${verb} ${done}/${total}`); paths.add(path); };
   b.vault.progress = a.vault.progress;
   await sync(a);
   await sync(b);
@@ -684,6 +685,22 @@ test("progress: each file uploaded or downloaded is counted against the total", 
     const big = runs.filter(([, t]) => t >= 25);
     assert.deepEqual(big.map(([d]) => d), [...Array(big[0][1]).keys()], `${verb}: ${seen.join(", ")}`);
   }
+  for (let i = 0; i < 25; i++) assert.ok(paths.has(`n${i}.md`), `each file named: n${i}.md`);
+  await cleanup();
+});
+
+test("pause: the gate holds an upload between files until it opens again", async () => {
+  const { a, cleanup } = await pair();
+  for (let i = 0; i < 3; i++) await a.write(`p${i}.md`, `note ${i}\n`);
+  let open!: () => void, held = 0;
+  const closed = new Promise<void>((r) => { open = r; });
+  a.vault.gate = () => { held++; return closed; };
+  const run = sync(a);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(held, 1, "held at the first file");
+  open();
+  await run;
+  assert.ok(held >= 3, "every file passes the gate");
   await cleanup();
 });
 

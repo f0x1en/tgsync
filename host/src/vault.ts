@@ -115,8 +115,10 @@ export class Vault {
   /** Join requests seen by pull() so far (new ones: someone may be waiting to be let in). */
   asks = 0;
   notify: (msg: string) => void = () => {};
-  /** How far an upload or download is (files done of total), for a progress display. */
-  progress: (verb: "Uploading" | "Downloading", done: number, total: number) => void = () => {};
+  /** How far an upload or download is (files done of total, and the file now), for a progress display. */
+  progress: (verb: "Uploading" | "Downloading", done: number, total: number, path: string) => void = () => {};
+  /** Awaited before each file of an upload or download: holds the run while sync is paused. */
+  gate: () => Promise<void> = async () => {};
   private busy: Promise<unknown> = Promise.resolve();
   private cache = new Map<number, Uint8Array>();
 
@@ -436,7 +438,8 @@ export class Vault {
       if (sha === "dir") { disk[rel] = { sha, size: 0, mtime: 0, dir: true }; continue; }
       const base = { sha, size: st!.size, mtime: st!.mtime / 1000 };
       if (synced[rel] === sha) { disk[rel] = { ...base, keep: true }; continue; }
-      this.progress("Uploading", done++, changed);
+      await this.gate();
+      this.progress("Uploading", done++, changed, rel);
       try {
         if (st!.size <= INLINE_MAX) {
           const data = await this.files.read(raw);
@@ -547,7 +550,8 @@ export class Vault {
     let offline: OfflineError | null = null;
     let done = 0;
     for (const op of plan.ops) {
-      this.progress("Downloading", done++, plan.ops.length);
+      await this.gate();
+      this.progress("Downloading", done++, plan.ops.length, op.path);
       if (offline) { undo(op.path); continue; } // not done: stays as it was, for the next pull
       if (this.ignores(op.path)) { undo(op.path); continue; } // ignored here: this device keeps its own (say the tgsync plugin)
       if (unreadable.has(op.path)) { // never write over (or delete) a file we could not read

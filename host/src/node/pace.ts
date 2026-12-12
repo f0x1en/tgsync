@@ -24,6 +24,8 @@ export class Pace {
   since = Date.now();
   /** No calls before this (end of Telegram's last flood wait). */
   until = 0;
+  /** By hand, for one sync: ignore the learned slow-down (Telegram's own wait, `until`, still holds). Not saved. */
+  fast = false;
 
   private constructor(private key: string | null) {
     try { Object.assign(this, JSON.parse(platform().store.get(key!)!)); } catch { /* none yet */ }
@@ -53,11 +55,12 @@ export class Pace {
       this.since += calm * CALM_MS;
       this.save();
     }
-    return Math.max(this.factor, this.floor);
+    return this.fast ? 1 : Math.max(this.factor, this.floor);
   }
 
   flood(seconds: number): void {
-    const now = this.now();
+    this.now(); // brings factor and floor up to date
+    const now = Math.max(this.factor, this.floor); // the learned pace, also while fast
     this.floor = Math.min(MAX_FLOOR, this.floor * FLOOR_STEP ** (seconds >= 60 ? 2 : 1));
     this.floorSince = Date.now();
     this.factor = Math.min(MAX_FACTOR, Math.max(now * 2, this.floor));
