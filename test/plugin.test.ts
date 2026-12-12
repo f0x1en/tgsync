@@ -17,6 +17,8 @@ import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
+import { DEFAULT_SKIP, deviceIgnore } from "../src/choices.ts";
+import { makeIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 
@@ -45,9 +47,9 @@ async function start(folder: string, settings: object = {}) {
   return p;
 }
 
-/** Two plugins (alice's, bob's); `fn` runs with both; both are closed after. */
+/** Two plugins (alice's, bob's), syncing every kind of file; `fn` runs with both; both are closed after. */
 async function both(fn: (a: any, b: any) => Promise<void>) {
-  const a = await start(A, { account: "alice" }), b = await start(B, { account: "bob" });
+  const a = await start(A, { account: "alice", skip: [] }), b = await start(B, { account: "bob", skip: [] });
   try { await fn(a, b); } finally { await a.onunload(); await b.onunload(); }
 }
 
@@ -548,4 +550,15 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
   await assert.rejects(lock("v"), LockBusy);
   release();
   (await lock("v"))();
+});
+
+test("what syncs by default: notes and Obsidian settings; attachments and other files only when turned on", () => {
+  const synced = (skip: string[]) => {
+    const ig = makeIgnore(deviceIgnore(skip, "", ".obsidian"));
+    return ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".obsidian/workspace.json", ".trash/old.md", ".tgsyncignore"]
+      .filter((p) => !ig(p));
+  };
+  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced([]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".tgsyncignore"]);
 });
