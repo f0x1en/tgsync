@@ -552,13 +552,13 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
   (await lock("v"))();
 });
 
-test("what syncs by default: notes and Obsidian settings; attachments and other files only when turned on", () => {
+test("what syncs by default: notes, pictures and Obsidian settings; PDFs, audio, video and other files only when turned on", () => {
   const synced = (skip: string[]) => {
     const ig = makeIgnore(deviceIgnore(skip, "", ".obsidian"));
     return ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".obsidian/workspace.json", ".trash/old.md", ".tgsyncignore"]
       .filter((p) => !ig(p));
   };
-  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", "pic.png", ".obsidian/app.json", ".tgsyncignore"]);
   assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", ".obsidian/app.json", ".tgsyncignore"]);
   assert.deepEqual(synced([]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".tgsyncignore"]);
 });

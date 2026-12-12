@@ -17,8 +17,8 @@ export const CHOICES = {
 
 export type Choice = keyof typeof CHOICES;
 
-/** A new device syncs notes and Obsidian settings; attachments and other files only when turned on. */
-export const DEFAULT_SKIP: Choice[] = ["images", "audio", "video", "pdf", "other"];
+/** A new device syncs notes, their pictures and Obsidian settings; PDFs, audio, video and other files only when turned on. */
+export const DEFAULT_SKIP: Choice[] = ["audio", "video", "pdf", "other"];
 
 /** The ignore file for: these kinds left out, and these folders (one per line or comma).
  *  `configDir`: the vault's Obsidian config folder (Vault#configDir). */
