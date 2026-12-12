@@ -4,7 +4,7 @@
 // changes a few seconds after you stop typing, and downloads others' changes every few seconds (as set; slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
 import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
-import { VaultHost } from "../host/src/node/host.ts";
+import { Stopped, VaultHost } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
@@ -315,6 +315,7 @@ export default class TgsyncPlugin extends Plugin {
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (e instanceof LockBusy) { this.show(this.settings.auto ? "synced" : "paused"); this.again = false; return; } // a terminal run is busy: next time
+      if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Stop syncing: leave() takes it from here
       this.lastError = (e as Error).message || String(e);
       this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : /you were removed/.test(this.lastError) ? "removed" : "error");
       this.note(`Problem: ${this.lastError}`);

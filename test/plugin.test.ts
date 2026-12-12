@@ -315,6 +315,15 @@ test("stop syncing a vault: files stay, its state moves aside (never synced), an
       assert.equal(d.host.cfg(), null, "not a vault any more");
       assert.equal(readFileSync(join(D, "mine.md"), "utf8"), "dora's note\n", "files stay");
       assert.ok(readdirSync(D).some((n) => n.startsWith(".tgsync.was-")), "old state kept aside");
+      await d.setup.create(); // again, to stop it mid-sync: a paused upload must not hold Stop syncing
+      writeFileSync(join(D, "more.md"), "not uploaded\n");
+      d.pause();
+      const run = d.sync(false);
+      await new Promise((r) => setTimeout(r, 200)); // the run waits at its first file
+      await Promise.race([d.setup.leave(), new Promise((_, no) => setTimeout(() => no(new Error("Stop syncing waited for the sync")), 5000))]);
+      await run;
+      assert.equal(d.state, "not set up");
+      d.resume();
       const w = await d.setup.join(await a.setup.invite());
       assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asks to join another vault");
     } finally { await d.onunload(); }
