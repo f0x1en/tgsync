@@ -756,11 +756,21 @@ export const STATUS_TEXT: Record<TgsyncPlugin["state"], string> = {
   "not set up": "tgsync: not set up", waiting: "tgsync: waiting to be let in", removed: "tgsync: you were removed", error: "⚠ Sync problem",
 };
 
+/** Why (offline, a problem, automatic sync off) and when the last sync worked: [why, last]; "" when not known. */
+function statusWhy(p: TgsyncPlugin): [string, string] {
+  const why = failed(p) ? p.lastError : p.state === "paused" && !p.paused && !p.settings.auto ? "automatic sync is off" : "";
+  return [why, p.lastSync ? `last synced ${ago(p.lastSync)}` : ""];
+}
+
 /** The state with its reason and, when known, the last sync that worked, e.g. "✓ Synced · last synced 2 min ago". */
 export function statusDetail(p: TgsyncPlugin): string {
-  const why = p.state === "offline" || p.state === "error" ? `: ${p.lastError}`
-    : p.state === "paused" && !p.paused && !p.settings.auto ? ": automatic sync is off" : "";
-  return STATUS_TEXT[p.state] + why + (p.lastSync ? ` · last synced ${ago(p.lastSync)}` : "");
+  const [why, last] = statusWhy(p);
+  return STATUS_TEXT[p.state] + (why && `: ${why}`) + (last && ` · ${last}`);
+}
+
+/** statusDetail without the state itself (the Sync activity pane's heading shows that), e.g. "boom · last synced just now". */
+export function statusMore(p: TgsyncPlugin): string {
+  return statusWhy(p).filter(Boolean).join(" · ");
 }
 
 /** The last sync failed (offline or a problem): the action offered is Try again. */

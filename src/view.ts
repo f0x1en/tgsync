@@ -2,7 +2,7 @@
 // The Sync activity pane (right sidebar): what syncs now, how far it is, how fast, and Pause / Fast.
 import { ButtonComponent, ItemView, type WorkspaceLeaf } from "obsidian";
 import type TgsyncPlugin from "./main.ts";
-import { LogModal, STATUS_TEXT, failed, statusDetail } from "./ui.ts";
+import { LogModal, STATUS_TEXT, failed, statusMore } from "./ui.ts";
 
 export const SYNC_VIEW = "tgsync-activity";
 
@@ -26,7 +26,8 @@ export class SyncView extends ItemView {
     el.empty();
     el.addClass("tgsync-pane");
     el.createEl("h4", { text: now ? `${now.verb} ${now.done} / ${now.total} files` : STATUS_TEXT[p.state] });
-    el.createDiv({ text: statusDetail(p), cls: "tgsync-status" }); // the settings' status line, word for word
+    const more = statusMore(p); // the rest of the settings' status line
+    if (more) el.createDiv({ text: more, cls: "tgsync-status" });
     if (now) {
       el.createEl("progress", { attr: { max: String(now.total), value: String(now.done) } });
       el.createDiv({ text: now.path, cls: "tgsync-now" });

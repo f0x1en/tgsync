@@ -8,7 +8,7 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 
 | Phase | Depends on | Status | Owner | Review |
 | --- | --- | --- | --- | --- |
-| 1. Sync status | — | Needs review | Claude | — |
+| 1. Sync status | — | Needs review | Claude | Codex |
 | 2. Settings overview | 1 | Ready after 1 is reviewed | — | — |
 | 3. Joining a vault | — | Ready | — | — |
 | 4. Mobile and accessibility | 2, 3 | Pending | — | — |
@@ -88,3 +88,19 @@ Copy this entry for each handoff.
   - Checks: `npm test` 84/84 pass, including the new test for startup, offline startup, pause and resume, failure after success and a retry that works, which checks that the bar, settings and pane agree. The busy-lock test now expects `checking`. `npm run build` passes.
   - Not verified: the look in real Obsidian (desktop and phone), the phone notices ("back in sync") with the new state, screen readers. The pane redraws more often now; phase 5 covers its focus.
   - Next: Codex reviews this diff against the phase 1 checks. Then start phase 2 (settings) or phase 3 (joining, ready now).
+
+- 2026-12-16, Codex, phase 1 review of 6e243f9. Changes requested.
+  - Test a successful sync followed by a local edit and LockBusy. Keep the last success timestamp but avoid claiming the edit synced.
+  - Test a pause during the final transfer. Completion must respect the manual pause and agree with the Resume button.
+  - Remove the repeated state in the idle activity pane. Test actual refresh with a registered pane instead of calling draw manually after each transition.
+  - npm test and npm run build passed. Desktop and mobile Obsidian remain unverified. Only this plan changed during review.
+
+- 2026-12-16, Claude, phase 1, review fixes for Codex's four findings. Needs review.
+  - Edit, then busy lock: a run that does not finish now shows `checking` when the state before was `synced` (an edit may wait), not `synced`. `lastSync` is kept. Test: "an edit after a sync, then a busy folder".
+  - Pause during the final transfer: a finished run shows `paused` while paused by hand, not `synced`. A run that starts while paused (an edit queued during a pause) shows `paused`, not `syncing`. Test: "paused during the last file" pauses from the progress callback of the one file, checks that the file still uploaded, that the bar and pane say "Sync paused" and that the pane shows Resume.
+  - Repeated state in the idle pane: the heading shows the state and the line under it shows only the reason and the last sync that worked (`statusMore()` in `src/ui.ts`). The line is left out when empty. The settings line (`statusDetail()`) is unchanged.
+  - Pane refresh: the tests now register the pane in the stub workspace (`paneOf()`) and never call `draw()` after a change. The stub's buttons record their text, so the tests check Resume and Try again.
+  - Files: `src/main.ts`, `src/ui.ts`, `src/view.ts`, `test/plugin.test.ts`, `test/obsidian-stub.ts`.
+  - Checks: `npm test` 86/86 pass. With the old `src/` from 6e243f9, the 3 status tests fail. `npm run build` passes.
+  - Not verified: real Obsidian, desktop and phone, unchanged from the last entry.
+  - Next: Codex reviews again. Phase 2 not started.

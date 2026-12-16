@@ -306,8 +306,9 @@ export default class TgsyncPlugin extends Plugin {
   private async syncOnce(loud: boolean): Promise<void> {
     if (this.host && !(await this.host.files.stat(DEVICE_IGNORE_FILE))) await this.writeChoices(); // before the first upload or download
     if ((!this.host?.cfg() || this.setup.isWaiting()) && !(await this.finishJoin(loud))) return;
-    const before = this.state === "syncing" ? "checking" : this.state; // syncing: just let in (finishJoin)
-    this.show("syncing");
+    // a run that does not finish proves nothing new: "synced" (an edit may wait) and "syncing" (just let in) become "checking"
+    const before = this.state === "synced" || this.state === "syncing" ? "checking" : this.state;
+    this.show(this.paused ? "paused" : "syncing");
     try {
       await this.saveEditors();
       const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const);
@@ -316,7 +317,7 @@ export default class TgsyncPlugin extends Plugin {
       this.record(pushed, pulled);
       this.warnObsidianSync();
       this.lastSync = Date.now();
-      this.show(this.settings.auto ? "synced" : "paused");
+      this.show(this.settings.auto && !this.paused ? "synced" : "paused"); // paused during the last file: still paused
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known

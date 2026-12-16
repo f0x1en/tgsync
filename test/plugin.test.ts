@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
-import { SyncView } from "../src/view.ts";
+import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
@@ -53,6 +53,18 @@ async function both(fn: (a: any, b: any) => Promise<void>) {
   const a = await start(A, { account: "alice", skip: [] }), b = await start(B, { account: "bob", skip: [] });
   try { await fn(a, b); } finally { await a.onunload(); await b.onunload(); }
 }
+
+/** A Sync activity pane open in `p`'s workspace: the plugin redraws it by itself. */
+function paneOf(p: any): SyncView {
+  const pane = new SyncView({}, p);
+  const leaves = p.app.workspace.getLeavesOfType;
+  p.app.workspace.getLeavesOfType = (t: string) => (t === SYNC_VIEW ? [{ view: pane }] : leaves(t));
+  pane.draw(); // as when it opens
+  return pane;
+}
+/** The pane's heading and status line (if any). */
+const paneText = (pane: SyncView) => pane.contentEl.kids.filter((k: any, i: number) => i === 0 || k.classes.includes("tgsync-status")).map((k: any) => k.text);
+const buttons = (pane: SyncView) => pane.contentEl.kids.flatMap((k: any) => k.kids).filter((k: any) => k.classes.includes("button")).map((k: any) => k.text);
 
 /** `admin` asks about requests now (not in 10 minutes). -> the requests it showed. */
 async function requests(admin: any): Promise<any[]> {
@@ -225,24 +237,25 @@ test("another program holding the folder: skipped quietly, no error", async () =
 
 test("the status bar, settings and Sync activity pane agree, and show Synced only after a sync works", async () => {
   await both(async (_a, b) => {
-    const pane = new SyncView({}, b);
+    const pane = paneOf(b);
     const line = () => b.tab.getSettingDefinitions()[0].items[0].name;
-    const surfaces = () => { pane.draw(); return [b.bars[0].text, line(), pane.contentEl.kids[0].text, pane.contentEl.kids[1].text]; };
-    assert.deepEqual(surfaces(), ["↻ Checking…", "↻ Checking…", "↻ Checking…", "↻ Checking…"], "startup: not known yet");
+    const surfaces = () => [b.bars[0].text, line(), ...paneText(pane)]; // the pane redraws by itself: no draw() here
+    assert.deepEqual(surfaces(), ["↻ Checking…", "↻ Checking…", "↻ Checking…"], "startup: not known yet");
 
     const use = b.host.use;
     b.host.use = async () => { throw new OfflineError("can't reach Telegram"); };
     await b.sync(false);
     assert.equal(b.state, "offline", "offline startup");
-    assert.deepEqual(surfaces(), ["Offline", "Offline: can't reach Telegram", "Offline", "Offline: can't reach Telegram"]);
+    assert.deepEqual(surfaces(), ["Offline", "Offline: can't reach Telegram", "Offline", "can't reach Telegram"]);
 
     b.host.use = use;
     await b.sync(false);
     assert.equal(b.state, "synced", b.lastError);
-    assert.deepEqual(surfaces(), ["✓ Synced", "✓ Synced · last synced just now", "✓ Synced", "✓ Synced · last synced just now"]);
+    assert.deepEqual(surfaces(), ["✓ Synced", "✓ Synced · last synced just now", "✓ Synced", "last synced just now"], "the pane says each thing once");
 
     b.pause();
-    assert.deepEqual(surfaces().slice(0, 3), ["Sync paused", "Sync paused · last synced just now", "Sync paused"]);
+    assert.deepEqual(surfaces(), ["Sync paused", "Sync paused · last synced just now", "Sync paused", "last synced just now"]);
+    assert.ok(buttons(pane).includes("Resume"));
     b.resume();
     assert.equal(b.state, "checking", "resuming alone proves nothing");
     await b.running;
@@ -250,12 +263,49 @@ test("the status bar, settings and Sync activity pane agree, and show Synced onl
 
     b.host.use = async () => { throw new Error("boom"); };
     await b.sync(false);
-    assert.deepEqual(surfaces(), ["⚠ Sync problem", "⚠ Sync problem: boom · last synced just now", "⚠ Sync problem", "⚠ Sync problem: boom · last synced just now"], "failure after success keeps the last success");
+    assert.deepEqual(surfaces(), ["⚠ Sync problem", "⚠ Sync problem: boom · last synced just now", "⚠ Sync problem", "boom · last synced just now"], "failure after success keeps the last success");
+    assert.ok(buttons(pane).includes("Try again"));
 
     b.host.use = use;
     await b.sync(false);
     assert.equal(b.state, "synced", "a retry that works");
     assert.equal(b.bars[0].text, "✓ Synced");
+  });
+});
+
+test("an edit after a sync, then a busy folder: not shown as synced; the last success stays", async () => {
+  await both(async (_a, b) => {
+    const pane = paneOf(b);
+    await b.sync(false);
+    assert.equal(b.state, "synced", b.lastError);
+    const last = b.lastSync;
+    writeFileSync(join(B, "edited.md"), "not uploaded yet\n");
+    writeFileSync(join(B, ".tgsync", "lock"), String(process.pid)); // held by "someone" alive
+    try { await b.sync(false); } finally { unlinkSync(join(B, ".tgsync", "lock")); }
+    assert.equal(b.state, "checking", "the edit is not claimed as synced");
+    assert.equal(b.lastSync, last, "the last success is kept");
+    assert.deepEqual([b.bars[0].text, ...paneText(pane)], ["↻ Checking…", "↻ Checking…", "last synced just now"]);
+    await b.sync(false);
+    assert.equal(b.state, "synced");
+  });
+});
+
+test("paused during the last file: the sync finishes, but stays paused, with Resume", async () => {
+  await both(async (_a, b) => {
+    const pane = paneOf(b);
+    await b.sync(false);
+    writeFileSync(join(B, "last-file.md"), "one file to upload\n");
+    const progress = b.host.progress;
+    b.host.progress = (...args: any[]) => { b.pause(); progress(...args); }; // its one (so last) file is being sent
+    try { await b.sync(false); } finally { b.host.progress = progress; }
+    assert.ok(b.paused);
+    assert.ok(b.activity.some(([, t]: [number, string]) => t === "Uploaded last-file.md"), "the file being sent finished");
+    assert.equal(b.state, "paused", "not shown as synced while paused");
+    assert.deepEqual([b.bars[0].text, ...paneText(pane)], ["Sync paused", "Sync paused", "last synced just now"]);
+    assert.ok(buttons(pane).includes("Resume"));
+    b.resume();
+    await b.running;
+    assert.equal(b.state, "synced");
   });
 });
 
