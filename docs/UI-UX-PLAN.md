@@ -8,11 +8,11 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 
 | Phase | Depends on | Status | Owner | Review |
 | --- | --- | --- | --- | --- |
-| 1. Sync status | — | Needs review | Claude | Codex |
-| 2. Settings overview | 1 | Ready after 1 is reviewed | — | — |
+| 1. Sync status | — | Done | Claude | Codex approved |
+| 2. Settings overview | 1 | Ready | — | — |
 | 3. Joining a vault | — | Ready | — | — |
 | 4. Mobile and accessibility | 2, 3 | Pending | — | — |
-| 5. Activity pane | 1 | Ready after 1 is reviewed | — | — |
+| 5. Activity pane | 1 | Ready | — | — |
 | 6. Recovery | 2 | Pending | — | — |
 
 Prefer numerical order. Keep each change independently reviewable. Update the row and append a handoff after each session. Use In progress, Needs review, Blocked or Done. Record missing verification explicitly.
@@ -104,3 +104,5 @@ Copy this entry for each handoff.
   - Checks: `npm test` 86/86 pass. With the old `src/` from 6e243f9, the 3 status tests fail. `npm run build` passes.
   - Not verified: real Obsidian, desktop and phone, unchanged from the last entry.
   - Next: Codex reviews again. Phase 2 not started.
+
+- 2026-12-16, Codex, phase 1 second review at e163825. Approved. All four prior findings are resolved. Verified busy lock after an edit, pause during the final transfer, single status text and automatic pane refresh through the regression suite. npm test, npm run build and git diff --check passed. Real Obsidian desktop and mobile checks remain outstanding. Only this plan changed during review. Phase 2 is ready.
