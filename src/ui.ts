@@ -376,7 +376,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** What decides which rows show; drawn: as of the last update(). */
   private shape(): string {
     const p = this.plugin, s = p.setup;
-    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", failed(p), s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
+    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", failed(p), p.paused, p.readOnly, s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
   }
   private drawn = "";
 
@@ -553,10 +553,19 @@ export class TgsyncSettingTab extends PluginSettingTab {
     ];
   }
 
-  /** Rarely needed: another Telegram account, your own API key, a proxy. A page of its own. */
+  /** Rarely needed: how often to look (set up), another Telegram account, your own API key, a proxy. A page of its own. */
   private advanced(): SettingDefinitionItem {
     const p = this.plugin, s = p.setup, set = !!p.host?.cfg();
     const items: SettingDefinition[] = [];
+    if (set) {
+      const f = p.pace().now();
+      items.push({ name: "Also look for changes every", control: { type: "slider", key: "every", min: 5, max: 120, step: 5 },
+        desc: "In seconds. Others' changes usually arrive within seconds by themselves; this catches anything missed. " + (f > 1
+          ? `Telegram asked tgsync to slow down, so for now it is every ${Math.round(p.settings.every * f)} seconds; ` +
+            "it goes back by itself once Telegram is calm."
+          : "If Telegram asks tgsync to slow down, it waits longer by itself, then goes back to this."),
+        aliases: ["interval", "how often", "poll"] });
+    }
     if (!set) {
       items.push(row("Account", "To use a second Telegram account on this device, give it a name (for example b). Set it before you log in.",
         (r) => r.addText((t) => {
@@ -571,8 +580,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }
     return {
       type: "page", name: "Advanced",
-      desc: set ? "A proxy for Telegram." : `Another Telegram account, your own API key${Platform.isMobile ? "" : ", a proxy"}.`,
-      visible: items.length > 0, // phones, once set up: nothing here (they use a VPN app instead of a proxy)
+      desc: set ? `How often to look for changes${Platform.isMobile ? "" : ", a proxy for Telegram"}.` : `Another Telegram account, your own API key${Platform.isMobile ? "" : ", a proxy"}.`,
+      visible: items.length > 0,
       items: [{ type: "group", items }],
     };
   }
@@ -588,18 +597,20 @@ export class TgsyncSettingTab extends PluginSettingTab {
     else if (this.statusEl?.isConnected) this.statusEl.setText(this.statusLine());
   }
 
-  /** Set up: status first, then the sync options, members, and stopping last. */
+  /** Set up: status and its action first; then what syncs, members, history, account and backup; rare options in
+   *  Advanced; stopping last. */
   private synced(): SettingDefinitionItem[] {
     const p = this.plugin, s = p.setup;
-    const f = p.pace().now();
     return [{
       type: "group", items: [
-        row(this.statusLine(), `Telegram account '${s.profile()}'.` + (s.loggedIn() ? "" : " Logged out on this device: log in again to sync."), (r) => {
+        row(this.statusLine(), !s.loggedIn() ? "Logged out on this device: log in again to sync."
+          : p.readOnly ? "You are a viewer here: you get the others' changes, yours stay on this device." : "", (r) => {
           this.statusEl = r.nameEl;
           r.setName(this.statusLine());
           if (s.loggedIn()) {
-            r.addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })))
-              .addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
+            if (p.paused) r.addButton((b) => b.setButtonText("Resume").onClick(() => { p.resume(); this.update(); })); // as in the pane: no extra sync
+            else r.addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
+            r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
                 showText(this.app, "Invite", "Copy this link and send it to one person, or open it on another device (or scan the code " +
                   "with its camera). When they use it, you are asked to let them in.", await s.inviteLink(), true);
               })));
@@ -609,11 +620,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
               this.update();
             })));
           }
-        }, ["status", "sync now", "copy invite", "invite", "invite link", "qr", "add device", "share"]),
-        row("Put things back", "Undo someone's changes, go back to an earlier point, or bring back a deleted file.", (r) => r
-          .addButton((b) => b.setButtonText("Put things back").onClick(() => new PutBackModal(this.app, p).open()))
-          .addButton((b) => b.setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open())),
-        ["put things back", "undo changes", "deleted files", "restore", "vault history", "versions", "sync log", "trash"]),
+        }, ["status", "sync now", "resume", "try again", "log in", "copy invite", "invite", "invite link", "qr", "add device", "share"]),
       ],
     }, {
       // after "Not now" a request waits here, at the top, until let in or refused
@@ -625,12 +632,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }, {
       type: "group", heading: "Sync", items: [
         { name: "Sync automatically", control: { type: "toggle", key: "auto" },
-          desc: "Uploads your changes a few seconds after you stop typing. Downloads others' changes regularly and when you come back to Obsidian." },
-        { name: "Also look for changes every", control: { type: "slider", key: "every", min: 5, max: 120, step: 5 },
-          desc: "In seconds. Others' changes usually arrive within seconds by themselves; this catches anything missed. " + (f > 1
-            ? `Telegram asked tgsync to slow down, so for now it is every ${Math.round(p.settings.every * f)} seconds; ` +
-              "it goes back by itself once Telegram is calm."
-            : "If Telegram asks tgsync to slow down, it waits longer by itself, then goes back to this.") },
+          desc: "Uploads your changes a few seconds after you stop typing. Downloads others' changes regularly and when you come back to Obsidian. " +
+            "How often it looks: Advanced, below." },
       ],
     }, {
       type: "group", heading: "What syncs on this device", items: [
@@ -644,7 +647,15 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
-      type: "group", heading: "Key backup", items: [
+      type: "group", heading: "History & recovery", items: [
+        row("Put things back", "Undo someone's changes, go back to an earlier point, or bring back a deleted file.", (r) => r
+          .addButton((b) => b.setButtonText("Put things back").onClick(() => new PutBackModal(this.app, p).open()))
+          .addButton((b) => b.setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open())),
+        ["put things back", "undo changes", "deleted files", "restore", "vault history", "versions", "sync log", "trash"]),
+      ],
+    }, {
+      type: "group", heading: "Account & backup", items: [
+        { name: "Telegram account", desc: `'${s.profile()}', ${s.loggedIn() ? "logged in" : "logged out"} on this device.`, aliases: ["telegram", "account", "profile"] },
         row("Back up this device's keys", "If this device is lost, the backup lets a new one take its place, with your rights in this vault " +
           "(Settings → tgsync → I have a key backup). It is locked with a password you choose: keep both, for example in a password manager.", (r) => r
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
@@ -670,13 +681,14 @@ export class TgsyncSettingTab extends PluginSettingTab {
   }
 
   /** Members load from Telegram when their rows are first drawn, then the tab is drawn again. */
-  private loadTeam(): void {
+  private async loadTeam(): Promise<void> {
     if (this.loading) return;
     this.loading = true;
     const p = this.plugin;
-    p.setup.members().then((t) => {
+    await p.setup.members().then((t) => {
       this.team = t;
       p.pending = t.waiting.filter((r) => !p.settings.refused.includes(r.recipient)); // fresher than the last sync's look
+      p.readOnly = t.readOnly; // so is our role: the status row and bar say viewer at once
       p.show(p.state);
     }, (e) => { this.team = (e as Error).message; })
       .finally(() => { this.loading = false; this.update(); });
@@ -692,11 +704,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, t = this.team;
     if (t === null) {
       return [{ name: "Loading members…", searchable: false, render: (r) => {
-        window.setTimeout(() => { if (r.settingEl.isConnected) this.loadTeam(); }, 0); // on screen only, not while closed
+        window.setTimeout(() => { if (r.settingEl.isConnected) void this.loadTeam(); }, 0); // on screen only, not while closed
       } }];
     }
     if (typeof t === "string") return [{ name: "Could not load members", desc: t, searchable: false }];
-    const { admin, members, readOnly } = t;
+    const { admin, members } = t;
     const me: Role = members.find((m) => m.you)?.role ?? "editor";
     const act = (r: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
       r.addButton((b) => {
@@ -743,7 +755,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
         }
       }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]));
     if (members.length === 1) out.push(note("Only you so far. To add your phone, another computer or a person: Invite (at the top) and send it."));
-    if (readOnly) out.push(note("You are a viewer here: you get the others' changes, yours stay on this device."));
     if (!admin) out.push(note("Only owners and admins can let people in."));
     else if (me !== "owner") out.push(note("Only owners can make owners and admins."));
     return out;

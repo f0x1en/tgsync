@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Setting, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { w } from "../host/src/core.ts";
@@ -18,7 +18,7 @@ import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
-import { DEFAULT_SKIP, deviceIgnore } from "../src/choices.ts";
+import { CHOICES, DEFAULT_SKIP, deviceIgnore } from "../src/choices.ts";
 import { makeIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
@@ -86,6 +86,7 @@ test("alice starts a vault in Obsidian; bob asks to join, is let in with one cli
     assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "waiting, with the code alice sees beside his name");
     await b.sync(false);
     assert.equal(b.state, "waiting");
+    assert.deepEqual(b.tab.getSettingDefinitions().map((g: any) => g.heading), ["Waiting to be let in"], "settings: only the wait, with Cancel");
     assert.deepEqual(await b.setup.waiting(), w);
 
     const asked = await requests(a);
@@ -306,6 +307,99 @@ test("paused during the last file: the sync finishes, but stays paused, with Res
     b.resume();
     await b.running;
     assert.equal(b.state, "synced");
+  });
+});
+
+test("settings: status and its action first, then grouped; every setting kept and findable", async () => {
+  await both(async (_a, b) => {
+    await b.sync(false);
+    const defs = () => b.tab.getSettingDefinitions();
+    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Sync", "What syncs on this device",
+      "Members", "History & recovery", "Account & backup", "Advanced", "Stop syncing"]);
+    const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
+    const names = all(defs()).map((d: any) => d.name).filter(Boolean);
+    for (const n of ["Sync automatically", "Also look for changes every", "Folders not to sync", "Put things back", "Telegram account",
+      "Back up this device's keys", "Proxy", "Stop syncing this vault on this device"]) assert.ok(names.includes(n), `${n} is still there`);
+    const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
+    assert.deepEqual(keys, ["auto", "every", "proxy", ...Object.keys(CHOICES).map((k) => `sync:${k}`)].sort(), "the same settings as before");
+    const advanced = defs().find((g: any) => g.name === "Advanced");
+    assert.ok(all(advanced.items).some((d: any) => d.control?.key === "every"), "the look interval is tucked into Advanced");
+    await b.tab.setControlValue("every", 60);
+    assert.equal(b.tab.getControlValue("every"), 60, "and keeps its value");
+    assert.equal(b.tab.getControlValue("auto"), true);
+
+    const top = () => { // the status row, drawn: [name, desc, buttons]
+      const d = defs()[0].items[0], s = new Setting();
+      d.render(s);
+      return [s.nameEl.text, d.desc, s.controlEl.kids.map((k: any) => k.text)];
+    };
+    assert.deepEqual(top(), ["✓ Synced · last synced just now", "", ["Sync now", "Invite…"]], "status, last success, Sync now and Invite");
+    b.pause();
+    assert.deepEqual(top()[2], ["Resume", "Invite…"], "paused: Resume");
+    b.resume();
+    await b.running;
+    const use = b.host.use;
+    b.host.use = async () => { throw new Error("boom"); };
+    await b.sync(false);
+    b.host.use = use;
+    assert.deepEqual(top().slice(0, 1).concat([top()[2]]), ["⚠ Sync problem: boom · last synced just now", ["Try again", "Invite…"]], "a problem: Try again");
+    b.readOnly = true;
+    assert.match(top()[1], /viewer/, "a viewer is told first");
+    b.readOnly = false;
+    const loggedIn = b.setup.loggedIn;
+    b.setup.loggedIn = () => false;
+    try {
+      assert.deepEqual([top()[1], top()[2]], ["Logged out on this device: log in again to sync.", ["Log in"]], "logged out: Log in, no Invite");
+      assert.equal(defs().find((g: any) => g.heading === "Members").visible, false, "members need a login");
+      assert.match(all(defs()).find((d: any) => d.name === "Telegram account").desc, /logged out/);
+    } finally { b.setup.loggedIn = loggedIn; }
+  });
+});
+
+test("settings: Resume resumes, as in the pane: one sync with automatic sync on, none with it off", async () => {
+  await both(async (_a, b) => {
+    await b.sync(false);
+    let passes = 0;
+    const once = b.syncOnce.bind(b);
+    b.syncOnce = (loud: boolean) => { passes++; return once(loud); };
+    const press = (text: string) => {
+      const s = new Setting();
+      b.tab.getSettingDefinitions()[0].items[0].render(s);
+      const button = s.controlEl.kids.find((k: any) => k.text === text);
+      assert.ok(button, `${text} is shown`);
+      (button as any).click();
+    };
+    for (const [auto, want] of [[true, 1], [false, 0]] as const) {
+      b.settings.auto = auto;
+      passes = 0;
+      b.pause();
+      press("Resume");
+      await b.running;
+      assert.ok(!b.paused, "resumed");
+      assert.equal(passes, want, `auto ${auto}: ${want} sync`);
+      assert.equal(b.state, auto ? "synced" : "paused", b.lastError);
+    }
+    b.settings.auto = true;
+  });
+});
+
+test("settings: a viewer is told at once, from the members list (before any sync, automatic sync off)", async () => {
+  await both(async (a, b) => {
+    const bob = (await a.setup.members()).members.find((m: any) => !m.you);
+    await a.setup.setRole(bob.id, "viewer");
+    try {
+      b.settings.auto = false;
+      assert.equal(b.readOnly, false, "no sync yet: not known");
+      const desc = () => b.tab.getSettingDefinitions()[0].items[0].desc;
+      await b.tab.loadTeam();
+      assert.ok(b.readOnly, "the members list says viewer");
+      assert.match(desc(), /viewer/);
+      await a.setup.setRole(bob.id, "editor");
+      b.tab.reloadTeam();
+      await b.tab.loadTeam();
+      assert.equal(b.readOnly, false, "an editor again");
+      assert.equal(desc(), "");
+    } finally { await a.setup.setRole(bob.id, "editor").catch(() => {}); b.settings.auto = true; } // editor again, if a check failed early
   });
 });
 

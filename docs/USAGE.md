@@ -59,9 +59,12 @@ changes notes; **Viewer** only reads (their changes stay on their device; everyo
 
 The code next to a name tells two Sams apart: ask your friend which code they see.
 
-Then just write. The status bar shows ✓ Synced; click it to sync now. Settings → tgsync has the
-status, **What syncs on this device**, **Put things back** (by person, by time, deleted files), the **Sync log**,
-members, and **Stop syncing** (files stay; then join or start another vault there). Right-click a
+Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then); click it to sync now.
+Settings → tgsync starts with the status, when it last synced, and the button that helps now (Sync now, Resume,
+Try again or Log in) beside **Invite…**. Below: **Sync** and **What syncs on this device**, members,
+**History & recovery** (**Put things back**: by person, by time, deleted files; the **Sync log**),
+**Account & backup**, **Advanced** (how often to look for changes, the proxy) and, last, **Stop syncing**
+(files stay; then join or start another vault there). Right-click a
 file → **Older versions (tgsync)**. Removing a member changes the key: they can't read anything new.
 
 **Two accounts on one computer** (say two vault windows): Settings → tgsync → Advanced →
@@ -73,7 +76,7 @@ reads each file whole while uploading it, so very big files need the memory.
 
 **Keys:** each device keeps its keys and Telegram login in that vault's Keychain (Obsidian's secret storage),
 never in the vault: each vault logs in once per device, and reinstalling Obsidian means joining again. Settings →
-tgsync → **Key backup** makes a backup locked with a password; with it, a new device takes the old one's place
+tgsync → **Account & backup** → **Make a backup…** makes a backup locked with a password; with it, a new device takes the old one's place
 (**I have a key backup**). On Linux without a keyring (Sway, i3, Hyprland) Obsidian shows *"Secrets are stored
 without encryption"*; tgsync still works, and keeps its keys if you add a keyring later.
 
