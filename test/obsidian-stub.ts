@@ -7,14 +7,14 @@ export class FileSystemAdapter { constructor(private base: string) {} getBasePat
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
 class El {
-  text = ""; classes: string[] = [];
+  text = ""; classes: string[] = []; kids: El[] = [];
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}
   addClass(c: string) { this.classes.push(c); }
   onClickEvent(_f: () => void) {}
-  empty() {}
-  createEl() { return new El(); }
-  createDiv() { return new El(); }
+  empty() { this.kids = []; }
+  createEl(_tag?: string, o?: { text?: string; cls?: string }) { const e = new El(); e.text = o?.text ?? ""; if (o?.cls) e.classes.push(o.cls); this.kids.push(e); return e; }
+  createDiv(o?: { text?: string; cls?: string }) { return this.createEl("div", o); }
 }
 export class Plugin {
   bars: El[] = []; commands: { id: string; callback: () => unknown }[] = [];
@@ -35,7 +35,7 @@ export class Plugin {
 export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
 export class Setting { constructor(_el: unknown) {} setName() { return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; } addButton() { return this; } }
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
-export class ButtonComponent { constructor(_el: unknown) {} setButtonText() { return this; } setCta() { return this; } setTooltip() { return this; } onClick() { return this; } }
+export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } onClick() { return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
 export type WorkspaceLeaf = any;
 export type App = any;
