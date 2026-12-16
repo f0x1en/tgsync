@@ -356,6 +356,53 @@ test("settings: status and its action first, then grouped; every setting kept an
   });
 });
 
+test("settings: Resume resumes, as in the pane: one sync with automatic sync on, none with it off", async () => {
+  await both(async (_a, b) => {
+    await b.sync(false);
+    let passes = 0;
+    const once = b.syncOnce.bind(b);
+    b.syncOnce = (loud: boolean) => { passes++; return once(loud); };
+    const press = (text: string) => {
+      const s = new Setting();
+      b.tab.getSettingDefinitions()[0].items[0].render(s);
+      const button = s.controlEl.kids.find((k: any) => k.text === text);
+      assert.ok(button, `${text} is shown`);
+      (button as any).click();
+    };
+    for (const [auto, want] of [[true, 1], [false, 0]] as const) {
+      b.settings.auto = auto;
+      passes = 0;
+      b.pause();
+      press("Resume");
+      await b.running;
+      assert.ok(!b.paused, "resumed");
+      assert.equal(passes, want, `auto ${auto}: ${want} sync`);
+      assert.equal(b.state, auto ? "synced" : "paused", b.lastError);
+    }
+    b.settings.auto = true;
+  });
+});
+
+test("settings: a viewer is told at once, from the members list (before any sync, automatic sync off)", async () => {
+  await both(async (a, b) => {
+    const bob = (await a.setup.members()).members.find((m: any) => !m.you);
+    await a.setup.setRole(bob.id, "viewer");
+    try {
+      b.settings.auto = false;
+      assert.equal(b.readOnly, false, "no sync yet: not known");
+      const desc = () => b.tab.getSettingDefinitions()[0].items[0].desc;
+      await b.tab.loadTeam();
+      assert.ok(b.readOnly, "the members list says viewer");
+      assert.match(desc(), /viewer/);
+      await a.setup.setRole(bob.id, "editor");
+      b.tab.reloadTeam();
+      await b.tab.loadTeam();
+      assert.equal(b.readOnly, false, "an editor again");
+      assert.equal(desc(), "");
+    } finally { await a.setup.setRole(bob.id, "editor").catch(() => {}); b.settings.auto = true; } // editor again, if a check failed early
+  });
+});
+
 test("not a vault, and sync switched off", async () => {
   const plain = mkdtempSync(join(tmpdir(), "tgsync-plain-"));
   const p = await start(plain);

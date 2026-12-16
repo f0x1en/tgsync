@@ -608,8 +608,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
           this.statusEl = r.nameEl;
           r.setName(this.statusLine());
           if (s.loggedIn()) {
-            r.addButton((b) => b.setButtonText(p.paused ? "Resume" : failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })))
-              .addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
+            if (p.paused) r.addButton((b) => b.setButtonText("Resume").onClick(() => { p.resume(); this.update(); })); // as in the pane: no extra sync
+            else r.addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
+            r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
                 showText(this.app, "Invite", "Copy this link and send it to one person, or open it on another device (or scan the code " +
                   "with its camera). When they use it, you are asked to let them in.", await s.inviteLink(), true);
               })));
@@ -680,13 +681,14 @@ export class TgsyncSettingTab extends PluginSettingTab {
   }
 
   /** Members load from Telegram when their rows are first drawn, then the tab is drawn again. */
-  private loadTeam(): void {
+  private async loadTeam(): Promise<void> {
     if (this.loading) return;
     this.loading = true;
     const p = this.plugin;
-    p.setup.members().then((t) => {
+    await p.setup.members().then((t) => {
       this.team = t;
       p.pending = t.waiting.filter((r) => !p.settings.refused.includes(r.recipient)); // fresher than the last sync's look
+      p.readOnly = t.readOnly; // so is our role: the status row and bar say viewer at once
       p.show(p.state);
     }, (e) => { this.team = (e as Error).message; })
       .finally(() => { this.loading = false; this.update(); });
@@ -702,7 +704,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, t = this.team;
     if (t === null) {
       return [{ name: "Loading members…", searchable: false, render: (r) => {
-        window.setTimeout(() => { if (r.settingEl.isConnected) this.loadTeam(); }, 0); // on screen only, not while closed
+        window.setTimeout(() => { if (r.settingEl.isConnected) void this.loadTeam(); }, 0); // on screen only, not while closed
       } }];
     }
     if (typeof t === "string") return [{ name: "Could not load members", desc: t, searchable: false }];

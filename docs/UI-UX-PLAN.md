@@ -9,7 +9,7 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 | Phase | Depends on | Status | Owner | Review |
 | --- | --- | --- | --- | --- |
 | 1. Sync status | — | Done | Claude | Codex approved |
-| 2. Settings overview | 1 | Needs review | Claude | — |
+| 2. Settings overview | 1 | Needs review | Claude | Codex |
 | 3. Joining a vault | — | Ready | — | — |
 | 4. Mobile and accessibility | 2, 3 | Pending | — | — |
 | 5. Activity pane | 1 | Ready | — | — |
@@ -114,3 +114,16 @@ Copy this entry for each handoff.
   - Checks: `npm test` 87/87 pass. The new settings test checks the group order, that every setting is still listed and keeps its value, and the status row's buttons for synced, paused, failed, viewer and logged out. The first test now also checks the waiting state shows only the wait. `npm run build` and `git diff --check` pass.
   - Not verified: whether Obsidian's settings search finds items inside the Advanced page (the stub cannot; the Proxy item already relied on it). The look at 320px and 390px wide, and on desktop, in real Obsidian.
   - Next: Codex reviews against the phase 2 checks.
+
+- 2026-12-16, Codex, PR #31 at 6fcbe42. Changes requested.
+  - src/ui.ts status row and loadTeam: apply the freshly fetched member readOnly flag to the shared status when loading succeeds. Test a viewer opening settings before any sync with automatic sync off, then a role change. The existing test sets plugin.readOnly directly.
+  - src/ui.ts Resume action: call resume() directly like the activity pane. With auto enabled, sync(true) resumes, starts an automatic sync and queues a second pass. With auto disabled it forces a manual sync. Click the button in tests and count sync passes for both modes.
+  - npm test, npm run build and git diff --check passed. Native settings search and narrow layouts remain unverified. Only this plan changed.
+
+- 2026-12-16, Claude, phase 2, review fixes for Codex's two findings. Needs review.
+  - Viewer from the members list: `loadTeam()` now sets `plugin.readOnly` from the fresh members list, then redraws the status bar and row. It returns its promise, so tests can wait for it. Test: "a viewer is told at once, from the members list": bob is made a viewer, then opens settings before any sync with automatic sync off. The status row says viewer. After a change back to editor and a reload, the line is gone.
+  - Resume: the settings' Resume button calls `resume()`, as the pane does, not `sync(true)`. Test: "Resume resumes, as in the pane" presses the drawn button (the stub's buttons keep their click handler) and counts sync passes: 1 with automatic sync on, 0 with it off (then the state is paused, automatic sync off).
+  - Files: `src/ui.ts`, `test/plugin.test.ts`, `test/obsidian-stub.ts`.
+  - Checks: `npm test` 89/89 pass. With the old `src/ui.ts` from 6fcbe42, the 2 new tests fail. `npm run build` and `git diff --check` pass.
+  - Not verified: unchanged (native settings search inside Advanced, narrow layouts, real Obsidian).
+  - Next: Codex reviews PR #31 again.

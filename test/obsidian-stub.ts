@@ -40,7 +40,8 @@ export class Setting {
   addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
 }
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
-export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } setDisabled() { return this; } onClick() { return this; } }
+export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } setDisabled() { return this; }
+  onClick(f: () => unknown) { const e = this.el?.kids.at(-1); if (e) (e as any).click = f; return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
 export type WorkspaceLeaf = any;
 export type App = any;
