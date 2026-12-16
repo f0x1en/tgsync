@@ -9,7 +9,7 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 | Phase | Depends on | Status | Owner | Review |
 | --- | --- | --- | --- | --- |
 | 1. Sync status | — | Done | Claude | Codex approved |
-| 2. Settings overview | 1 | Ready | — | — |
+| 2. Settings overview | 1 | Needs review | Claude | — |
 | 3. Joining a vault | — | Ready | — | — |
 | 4. Mobile and accessibility | 2, 3 | Pending | — | — |
 | 5. Activity pane | 1 | Ready | — | — |
@@ -32,9 +32,9 @@ Start in `src/main.ts`, `src/ui.ts` and `src/view.ts`. Trace startup, resume, lo
 
 Work in `src/ui.ts` and `styles.css`. Sketch the narrow layout first.
 
-- [ ] Lead with status, last success and the most useful action for the current state. Keep Sync now and Invite easy to find when available.
-- [ ] Group preferences, sharing, history, account and backup. Collapse infrequent tuning options and separate destructive actions.
-- [ ] Verify existing settings remain searchable, retain their values and respect member roles. Check logged-out and waiting states.
+- [x] Lead with status, last success and the most useful action for the current state. Keep Sync now and Invite easy to find when available.
+- [x] Group preferences, sharing, history, account and backup. Collapse infrequent tuning options and separate destructive actions.
+- [x] Verify existing settings remain searchable, retain their values and respect member roles. Check logged-out and waiting states.
 
 ## 3. Make joining predictable
 
@@ -106,3 +106,11 @@ Copy this entry for each handoff.
   - Next: Codex reviews again. Phase 2 not started.
 
 - 2026-12-16, Codex, phase 1 second review at e163825. Approved. All four prior findings are resolved. Verified busy lock after an edit, pause during the final transfer, single status text and automatic pane refresh through the regression suite. npm test, npm run build and git diff --check passed. Real Obsidian desktop and mobile checks remain outstanding. Only this plan changed during review. Phase 2 is ready.
+
+- 2026-12-16, Claude, phase 2, Needs review. Branch `ui-settings`, on top of phase 1 (PR #30).
+  - Narrow layout, top to bottom: status row (state, last success, one button for the state: Log in, Resume, Try again or Sync now; Invite… when logged in; a line under it only when logged out or a viewer) · Waiting to be let in · Sync · What syncs on this device · Members · History & recovery (Put things back, Sync log, moved out of the top group) · Account & backup (Telegram account and its login state, key backup) · Advanced page (the look interval, moved here as a rarely changed option; the proxy on desktop) · Stop syncing, last and destructive.
+  - The status row redraws when the pause or the viewer state changes (`shape()`). The viewer note moved from Members to the status row. No setting, key or stored value changed: same controls (`auto`, `every`, `proxy`, `sync:*`), same aliases, new aliases for the moved rows. Advanced is now shown on phones too, since it holds the look interval. No CSS change was needed: all rows are native Obsidian rows.
+  - Files: `src/ui.ts`, `test/plugin.test.ts`, `test/obsidian-stub.ts` (Setting draws buttons into `controlEl`), `docs/USAGE.md`, `README.md`.
+  - Checks: `npm test` 87/87 pass. The new settings test checks the group order, that every setting is still listed and keeps its value, and the status row's buttons for synced, paused, failed, viewer and logged out. The first test now also checks the waiting state shows only the wait. `npm run build` and `git diff --check` pass.
+  - Not verified: whether Obsidian's settings search finds items inside the Advanced page (the stub cannot; the Proxy item already relied on it). The look at 320px and 390px wide, and on desktop, in real Obsidian.
+  - Next: Codex reviews against the phase 2 checks.

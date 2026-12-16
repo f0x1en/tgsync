@@ -101,7 +101,7 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
   (in the browser: that browser's local storage). Obsidian encrypts the Keychain with the system's
   keychain on Windows, macOS and Linux with a keyring (GNOME, KDE). On Linux without one (Sway, i3,
   Hyprland) Obsidian keeps it as plain text; if a keyring is added later, Obsidian wipes the old
-  Keychain and tgsync puts its keys back by itself. Back them up (Settings → tgsync → Key backup):
+  Keychain and tgsync puts its keys back by itself. Back them up (Settings → tgsync → Account & backup):
   losing them means losing access.
 * Not synced: symlinks, files matching `.tgsyncignore`. Empty folders are synced. A renamed,
   moved or copied file uploads no content again (the group already has it).

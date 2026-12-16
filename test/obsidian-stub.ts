@@ -33,9 +33,14 @@ export class Plugin {
   async saveData(d: unknown) { this.data = d; }
 }
 export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
-export class Setting { constructor(_el: unknown) {} setName() { return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; } addButton() { return this; } }
+export class Setting {
+  nameEl = new El(); controlEl = new El();
+  constructor(_el?: unknown) {}
+  setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; }
+  addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
+}
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
-export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } onClick() { return this; } }
+export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } setDisabled() { return this; } onClick() { return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
 export type WorkspaceLeaf = any;
 export type App = any;
