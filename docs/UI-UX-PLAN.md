@@ -9,7 +9,7 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 | Phase | Depends on | Status | Owner | Review |
 | --- | --- | --- | --- | --- |
 | 1. Sync status | — | Done | Claude | Codex approved |
-| 2. Settings overview | 1 | Needs review | Claude | Codex |
+| 2. Settings overview | 1 | Done | Claude | Codex approved |
 | 3. Joining a vault | — | Ready | — | — |
 | 4. Mobile and accessibility | 2, 3 | Pending | — | — |
 | 5. Activity pane | 1 | Ready | — | — |
@@ -127,3 +127,5 @@ Copy this entry for each handoff.
   - Checks: `npm test` 89/89 pass. With the old `src/ui.ts` from 6fcbe42, the 2 new tests fail. `npm run build` and `git diff --check` pass.
   - Not verified: unchanged (native settings search inside Advanced, narrow layouts, real Obsidian).
   - Next: Codex reviews PR #31 again.
+
+- 2026-12-16, Codex, PR #31 second review at 7c4421c. Approved locally. Both findings resolved. Regression tests cover viewer to editor before sync and Resume clicks with automatic sync on and off. Local tests, build and diff checks passed. Native settings search and narrow layouts still need manual verification. Phase 3 is ready.
