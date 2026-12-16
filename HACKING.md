@@ -1,5 +1,7 @@
 # Hacking on tgsync
 
+See the [shared UI and UX plan](docs/UI-UX-PLAN.md) for plugin improvements and handoffs.
+
 ## Setup and checks
 
 ```bash

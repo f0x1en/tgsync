@@ -7,14 +7,14 @@ export class FileSystemAdapter { constructor(private base: string) {} getBasePat
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
 class El {
-  text = ""; classes: string[] = [];
+  text = ""; classes: string[] = []; kids: El[] = [];
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}
   addClass(c: string) { this.classes.push(c); }
   onClickEvent(_f: () => void) {}
-  empty() {}
-  createEl() { return new El(); }
-  createDiv() { return new El(); }
+  empty() { this.kids = []; }
+  createEl(_tag?: string, o?: { text?: string }) { const e = new El(); e.text = o?.text ?? ""; this.kids.push(e); return e; }
+  createDiv(o?: { text?: string }) { return this.createEl("div", o); }
 }
 export class Plugin {
   bars: El[] = []; commands: { id: string; callback: () => unknown }[] = [];

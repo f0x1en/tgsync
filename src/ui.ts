@@ -376,7 +376,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** What decides which rows show; drawn: as of the last update(). */
   private shape(): string {
     const p = this.plugin, s = p.setup;
-    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
+    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", failed(p), s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
   }
   private drawn = "";
 
@@ -577,14 +577,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
     };
   }
 
-  /** The status card's first line, e.g. "✓ In sync · last sync 2 min ago". */
+  /** The status card's first line, e.g. "✓ Synced · last synced 2 min ago". */
   private statusLine(): string {
-    const p = this.plugin;
-    const status: Record<string, string> = {
-      synced: "✓ In sync", syncing: "↻ Syncing…", paused: "Paused: automatic sync is off",
-      offline: `Offline: ${p.lastError}`, error: `⚠ Problem: ${p.lastError}`,
-    };
-    return `${status[p.state] ?? "✓ In sync"}${p.lastSync ? ` · last sync ${ago(p.lastSync)}` : ""}`;
+    return statusDetail(this.plugin);
   }
 
   /** Sync's state changed: the open settings page shows it at once (nothing else is redrawn). */
@@ -603,7 +598,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           this.statusEl = r.nameEl;
           r.setName(this.statusLine());
           if (s.loggedIn()) {
-            r.addButton((b) => b.setButtonText("Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })))
+            r.addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })))
               .addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
                 showText(this.app, "Invite", "Copy this link and send it to one person, or open it on another device (or scan the code " +
                   "with its camera). When they use it, you are asked to let them in.", await s.inviteLink(), true);
@@ -754,6 +749,22 @@ export class TgsyncSettingTab extends PluginSettingTab {
     return out;
   }
 }
+
+/** The sync state in a few words: the same in the status bar, the settings and the Sync activity pane. */
+export const STATUS_TEXT: Record<TgsyncPlugin["state"], string> = {
+  checking: "↻ Checking…", synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused",
+  "not set up": "tgsync: not set up", waiting: "tgsync: waiting to be let in", removed: "tgsync: you were removed", error: "⚠ Sync problem",
+};
+
+/** The state with its reason and, when known, the last sync that worked, e.g. "✓ Synced · last synced 2 min ago". */
+export function statusDetail(p: TgsyncPlugin): string {
+  const why = p.state === "offline" || p.state === "error" ? `: ${p.lastError}`
+    : p.state === "paused" && !p.paused && !p.settings.auto ? ": automatic sync is off" : "";
+  return STATUS_TEXT[p.state] + why + (p.lastSync ? ` · last synced ${ago(p.lastSync)}` : "");
+}
+
+/** The last sync failed (offline or a problem): the action offered is Try again. */
+export const failed = (p: TgsyncPlugin): boolean => p.state === "offline" || p.state === "error";
 
 /** "just now", "5 min ago", "2 h ago", or the date. */
 function ago(ms: number): string {

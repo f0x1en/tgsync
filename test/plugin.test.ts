@@ -9,12 +9,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
+import { SyncView } from "../src/view.ts";
 import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
 import { LockBusy } from "../host/src/platform.ts";
 import { nodePlatform } from "../host/src/node/platform.ts";
-import { FakeChannel } from "../host/src/transport.ts";
+import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
 import { DEFAULT_SKIP, deviceIgnore } from "../src/choices.ts";
@@ -214,11 +215,47 @@ test("another program holding the folder: skipped quietly, no error", async () =
     writeFileSync(join(B, ".tgsync", "lock"), String(process.pid)); // held by "someone" alive
     notices.length = 0;
     await b.sync(false);
-    assert.equal(b.state, "synced");
+    assert.equal(b.state, "checking", "nothing synced yet: not shown as synced");
     assert.deepEqual(notices, []);
     writeFileSync(join(B, ".tgsync", "lock"), "999999999"); // gone: taken over
     await b.sync(false);
     assert.ok(!existsSync(join(B, ".tgsync", "lock")), "lock released after the sync");
+  });
+});
+
+test("the status bar, settings and Sync activity pane agree, and show Synced only after a sync works", async () => {
+  await both(async (_a, b) => {
+    const pane = new SyncView({}, b);
+    const line = () => b.tab.getSettingDefinitions()[0].items[0].name;
+    const surfaces = () => { pane.draw(); return [b.bars[0].text, line(), pane.contentEl.kids[0].text, pane.contentEl.kids[1].text]; };
+    assert.deepEqual(surfaces(), ["↻ Checking…", "↻ Checking…", "↻ Checking…", "↻ Checking…"], "startup: not known yet");
+
+    const use = b.host.use;
+    b.host.use = async () => { throw new OfflineError("can't reach Telegram"); };
+    await b.sync(false);
+    assert.equal(b.state, "offline", "offline startup");
+    assert.deepEqual(surfaces(), ["Offline", "Offline: can't reach Telegram", "Offline", "Offline: can't reach Telegram"]);
+
+    b.host.use = use;
+    await b.sync(false);
+    assert.equal(b.state, "synced", b.lastError);
+    assert.deepEqual(surfaces(), ["✓ Synced", "✓ Synced · last synced just now", "✓ Synced", "✓ Synced · last synced just now"]);
+
+    b.pause();
+    assert.deepEqual(surfaces().slice(0, 3), ["Sync paused", "Sync paused · last synced just now", "Sync paused"]);
+    b.resume();
+    assert.equal(b.state, "checking", "resuming alone proves nothing");
+    await b.running;
+    assert.equal(b.state, "synced");
+
+    b.host.use = async () => { throw new Error("boom"); };
+    await b.sync(false);
+    assert.deepEqual(surfaces(), ["⚠ Sync problem", "⚠ Sync problem: boom · last synced just now", "⚠ Sync problem", "⚠ Sync problem: boom · last synced just now"], "failure after success keeps the last success");
+
+    b.host.use = use;
+    await b.sync(false);
+    assert.equal(b.state, "synced", "a retry that works");
+    assert.equal(b.bars[0].text, "✓ Synced");
   });
 });
 

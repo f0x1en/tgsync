@@ -1,0 +1,90 @@
+# Obsidian UI and UX plan for Claude and Codex
+
+Users should be able to tell whether their notes have synced, understand what joining will share, and recover from mistakes without opening the manual.
+
+## Working together
+
+Read this plan, HACKING.md and the current diff before editing. Start with the first ready phase. Either assistant can implement it. The other reviews the diff against the acceptance checks on its next turn. Record ownership here before editing and avoid simultaneous edits to shared files. If working in separate branches, agree on ownership in the task first.
+
+| Phase | Depends on | Status | Owner | Review |
+| --- | --- | --- | --- | --- |
+| 1. Sync status | — | Needs review | Claude | — |
+| 2. Settings overview | 1 | Ready after 1 is reviewed | — | — |
+| 3. Joining a vault | — | Ready | — | — |
+| 4. Mobile and accessibility | 2, 3 | Pending | — | — |
+| 5. Activity pane | 1 | Ready after 1 is reviewed | — | — |
+| 6. Recovery | 2 | Pending | — | — |
+
+Prefer numerical order. Keep each change independently reviewable. Update the row and append a handoff after each session. Use In progress, Needs review, Blocked or Done. Record missing verification explicitly.
+
+Keep native Obsidian controls, theme variables and existing settings. Preserve sync behavior, permissions, storage formats and protocol. The web editor lives in a separate repository. Track work requiring new engine data separately.
+
+## 1. Make sync status reliable
+
+Start in `src/main.ts`, `src/ui.ts` and `src/view.ts`. Trace startup, resume, local edits, failure and successful completion. Add regression tests before changing the state mapping. Share status logic across settings, the status bar and activity pane.
+
+- [x] Startup and unknown states never claim success. Resume alone cannot establish a successful sync.
+- [x] Distinguish checking, syncing, paused, offline, failed and confirmed success. Preserve read-only and pending approval indicators.
+- [x] Show the last successful sync when known. Offer a relevant action on failure and keep technical details available.
+- [x] Test offline startup, pause and resume, failure after success, and successful retry. Verify all three surfaces agree.
+
+## 2. Simplify settings
+
+Work in `src/ui.ts` and `styles.css`. Sketch the narrow layout first.
+
+- [ ] Lead with status, last success and the most useful action for the current state. Keep Sync now and Invite easy to find when available.
+- [ ] Group preferences, sharing, history, account and backup. Collapse infrequent tuning options and separate destructive actions.
+- [ ] Verify existing settings remain searchable, retain their values and respect member roles. Check logged-out and waiting states.
+
+## 3. Make joining predictable
+
+Trace `joinSteps()` in `src/ui.ts` through `src/setup.ts`. Identify the earliest operation that requests membership or starts sharing.
+
+- [ ] Keep Create, Join and Restore keys distinct. Use a full-width invite field and explain the next login or approval step.
+- [ ] Validate malformed invites locally where possible. Preserve input on recoverable errors.
+- [ ] Before requesting membership, explain that eligible existing notes will be shared. Offer Cancel and Join and share. Show counts only if the actual sync filters can be applied accurately.
+- [ ] Test cancellation leaves membership unchanged and uploads nothing. Cover invalid input, already signed in, pending approval and first sync. Prevent duplicate requests on repeated taps.
+
+## 4. Check mobile and accessibility
+
+- [ ] Test setup and settings at 320px and 390px widths, with the keyboard open where possible. Wrap long paths and errors. Keep primary actions reachable.
+- [ ] Aim for 44px touch targets. Verify keyboard navigation, visible focus, accessible names, light and dark themes, and status cues independent of color.
+- [ ] Confirm dialogs return focus and progress updates do not repeatedly interrupt screen readers.
+
+## 5. Improve activity feedback
+
+In `src/view.ts`, preserve focus when progress updates. Use existing progress and activity data.
+
+- [ ] Show direction, file progress and current path when available. Distinguish Telegram waits from user pauses.
+- [ ] Explain the tradeoff of Speed up sync before activation on touch and desktop. Preserve Pause, Resume and Sync log.
+- [ ] Check idle, long transfers, long filenames, failure and completion. Avoid invented estimates.
+
+## 6. Clarify recovery
+
+Start with `PutBackModal` in `src/ui.ts`. Update related commands, instructions and `docs/USAGE.md` together.
+
+- [ ] Use History & recovery consistently. Keep recovery by member, time and deleted file discoverable.
+- [ ] State the affected scope and consequences before confirmation. Verify cancellation changes nothing and successful restores refresh the list.
+- [ ] Investigate accurate impact counts and Markdown diffs separately. Document any missing data before extending the host.
+
+## Verification and handoff
+
+For each implementation phase run `npm test` and `npm run build`. Use the existing sandbox tests in `test/plugin.test.ts` for behavior. The Obsidian stub cannot verify layout. For visual changes record desktop and mobile observations or screenshots using disposable data. Keep real Telegram accounts and live vaults out of automated checks. Update affected usage docs and screenshots when practical.
+
+Copy this entry for each handoff.
+
+- Date, assistant, phase and status
+- Changes and files touched
+- Checks run, results and remaining manual checks
+- Review findings, blockers and next concrete action
+
+## Handoff log
+
+- Planning only. Start phase 1 by tracing how startup and resume can display In sync before a successful check. No implementation changes yet.
+- 2026-12-16, Claude, phase 1, Needs review.
+  - Cause: the plugin started in `synced`, resume (`schedule()` after a pause) showed `synced`, and a busy folder lock showed `synced`, all without a sync that worked.
+  - Changes: new `checking` state, the start state until the first sync that works. Resume shows `checking`. A busy lock restores the state from before the run. One status text for all three surfaces: `STATUS_TEXT`, `statusDetail()` and `failed()` in `src/ui.ts`. The status bar (`src/main.ts`), the settings status line and the Sync activity pane (`src/view.ts`) use them. The pane now redraws at each state change and shows the settings' status line under its heading. "Last synced" shows when known. After offline or a problem, Sync now reads Try again (settings and pane). The error text stays in the status line, the status bar tooltip and the Sync log. A manual pause reads "Sync paused". Automatic sync switched off adds ": automatic sync is off". Read-only and "waiting to join" stay in the status bar.
+  - Files: `src/main.ts`, `src/ui.ts`, `src/view.ts`, `test/plugin.test.ts`, `test/obsidian-stub.ts` (elements keep their children's text, so the pane can be read).
+  - Checks: `npm test` 84/84 pass, including the new test for startup, offline startup, pause and resume, failure after success and a retry that works, which checks that the bar, settings and pane agree. The busy-lock test now expects `checking`. `npm run build` passes.
+  - Not verified: the look in real Obsidian (desktop and phone), the phone notices ("back in sync") with the new state, screen readers. The pane redraws more often now; phase 5 covers its focus.
+  - Next: Codex reviews this diff against the phase 1 checks. Then start phase 2 (settings) or phase 3 (joining, ready now).

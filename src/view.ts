@@ -2,7 +2,7 @@
 // The Sync activity pane (right sidebar): what syncs now, how far it is, how fast, and Pause / Fast.
 import { ButtonComponent, ItemView, type WorkspaceLeaf } from "obsidian";
 import type TgsyncPlugin from "./main.ts";
-import { LogModal } from "./ui.ts";
+import { LogModal, STATUS_TEXT, failed, statusDetail } from "./ui.ts";
 
 export const SYNC_VIEW = "tgsync-activity";
 
@@ -25,7 +25,8 @@ export class SyncView extends ItemView {
     const p = this.plugin, now = p.progressNow, el = this.contentEl;
     el.empty();
     el.addClass("tgsync-pane");
-    el.createEl("h4", { text: now ? `${now.verb} ${now.done} / ${now.total} files` : p.running ? "Syncing…" : p.paused ? "Sync paused" : "Not syncing now" });
+    el.createEl("h4", { text: now ? `${now.verb} ${now.done} / ${now.total} files` : STATUS_TEXT[p.state] });
+    el.createDiv({ text: statusDetail(p), cls: "tgsync-status" }); // the settings' status line, word for word
     if (now) {
       el.createEl("progress", { attr: { max: String(now.total), value: String(now.done) } });
       el.createDiv({ text: now.path, cls: "tgsync-now" });
@@ -36,7 +37,7 @@ export class SyncView extends ItemView {
     else {
       new ButtonComponent(buttons).setButtonText("Pause").onClick(() => p.pause());
       if (p.running && !p.pace().fast) new ButtonComponent(buttons).setButtonText("Fast").setTooltip("Ignore tgsync's slow-down until this sync ends. If Telegram is still strict, it makes the account wait longer.").onClick(() => p.goFast());
-      if (!p.running) new ButtonComponent(buttons).setButtonText("Sync now").onClick(() => void p.sync(true));
+      if (!p.running) new ButtonComponent(buttons).setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => void p.sync(true));
     }
     new ButtonComponent(buttons).setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open());
     const done = p.activity.slice(-50).reverse(); // the Sync log's last lines: what each sync really did

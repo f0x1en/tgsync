@@ -13,7 +13,7 @@ import { DEFAULT_SKIP, deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
-import { AcceptModal, LogModal, PutBackModal, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, LogModal, PutBackModal, STATUS_TEXT, TgsyncSettingTab, VersionsModal } from "./ui.ts";
 import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
@@ -27,13 +27,14 @@ interface Settings extends Advanced {
 const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: DEFAULT_SKIP, skipFolders: "" };
 
 /** What the status bar shows. */
-type State = "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
+type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
 
 export default class TgsyncPlugin extends Plugin {
   settings: Settings = { ...DEFAULTS };
   host: VaultHost | null = null;
   setup!: VaultSetup;
-  state: State = "synced";
+  /** "synced" only right after a sync that worked; until the first one: "checking". */
+  state: State = "checking";
   lastError = "";
   /** We are a viewer in this vault (as of the last sync): our changes are not uploaded. */
   readOnly = false;
@@ -117,6 +118,7 @@ export default class TgsyncPlugin extends Plugin {
     this.host.gate = () => this.unpaused ?? Promise.resolve();
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
+    this.show(this.state);
     // an invite link's "Open in Obsidian" (obsidian://tgsync?invite=…): the join path, filled in
     this.registerObsidianProtocolHandler("tgsync", (q) => {
       if (this.host?.cfg()) { new Notice("tgsync: this vault already syncs. To join another vault, open the link in an empty Obsidian vault."); return; }
@@ -175,7 +177,7 @@ export default class TgsyncPlugin extends Plugin {
       this.pollTimer = window.setTimeout(() => { this.autoSync(); next(); }, this.pollEvery());
     };
     next();
-    if (this.state === "paused") this.show("synced");
+    if (this.state === "paused") this.show("checking"); // resuming proves nothing: the next sync says
   }
 
   private edited(): void {
@@ -246,13 +248,10 @@ export default class TgsyncPlugin extends Plugin {
       }
     }
     this.state = state;
-    const text: Record<State, string> = {
-      synced: "✓ Synced", syncing: "↻ Syncing…", offline: "Offline", paused: "Sync paused",
-      "not set up": "tgsync: not set up", waiting: "tgsync: waiting to be let in", removed: "tgsync: you were removed", error: "⚠ Sync problem",
-    };
     const n = this.pending.length;
-    this.bar.setText(text[state] + (this.readOnly && state === "synced" ? " · read-only" : "") + (n ? ` · ${n} waiting to join` : ""));
+    this.bar.setText(STATUS_TEXT[state] + (this.readOnly && state === "synced" ? " · read-only" : "") + (n ? ` · ${n} waiting to join` : ""));
     this.tab?.refreshStatus();
+    this.drawActivity();
     this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError
       : this.readOnly ? "tgsync: read-only in this vault (you are a viewer): your changes stay on this device. Click to sync now"
       : "tgsync: click to sync now");
@@ -307,6 +306,7 @@ export default class TgsyncPlugin extends Plugin {
   private async syncOnce(loud: boolean): Promise<void> {
     if (this.host && !(await this.host.files.stat(DEVICE_IGNORE_FILE))) await this.writeChoices(); // before the first upload or download
     if ((!this.host?.cfg() || this.setup.isWaiting()) && !(await this.finishJoin(loud))) return;
+    const before = this.state === "syncing" ? "checking" : this.state; // syncing: just let in (finishJoin)
     this.show("syncing");
     try {
       await this.saveEditors();
@@ -319,7 +319,7 @@ export default class TgsyncPlugin extends Plugin {
       this.show(this.settings.auto ? "synced" : "paused");
       await this.lookForRequests(asks > 0);
     } catch (e) {
-      if (e instanceof LockBusy) { this.show(this.settings.auto ? "synced" : "paused"); this.again = false; return; } // a terminal run is busy: next time
+      if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known
       if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Stop syncing: leave() takes it from here
       this.lastError = (e as Error).message || String(e);
       this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : /you were removed/.test(this.lastError) ? "removed" : "error");
