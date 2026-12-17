@@ -50,8 +50,8 @@ Starting (you, the owner):
 
 Joining (the new device): **Join a vault** → paste the invite → **Join** → **Join and share** → scan the QR code (or phone number → code).
 A mistyped invite is told at once, before logging in. **Join and share** first says which files already in
-this vault are shared with its members (notes, canvases, bases and files with no extension, plus what *What syncs on this device* keeps on:
-images, community plugins and Obsidian settings for a new device; a viewer's files are not uploaded); **Cancel** asks nothing and shares nothing. No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
+this vault are shared with its members (notes, canvases and bases, plus what *What syncs on this device* keeps on:
+files with no extension, images, community plugins and Obsidian settings for a new device; a viewer's files are not uploaded); **Cancel** asks nothing and shares nothing. No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
 Telegram account shows as *"Your device"*, with your role picked.
 
