@@ -580,7 +580,7 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
     mkdirSync(E, { recursive: true });
     writeFileSync(join(E, "mine.md"), "erin's note\n");
     writeFileSync(join(E, "song.mp3"), "la"); // audio: off by default on a new device
-    writeFileSync(join(E, "NOTES"), "no extension\n"); // Other files (off on a new device): not shared
+    writeFileSync(join(E, "NOTES"), "no extension\n"); // Files with no extension: on by default
     const b = await start(E, { account: "erin" });
     let logins = 0, asks = 0;
     b.setup.loggedIn = () => logins > 0;
@@ -615,7 +615,7 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       assert.equal(modals.length, 1, "asked once, also for two taps");
       assert.equal(modals[0].titleEl.text, "Join and share files?");
       const said = (modals[0].contentEl as any).kids.find((k: any) => /shared/.test(k.text)).text;
-      assert.match(said, /^Notes, canvases, bases, images, community plugins and Obsidian settings already in this vault are shared .*unless you are let in as a viewer/, "what this device's choices share");
+      assert.match(said, /^Notes, canvases, bases, files with no extension, images, community plugins and Obsidian settings already in this vault are shared .*unless you are let in as a viewer/, "what this device's choices share");
       answer(false);
       await Promise.all([first, again]);
       assert.ok(logins === 0 && asks === 0 && !b.setup.isWaiting() && !b.host.cfg(), "Cancel: not logged in, nothing asked, not set up");
@@ -649,7 +649,7 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       assert.equal(b.state, "synced", "the first sync, once let in");
       await a.sync(false);
       assert.equal(readFileSync(join(A, "mine.md"), "utf8"), "erin's note\n", "the note is shared");
-      assert.ok(!existsSync(join(A, "NOTES")), "nor a file with no extension: Other files is off");
+      assert.equal(readFileSync(join(A, "NOTES"), "utf8"), "no extension\n", "a file with no extension too, as it said");
       assert.ok(!existsSync(join(A, "song.mp3")), "audio is not, as the question said");
       const erin = (await a.setup.members()).members.find((m: any) => m.name.includes(w!.code));
       await a.setup.remove(erin!.id); // the vault as the next tests expect it
@@ -908,13 +908,15 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
   (await lock("v"))();
 });
 
-test("what syncs by default: notes, pictures and Obsidian settings; PDFs, audio, video and other files only when turned on", () => {
+test("what syncs by default: notes, pictures, files with no extension and Obsidian settings; PDFs, audio, video and other files only when turned on", () => {
   const synced = (skip: string[]) => {
     const ig = makeIgnore(deviceIgnore(skip, "", ".obsidian"));
     return ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/workspace.json", ".trash/old.md", ".tgsyncignore"]
       .filter((p) => !ig(p));
   };
-  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", "pic.png", ".obsidian/app.json", ".tgsyncignore"]);
-  assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "Makefile", "keys/credentials", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced([...DEFAULT_SKIP, "noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", ".obsidian/app.json", ".tgsyncignore"], "no extension: its own switch");
+  assert.deepEqual(synced(["noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".tgsyncignore"], "only those left out");
+  assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".tgsyncignore"]);
   assert.deepEqual(synced([]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".tgsyncignore"]);
 });
