@@ -7,7 +7,8 @@ export class FileSystemAdapter { constructor(private base: string) {} getBasePat
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
 class El {
-  text = ""; classes: string[] = []; kids: El[] = [];
+  text = ""; classes: string[] = []; kids: El[] = []; hidden = false;
+  toggle(show: boolean) { this.hidden = !show; }
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}
   addClass(c: string) { this.classes.push(c); }
