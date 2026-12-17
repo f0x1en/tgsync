@@ -8,7 +8,7 @@ export const CHOICES = {
   audio: { name: "Audio", desc: "mp3, wav, m4a, ogg, flac…", rules: ["*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac", "*.3gp"] },
   video: { name: "Videos", desc: "mp4, mov, mkv, webm…", rules: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.ogv"] },
   pdf: { name: "PDFs", desc: "", rules: ["*.pdf"] },
-  other: { name: "Other files", desc: "zip, docx, exe… anything not a note, canvas, base or kind above", rules: [] },
+  other: { name: "Other files", desc: "zip, docx, exe, files with no extension… anything not a note, canvas, base or kind above", rules: [] },
   appearance: { name: "Appearance, themes and CSS snippets", desc: "", rules: ["@/appearance.json", "@/themes/", "@/snippets/"] },
   hotkeys: { name: "Hotkeys", desc: "", rules: ["@/hotkeys.json"] },
   plugins: { name: "Community plugins and their settings", desc: "", rules: ["@/community-plugins.json", "@/plugins/"] },
@@ -24,8 +24,8 @@ export const DEFAULT_SKIP: Choice[] = ["audio", "video", "pdf", "other"];
  *  `configDir`: the vault's Obsidian config folder (Vault#configDir). */
 export function deviceIgnore(skip: readonly string[], folders: string, configDir: string): string {
   const out = ["# what this device does not sync (tgsync settings, What syncs)"];
-  if (skip.includes("other")) { // every file with an extension, except notes, Obsidian's config and the kinds kept
-    out.push("*.*", "!*/", "!*.md", "!*.canvas", "!*.base", "!.tgsyncignore", "!@/**");
+  if (skip.includes("other")) { // every file (no extension too), except notes, Obsidian's config and the kinds kept
+    out.push("*", "!*/", "!*.md", "!*.canvas", "!*.base", "!.tgsyncignore", "!@/**");
     for (const [k, c] of Object.entries(CHOICES)) if (!skip.includes(k)) out.push(...c.rules.map((r) => `!${r}`));
     out.push(defaultIgnore(configDir)); // what the lines above let back in (.trash/, workspace.json…) stays out
   }
