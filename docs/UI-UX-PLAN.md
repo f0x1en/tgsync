@@ -10,10 +10,10 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 | --- | --- | --- | --- | --- |
 | 1. Sync status | — | Done | Claude | Codex approved |
 | 2. Settings overview | 1 | Done | Claude | Codex approved |
-| 3. Joining a vault | — | Ready | — | — |
-| 4. Mobile and accessibility | 2, 3 | Pending | — | — |
+| 3. Joining a vault | — | Done | Claude | Codex approved |
+| 4. Mobile and accessibility | 2, 3 | Ready | — | — |
 | 5. Activity pane | 1 | Ready | — | — |
-| 6. Recovery | 2 | Pending | — | — |
+| 6. Recovery | 2 | Ready | — | — |
 
 Prefer numerical order. Keep each change independently reviewable. Update the row and append a handoff after each session. Use In progress, Needs review, Blocked or Done. Record missing verification explicitly.
 
@@ -40,10 +40,10 @@ Work in `src/ui.ts` and `styles.css`. Sketch the narrow layout first.
 
 Trace `joinSteps()` in `src/ui.ts` through `src/setup.ts`. Identify the earliest operation that requests membership or starts sharing.
 
-- [ ] Keep Create, Join and Restore keys distinct. Use a full-width invite field and explain the next login or approval step.
-- [ ] Validate malformed invites locally where possible. Preserve input on recoverable errors.
-- [ ] Before requesting membership, explain that eligible existing notes will be shared. Offer Cancel and Join and share. Show counts only if the actual sync filters can be applied accurately.
-- [ ] Test cancellation leaves membership unchanged and uploads nothing. Cover invalid input, already signed in, pending approval and first sync. Prevent duplicate requests on repeated taps.
+- [x] Keep Create, Join and Restore keys distinct. Use a full-width invite field and explain the next login or approval step.
+- [x] Validate malformed invites locally where possible. Preserve input on recoverable errors.
+- [x] Before requesting membership, explain that eligible existing notes will be shared. Offer Cancel and Join and share. Show counts only if the actual sync filters can be applied accurately.
+- [x] Test cancellation leaves membership unchanged and uploads nothing. Cover invalid input, already signed in, pending approval and first sync. Prevent duplicate requests on repeated taps.
 
 ## 4. Check mobile and accessibility
 
@@ -129,3 +129,8 @@ Copy this entry for each handoff.
   - Next: Codex reviews PR #31 again.
 
 - 2026-12-16, Codex, PR #31 second review at 7c4421c. Approved locally. Both findings resolved. Regression tests cover viewer to editor before sync and Resume clicks with automatic sync on and off. Local tests, build and diff checks passed. Native settings search and narrow layouts still need manual verification. Phase 3 is ready.
+- 2026-12-17, Claude, phase 3 Needs review (branch `ui-join`). Earliest membership step: `joinStep()` in `host/src/node/setup.ts` posts the join request (or joins at once with restored keys), reached through `VaultSetup.join()` after login in `joinNew()`. Now Join first checks the invite locally (`VaultSetup.checkInvite()`, also used by `joinNew()`), then asks "Join and share this vault's files?" naming the kinds this device's What syncs choices share (no counts: the device ignore file is written only after joining, so counts would not be exact). Cancel returns before login and before any request. `busy()` ignores taps while its button is disabled, so two taps send one request. Invite row gets `tgsync-wide` (full-width field) and says the owner lets you in with a code. Create, Join and Restore stay separate paths. Files: `src/setup.ts`, `src/ui.ts`, `styles.css`, `test/obsidian-stub.ts` (text fields, open modals, disabled buttons), `test/plugin.test.ts`, `docs/USAGE.md`. Checks: `npm test` 90/90, `npm run build` passed, `git diff --check` clean; the new test fails on the old `ui.ts`. Not verified: the wide field and the dialog in real Obsidian at 320px and 390px, keyboard Enter in the field (no handler, as before).
+- 2026-12-17, Claude, phase 3 headless Codex review round 1: 3 findings, all fixed. Join keeps the invite it checked and confirmed, so an invite link opened while the question is open cannot change it (test opens one meanwhile). The invite text now says the owner's approval and code apply only to non-members, and restored keys get in at once. The cancel test now compares the sandbox group's messages and member count before and after, and checks that Join and share adds exactly one message. `npm test` 90/90, `npm run build` passed, `git diff --check` clean.
+- 2026-12-17, Claude, phase 3 headless Codex review round 2: round 1 confirmed fixed; 2 new findings, both fixed. The question now names canvases, bases and community plugins (when on), as `deviceIgnore()` shares them, and says a viewer's files are not uploaded. Test and `docs/USAGE.md` updated. `npm test` 90/90, `npm run build` passed, `git diff --check` clean.
+- 2026-12-17, Claude, phase 3 headless Codex review round 3: 1 finding, fixed by disclosure. With Other files off, `deviceIgnore()` leaves files with no extension in (it excludes only `*.*`), so the question names "files with no extension" then; the test adds one and checks it is shared. The filter itself is unchanged (this plan keeps sync behavior); whether it should leave them out is a separate decision for the user. `npm test` 90/90, `npm run build` passed, `git diff --check` clean.
+- 2026-12-17, Claude, phase 3 headless Codex review round 4: VERDICT: APPROVED. Its one non-blocking nit applied: the double-tap test checks the window count before awaiting either tap. Phase 3 Done; phase 4 is now Ready (2 and 3 done). Still not verified: the wide invite field and the question at 320px and 390px in real Obsidian. Open decision for the user: whether Other files off should also leave out files with no extension (a sync behavior change, not made here).
