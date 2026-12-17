@@ -11,7 +11,7 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 | 1. Sync status | — | Done | Claude | Codex approved |
 | 2. Settings overview | 1 | Done | Claude | Codex approved |
 | 3. Joining a vault | — | Done | Claude | Codex approved |
-| 4. Mobile and accessibility | 2, 3 | Ready | — | — |
+| 4. Mobile and accessibility | 2, 3 | In progress | Claude | — |
 | 5. Activity pane | 1 | Ready | — | — |
 | 6. Recovery | 2 | Ready | — | — |
 
