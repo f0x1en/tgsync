@@ -95,12 +95,17 @@ export function confirm(app: App, title: string, desc: string, yes: string): Pro
   });
 }
 
+/** What every recovery confirmation says it does to others. */
+const EVERYONE = "This syncs to every member's devices. What is there now stays in the history, so this can be put back too.";
+/** Up to 10 paths, then "and N more". */
+const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
+
 /** Older versions of one file, from the vault's history: pick one to bring back. */
 export class VersionsModal extends Modal {
   constructor(app: App, private plugin: TgsyncPlugin, private path: string) { super(app); }
 
   onOpen(): void {
-    this.titleEl.setText(`Versions of ${this.path}`);
+    this.titleEl.setText(`Older versions of ${this.path}`);
     const el = this.contentEl;
     el.createEl("p", { text: "Loading…" });
     this.plugin.setup.versions(this.path).then((rows) => {
@@ -115,6 +120,8 @@ export class VersionsModal extends Modal {
             new DiffModal(this.app, `${this.path}: ${new Date(r.ts * 1000).toLocaleString()} → now`, old, now ?? "").open();
           })))
           .addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
+            if (!(await confirm(this.app, "Restore this version?", `${this.path} becomes the version ${r.who} uploaded ${new Date(r.ts * 1000).toLocaleString()}. ` +
+              EVERYONE, "Restore"))) return;
             await this.plugin.setup.restore(this.path, r.rev);
             new Notice(`tgsync: ${this.path} is back as of ${new Date(r.ts * 1000).toLocaleString()}.`);
             this.close();
@@ -234,7 +241,10 @@ export class PutBackModal extends Modal {
       part("Cannot be undone", plan.failed);
       if (!plan.files.length) return;
       new Setting(el).addButton((b) => { go = b; b.setCta().onClick(() => busy(b, async () => {
-        const done = await this.plugin.setup.undoMember(who.id, 0, false, plan.files.map((f) => f.path).filter((p) => !keep.has(p)));
+        const paths = plan.files.map((f) => f.path).filter((p) => !keep.has(p));
+        if (!(await confirm(this.app, `Undo ${who.name}'s changes?`, `${paths.length === 1 ? "1 file goes" : `${paths.length} files go`} back to before ` +
+          `${who.name} changed ${paths.length === 1 ? "it" : "them"}: ${few(paths)}. ${EVERYONE}`, "Undo"))) return;
+        const done = await this.plugin.setup.undoMember(who.id, 0, false, paths);
         for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
         const n = done.restored.length + done.removed.length;
         new Notice(`tgsync: ${who.name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
@@ -279,10 +289,9 @@ export class PutBackModal extends Modal {
     const where = this.prefix.trim() || "the whole vault";
     const plan = await this.plugin.setup.restoreTo(this.prefix, rev, true);
     if (!plan.restored.length && !plan.removed.length) { new Notice(`tgsync: ${where} is already as it was then.`); return; }
-    const list = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
     const desc = [`${where} goes back to ${when}.`,
-      plan.restored.length && `Older version for ${plan.restored.length}: ${list(plan.restored)}.`,
-      plan.removed.length && `Removed (made later; they stay in the history) ${plan.removed.length}: ${list(plan.removed)}.`].filter(Boolean).join(" ");
+      plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
+      plan.removed.length && `Removed (made later) ${plan.removed.length}: ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
     const done = await this.plugin.setup.restoreTo(this.prefix, rev, false);
     for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
@@ -302,7 +311,7 @@ export class PutBackModal extends Modal {
       const when = new Date(r.ts * 1000).toLocaleString();
       new Setting(el).setName(r.path).setDesc(`Deleted ${when} · ${r.who}`)
         .addButton((b) => b.setButtonText("Bring back").onClick(() => busy(b, async () => {
-          if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}.`, "Bring back"))) return;
+          if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
           await this.plugin.setup.restore(r.path, r.rev);
           new Notice(`tgsync: ${r.path} is back.`);
           b.buttonEl.closest(".setting-item")?.remove();
@@ -680,7 +689,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
       type: "group", heading: "History & recovery", items: [
-        row("Put things back", "Undo someone's changes, go back to an earlier point, or bring back a deleted file.", (r) => r
+        row("Put things back", "Undo someone's changes, go back to an earlier point, or bring back a deleted file. " +
+          "Older versions of one file: its file menu, Older versions (tgsync).", (r) => r
           .addButton((b) => b.setButtonText("Put things back").onClick(() => new PutBackModal(this.app, p).open()))
           .addButton((b) => b.setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open())),
         ["put things back", "undo changes", "deleted files", "restore", "vault history", "versions", "sync log", "trash"]),
