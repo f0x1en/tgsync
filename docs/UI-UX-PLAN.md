@@ -12,7 +12,7 @@ Read this plan, HACKING.md and the current diff before editing. Start with the f
 | 2. Settings overview | 1 | Done | Claude | Codex approved |
 | 3. Joining a vault | — | Done | Claude | Codex approved |
 | 4. Mobile and accessibility | 2, 3 | Done | Claude | Claude self-review (Codex logged out) |
-| 5. Activity pane | 1 | Ready | — | — |
+| 5. Activity pane | 1 | In progress | Claude | — |
 | 6. Recovery | 2 | Ready | — | — |
 
 Prefer numerical order. Keep each change independently reviewable. Update the row and append a handoff after each session. Use In progress, Needs review, Blocked or Done. Record missing verification explicitly.
