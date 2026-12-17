@@ -63,7 +63,7 @@ function paneOf(p: any): SyncView {
   return pane;
 }
 /** The pane's heading and status line (if any). */
-const paneText = (pane: SyncView) => pane.contentEl.kids.filter((k: any, i: number) => i === 0 || k.classes.includes("tgsync-status")).map((k: any) => k.text);
+const paneText = (pane: SyncView) => pane.contentEl.kids.filter((k: any, i: number) => !k.hidden && (i === 0 || k.classes.includes("tgsync-status"))).map((k: any) => k.text);
 const buttons = (pane: SyncView) => pane.contentEl.kids.flatMap((k: any) => k.kids).filter((k: any) => k.classes.includes("button")).map((k: any) => k.text);
 
 /** `admin` asks about requests now (not in 10 minutes). -> the requests it showed. */
@@ -288,6 +288,39 @@ test("an edit after a sync, then a busy folder: not shown as synced; the last su
     assert.deepEqual([b.bars[0].text, ...paneText(pane)], ["↻ Checking…", "↻ Checking…", "last synced just now"]);
     await b.sync(false);
     assert.equal(b.state, "synced");
+  });
+});
+
+test("Sync activity pane: buttons stay put while files move (focus kept); Speed up says its cost first; state said once", async () => {
+  await both(async (_a, b) => {
+    const pane = paneOf(b), e = (pane as any).els;
+    let release!: () => void;
+    b.running = new Promise<void>((r) => { release = r; }); // a sync running, as far as the pane can tell
+    b.show("syncing");
+    const long = "Projects/2026/" + "a very long file name ".repeat(8) + ".md";
+    b.showProgress("Uploading", 3, 40, long);
+    const before = e.buttons.kids.slice();
+    assert.deepEqual(buttons(pane), ["Pause", "Speed up", "Sync log"]);
+    assert.match(e.why.text, /^Speed up: .*wait longer\.$/, "its cost, shown before it is pressed (no tooltip needed)");
+    assert.equal(e.why.hidden, false);
+    const said = e.said.text;
+    b.showProgress("Uploading", 4, 40, long);
+    b.showProgress("Uploading", 5, 40, "b.md");
+    assert.deepEqual(e.buttons.kids, before, "the same buttons: a focused one stays focused");
+    assert.equal(e.head.text, "Uploading 5 / 40 files", "direction and how far");
+    assert.equal(e.path.text, "b.md");
+    assert.equal(e.said.text, said, "screen readers are not told each file");
+    b.goFast();
+    assert.deepEqual(buttons(pane), ["Pause", "Sync log"], "sped up: the button goes");
+    assert.equal(e.why.hidden, true);
+    release();
+    b.running = b.progressNow = null;
+    b.show("synced");
+    assert.equal(e.said.text, "✓ Synced", "the new state is said once");
+    assert.equal(e.bar.hidden, true);
+    assert.equal(e.path.hidden, true);
+    assert.deepEqual(buttons(pane), ["Pause", "Sync now", "Sync log"]);
+    b.pace().fast = false;
   });
 });
 

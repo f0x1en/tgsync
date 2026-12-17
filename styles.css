@@ -24,4 +24,6 @@
 .tgsync-pane progress { width: 100%; }
 .tgsync-now { font-size: var(--font-ui-small); color: var(--text-muted); word-break: break-all; }
 .tgsync-speed { font-size: var(--font-ui-small); margin: var(--size-4-2) 0; }
+/* said to screen readers only (the pane's state, once per change) */
+.tgsync-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tgsync-buttons { display: flex; gap: var(--size-4-2); flex-wrap: wrap; margin-bottom: var(--size-4-3); }
