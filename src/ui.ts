@@ -69,14 +69,14 @@ export function showText(app: App, title: string, desc: string, text: string, qr
 /** Run a button's action: the button waits while it runs; a problem is shown, not thrown. */
 async function busy(b: ButtonComponent, fn: () => Promise<void>): Promise<void> {
   if (b.disabled) return; // a second tap while it runs
-  const had = document.activeElement === b.buttonEl;
+  const doc = b.buttonEl.doc, had = doc.activeElement === b.buttonEl; // settings can be a window of its own
   b.setDisabled(true);
   try { await fn(); } catch (e) {
     const msg = (e as Error).message || String(e);
     if (msg !== "Cancelled.") new Notice(`tgsync: ${msg}`, 15_000);
   } finally {
     b.setDisabled(false);
-    if (had && b.buttonEl.isConnected && document.activeElement === document.body) b.buttonEl.focus(); // disabling it dropped focus
+    if (had && b.buttonEl.isConnected && doc.activeElement === doc.body) b.buttonEl.focus(); // disabling it dropped focus
   }
 }
 
@@ -447,6 +447,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
   private go(path: "join" | "start" | "restore" | null): void {
     this.path = path;
     this.update();
+    // the button pressed is gone: keyboard focus goes to the new screen's first button, not the page
+    window.setTimeout(() => this.containerEl.querySelector<HTMLElement>(".extra-setting-button, button")?.focus(), 0);
   }
 
   private back(): (b: ExtraButtonComponent) => unknown {

@@ -24,7 +24,6 @@ import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
-(globalThis as any).document = { activeElement: null, body: {} }; // focus, as busy() checks it
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
 process.env.TGSYNC_SANDBOX = join(tmp, "sb"); // keys and the "Telegram group" live in the sandbox
 delete process.env.TGSYNC_HOME;
