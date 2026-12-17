@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, Setting, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
+import { PutBackModal, VersionsModal } from "../src/ui.ts";
 import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
@@ -220,6 +221,61 @@ test("older versions of a file come back", async () => {
     assert.ok(rows.length >= 2, JSON.stringify(rows));
     await a.setup.restore("draft.md", rows[rows.length - 1].rev);
     assert.equal(readFileSync(join(A, "draft.md"), "utf8"), "first\n");
+  });
+});
+
+/** The button labelled `text` anywhere in a stub element. */
+const button = (el: any, text: string): any => el.text === text && el.click ? el : el.kids.map((k: any) => button(k, text)).find(Boolean);
+/** Wait until `f()` is truthy (a window loading its list). */
+async function until<T>(f: () => T): Promise<T> {
+  for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); }
+  throw new Error("timed out");
+}
+
+test("recovery: every put-back first says what changes and that it syncs to everyone; Cancel changes nothing", async () => {
+  await both(async (a, b) => {
+    // Older versions: Restore asks first
+    writeFileSync(join(A, "rec.md"), "one\n");
+    await a.sync(false);
+    writeFileSync(join(A, "rec.md"), "two\n");
+    await a.sync(false);
+    const v = new VersionsModal(a.app, a, "rec.md");
+    v.onOpen();
+    assert.equal(v.titleEl.text, "Older versions of rec.md");
+    const restores = () => v.contentEl.kids.flatMap((k: any) => k.kids).filter((k: any) => k.text === "Restore");
+    await until(() => restores().length >= 2);
+    const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
+    let go = restores().at(-1).click(); // the oldest
+    const q = modals.at(-1)!;
+    assert.equal(q.titleEl.text, "Restore this version?");
+    assert.match(q.contentEl.kids[0].text, /^rec\.md becomes the version .* syncs to every member's devices\. What is there now stays in the history/);
+    answer(null);
+    await go;
+    assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "two\n", "Cancel: unchanged");
+    go = restores().at(-1).click();
+    answer("Restore");
+    await go;
+    assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "one\n", "Restore: the old version is back");
+    await a.sync(false);
+
+    // By person: Undo asks first, naming the files
+    writeFileSync(join(A, "rec2.md"), "alice\n");
+    await a.sync(false);
+    await b.sync(false);
+    writeFileSync(join(B, "rec2.md"), "bob\n");
+    await b.sync(false);
+    await a.sync(false);
+    const bob = (await a.setup.members()).members.find((m: any) => !m.you);
+    const put = new PutBackModal(a.app, a), list = put.contentEl;
+    await (put as any).undo(list, { id: bob.id, name: "Bob" });
+    const undo = await until(() => list.kids.flatMap((k: any) => k.kids).find((k: any) => /^Undo \d+ files?$/.test(k.text)));
+    go = undo.click();
+    assert.equal(modals.at(-1)!.titleEl.text, "Undo Bob's changes?");
+    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before Bob changed (it|them): .*rec2\.md.* syncs to every member's devices/);
+    answer(null);
+    await go;
+    assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "Cancel: nothing undone");
+    assert.equal(modals.length, 0);
   });
 });
 

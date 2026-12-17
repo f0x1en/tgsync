@@ -67,7 +67,8 @@ Try again or Log in) beside **Invite…**. Below: **Sync** and **What syncs on t
 **History & recovery** (**Put things back**: by person, by time, deleted files; the **Sync log**),
 **Account & backup**, **Advanced** (how often to look for changes, the proxy) and, last, **Stop syncing**
 (files stay; then join or start another vault there). Right-click a
-file → **Older versions (tgsync)**. Removing a member changes the key: they can't read anything new.
+file → **Older versions (tgsync)**. Every way of putting things back first says which files change and asks;
+**Cancel** changes nothing. What it replaces stays in the history, and the change syncs to every member. Removing a member changes the key: they can't read anything new.
 
 **Two accounts on one computer** (say two vault windows): Settings → tgsync → Advanced →
 Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy (desktop);
