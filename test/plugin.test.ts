@@ -24,6 +24,7 @@ import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
+(globalThis as any).document = { activeElement: null, body: {} }; // focus, as busy() checks it
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
 process.env.TGSYNC_SANDBOX = join(tmp, "sb"); // keys and the "Telegram group" live in the sandbox
 delete process.env.TGSYNC_HOME;
@@ -524,7 +525,7 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       r.field.change(line);
       const first = r.join(), again = r.join();
       assert.equal(modals.length, 1, "asked once, also for two taps");
-      assert.equal(modals[0].titleEl.text, "Join and share this vault's files?");
+      assert.equal(modals[0].titleEl.text, "Join and share files?");
       const said = (modals[0].contentEl as any).kids.find((k: any) => /shared/.test(k.text)).text;
       assert.match(said, /^Notes, canvases, bases, files with no extension, images, community plugins and Obsidian settings already in this vault are shared .*unless you are let in as a viewer/, "what this device's choices share");
       answer(false);

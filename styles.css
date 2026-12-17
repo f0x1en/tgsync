@@ -10,10 +10,14 @@
 .tgsync-qr canvas { max-width: 100%; image-rendering: pixelated; }
 /* Put things back: the three tabs */
 .tgsync-tabs { display: flex; gap: var(--size-4-2); margin-bottom: var(--size-4-3); flex-wrap: wrap; }
-/* the invite field: its own full-width line under the name, also on phones */
+.tgsync-tabs button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+/* a field to paste into (invite, backup, folders): its own full-width line under the name, also on phones */
 .tgsync-wide { flex-wrap: wrap; }
-.tgsync-wide .setting-item-control { flex-basis: 100%; }
-.tgsync-wide .setting-item-control input { flex: 1; min-width: 0; }
+.tgsync-wide .setting-item-control { flex-basis: 100%; flex-wrap: wrap; }
+.tgsync-wide .setting-item-control > :is(input, textarea) { flex: 1 1 100%; min-width: 0; }
+/* phones: Back and the Put things back tabs big enough to tap (44px) */
+.is-mobile .tgsync-back { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+.is-mobile .tgsync-tabs button { min-height: 44px; }
 /* a text to take elsewhere (invite, key backup): select and copy it */
 .tgsync-text { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); resize: vertical; word-break: break-all; }
 /* Sync activity pane */

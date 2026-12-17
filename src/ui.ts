@@ -20,6 +20,7 @@ export function ask(app: App, title: string, desc: string, secret = false): Prom
     new Setting(m.contentEl)
       .addText((t) => {
         if (secret) t.inputEl.type = "password";
+        t.inputEl.setAttr("aria-label", desc);
         t.onChange((v) => { value = v; });
         t.inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter") done(); });
         window.setTimeout(() => t.inputEl.focus(), 0);
@@ -57,6 +58,7 @@ export function showText(app: App, title: string, desc: string, text: string, qr
   m.contentEl.createEl("p", { text: desc });
   const box = m.contentEl.createEl("textarea", { cls: "tgsync-text", attr: { readonly: "", rows: "4", spellcheck: "false" } });
   box.value = text;
+  box.setAttr("aria-label", title);
   box.addEventListener("focus", () => box.select());
   window.setTimeout(() => { box.focus(); box.select(); }, 0);
   if (qr) m.contentEl.createDiv({ cls: "tgsync-qr" }).appendChild(qrCanvas(createEl("canvas"), text, 4, "QR code of the invite link"));
@@ -67,11 +69,15 @@ export function showText(app: App, title: string, desc: string, text: string, qr
 /** Run a button's action: the button waits while it runs; a problem is shown, not thrown. */
 async function busy(b: ButtonComponent, fn: () => Promise<void>): Promise<void> {
   if (b.disabled) return; // a second tap while it runs
+  const had = document.activeElement === b.buttonEl;
   b.setDisabled(true);
   try { await fn(); } catch (e) {
     const msg = (e as Error).message || String(e);
     if (msg !== "Cancelled.") new Notice(`tgsync: ${msg}`, 15_000);
-  } finally { b.setDisabled(false); }
+  } finally {
+    b.setDisabled(false);
+    if (had && b.buttonEl.isConnected && document.activeElement === document.body) b.buttonEl.focus(); // disabling it dropped focus
+  }
 }
 
 /** Ask yes or no in a window. -> true for `yes`. */
@@ -172,7 +178,10 @@ export class PutBackModal extends Modal {
   }
 
   private show(t: Tab): void {
-    for (const b of Array.from(this.bar.querySelectorAll("button"))) b.toggleClass("mod-cta", b.dataset.tab === t);
+    for (const b of Array.from(this.bar.querySelectorAll("button"))) {
+      b.toggleClass("mod-cta", b.dataset.tab === t);
+      b.setAttr("aria-pressed", String(b.dataset.tab === t)); // also underlined: not by color alone
+    }
     // a fresh panel: a tab still loading then writes into the old one, out of sight
     const old = this.panel; this.panel = createDiv(); old.replaceWith(this.panel);
     const el = this.panel, fail = (what: string) => (e: unknown) => { el.empty(); el.createEl("p", { text: `Could not load ${what}: ${(e as Error).message}` }); };
@@ -197,10 +206,10 @@ export class PutBackModal extends Modal {
     el.createEl("p", { text: "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
       "Nothing leaves the history: By time can bring it all back." });
     const list = createDiv();
-    new Setting(el).setName("Whose changes").addDropdown((d) => {
+    label(new Setting(el).setName("Whose changes").addDropdown((d) => {
       for (const [i, x] of them.entries()) d.addOption(String(i), x.name);
       d.onChange((v) => void this.undo(list, them[Number(v)]));
-    });
+    }));
     el.append(list);
     void this.undo(list, them[0]);
   }
@@ -217,8 +226,8 @@ export class PutBackModal extends Modal {
       let go: ButtonComponent | null = null;
       const count = () => { const n = plan.files.length - keep.size; go?.setButtonText(n === 1 ? "Undo 1 file" : `Undo ${n} files`).setDisabled(!n); };
       for (const f of plan.files) {
-        new Setting(el).setName(f.path).setDesc(`${f.did} ${ago(f.ts * 1000)}`)
-          .addToggle((t) => t.setValue(true).onChange((v) => { if (v) keep.delete(f.path); else keep.add(f.path); count(); }));
+        label(new Setting(el).setName(f.path).setDesc(`${f.did} ${ago(f.ts * 1000)}`)
+          .addToggle((t) => t.setValue(true).onChange((v) => { if (v) keep.delete(f.path); else keep.add(f.path); count(); })));
       }
       const part = (title: string, ps: string[]) => { if (ps.length) el.createEl("p", { text: `${title} (${ps.length}): ${ps.join(", ")}` }); };
       part("Left as they are: others changed these after them", plan.kept);
@@ -245,9 +254,9 @@ export class PutBackModal extends Modal {
     const el = this.panel;
     el.createEl("p", { text: "Every change anyone made, newest first. Going back is a new change too: nothing is lost." });
     const list = createDiv();
-    new Setting(el).setName("Folder").setDesc("Only this folder (or file). Empty: the whole vault.")
+    label(new Setting(el).setName("Folder").setDesc("Only this folder (or file). Empty: the whole vault.")
       .addText((t) => t.setPlaceholder("for example Projects/2026").setValue(this.prefix).onChange((v) => { this.prefix = v; }))
-      .addButton((b) => b.setButtonText("Show").onClick(() => busy(b, () => this.history(list))));
+      .addButton((b) => b.setButtonText("Show").onClick(() => busy(b, () => this.history(list)))));
     el.append(list);
     void this.history(list).catch((e) => { list.empty(); list.createEl("p", { text: `Could not load the history: ${(e as Error).message}` }); });
   }
@@ -326,10 +335,10 @@ export class AcceptModal extends Modal {
       : "They used an invite to this vault. Let them in only if you know who this is. " +
         `Their tgsync shows them the code ${r.code}; if two people have the same name, ask which code they see.` });
     let role = firstRole(r);
-    new Setting(this.contentEl).setName("Role").setDesc(ROLE_TEXT[role][1]).addDropdown((d) => {
+    label(new Setting(this.contentEl).setName("Role").setDesc(ROLE_TEXT[role][1]).addDropdown((d) => {
       for (const x of letInRoles(r.myRole)) d.addOption(x, ROLE_TEXT[x][0]);
       d.setValue(role).onChange((x) => { role = x as Role; d.selectEl.closest(".setting-item")?.querySelector(".setting-item-description")?.setText(ROLE_TEXT[role][1]); });
-    });
+    }));
     new Setting(this.contentEl)
       .addButton((b) => b.setButtonText("Let in").setCta().onClick(() => busy(b, async () => {
         await this.plugin.setup.accept(r, role);
@@ -346,7 +355,12 @@ type Team = Awaited<ReturnType<TgsyncPlugin["setup"]["members"]>>;
 
 /** A row with buttons or inputs, drawn by `render`. */
 const row = (name: string, desc: string, draw: (s: Setting) => unknown, aliases?: string[]): SettingDefinition =>
-  ({ name, desc, render: (s) => { draw(s); }, aliases });
+  ({ name, desc, render: (s) => { draw(s); label(s, name); }, aliases });
+/** Screen readers: a row's fields, menus and switches are named by the row (Obsidian does not link them). */
+function label(s: Setting, name = s.nameEl.textContent ?? ""): Setting {
+  for (const e of Array.from(s.controlEl.querySelectorAll("input, textarea, select"))) if (!e.hasAttribute("aria-label")) e.setAttribute("aria-label", name);
+  return s;
+}
 /** What joining shares from this device, by its What syncs choices, e.g. "Notes, canvases, bases, images and Obsidian settings". */
 function shared(skip: readonly string[]): string {
   const on = (k: string) => !skip.includes(k);
@@ -436,7 +450,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   }
 
   private back(): (b: ExtraButtonComponent) => unknown {
-    return (b) => { b.setIcon("arrow-left").setTooltip("Back").onClick(() => this.go(null)); };
+    return (b) => { b.setIcon("arrow-left").setTooltip("Back").onClick(() => this.go(null)); b.extraSettingsEl.addClass("tgsync-back"); };
   }
 
   private waiting(): SettingDefinitionItem {
@@ -490,7 +504,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
             const invite = this.invite; // the one confirmed, even if an invite link opens meanwhile
             s.checkInvite(invite); // a typo is told now, before logging in
-            if (!await confirm(this.app, "Join and share this vault's files?", `${shared(p.settings.skip)} already in this vault ` +
+            if (!await confirm(this.app, "Join and share files?", `${shared(p.settings.skip)} already in this vault ` +
               "are shared with the vault's members as soon as you are in, unless you are let in as a viewer (a viewer's files are not uploaded). " +
               "To keep a file private, move it out of this vault first.", "Join and share")) return;
             const w = await s.joinNew(invite, p.settings, loginPrompts(this.app));
@@ -513,7 +527,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Restore keys from a backup", extraButtons: [this.back()], items: [
         row("Paste the backup", "The text that starts with -----BEGIN AGE ENCRYPTED FILE-----.", (r) => r.addTextArea((t) => {
           t.setPlaceholder("-----BEGIN AGE ENCRYPTED FILE-----").onChange((v) => { text = v; });
-        })),
+        }).settingEl.addClass("tgsync-wide")),
         row("Its password", "Then press Restore. Stop using the old device if you still have it: two devices with the same keys get in each other's way.", (r) => r
           .addText((t) => { t.inputEl.type = "password"; t.onChange((v) => { password = v.trim(); }); })
           .addButton((b) => b.setButtonText("Restore").setCta().onClick(() => busy(b, async () => {
@@ -526,7 +540,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
               new Notice("tgsync: keys restored. Join your vault with its invite: you are in at once, with your old rights.", 15_000);
               this.go(null);
             }
-          }))), ["backup", "restore"]),
+          }))).settingEl.addClass("tgsync-wide"), ["backup", "restore"]),
       ],
     };
   }
@@ -658,7 +672,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         row("Folders not to sync", "From the vault's top, one per line, for example Archive or Work/Private.", (r) => r.addTextArea((t) => {
           t.setPlaceholder("Archive").setValue(p.settings.skipFolders).onChange((v) => { p.settings.skipFolders = v; });
           t.inputEl.addEventListener("change", () => void p.saveChoices());
-        }), ["exclude", "ignore", "folders"]),
+        }).settingEl.addClass("tgsync-wide"), ["exclude", "ignore", "folders"]),
       ],
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
