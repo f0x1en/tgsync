@@ -484,13 +484,14 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Join a vault", extraButtons: [this.back()], items: [
         row("Paste the invite link", (s.loggedIn() ? "Then press Join. "
           : `Then press Join and log in to Telegram: ${(Platform.isMobile ? "your phone number, then the code Telegram sends you" : "scan a QR code with Telegram on your phone (or use your phone number)")}. `) +
-            "The vault's owner then lets you in: you get a code to check with them.", (r) => { r
+            "If you are not a member yet, the vault's owner then lets you in: you get a code to check with them. With restored keys you are in at once.", (r) => { r
           .addText((t) => t.setPlaceholder("https://f0x1en.github.io/tgsync-web/#invite=…").setValue(this.invite).onChange((v) => { this.invite = v; }))
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
-            s.checkInvite(this.invite); // a typo is told now, before logging in
+            const invite = this.invite; // the one confirmed, even if an invite link opens meanwhile
+            s.checkInvite(invite); // a typo is told now, before logging in
             if (!await confirm(this.app, "Join and share this vault's files?", `${shared(p.settings.skip)} already in this vault ` +
               "are shared with the vault's members as soon as you are in. To keep a file private, move it out of this vault first.", "Join and share")) return;
-            const w = await s.joinNew(this.invite, p.settings, loginPrompts(this.app));
+            const w = await s.joinNew(invite, p.settings, loginPrompts(this.app));
             if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
             else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
             this.invite = "";

@@ -517,6 +517,8 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       assert.equal(draw().field.value, "not an invite", "the field keeps the text to fix");
 
       const line = await a.setup.invite();
+      const group = a.host.cfg().chat.slice("sandbox:".length), messages = () => readdirSync(group, { recursive: true }).length;
+      const before = [messages(), (await a.setup.members()).members.length];
       r = draw();
       r.field.change(line);
       const first = r.join(), again = r.join();
@@ -528,18 +530,21 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       answer(false);
       await first;
       assert.ok(logins === 0 && asks === 0 && !b.setup.isWaiting() && !b.host.cfg(), "Cancel: not logged in, nothing asked, not set up");
+      assert.deepEqual([messages(), (await a.setup.members()).members.length], before, "the group: no new message (no request, no upload), same members");
       assert.equal(draw().field.value, line, "the invite stays");
 
       const go = draw().join();
+      b.tab.openJoin("an invite link opened meanwhile");
       answer(true);
       await go;
       assert.ok(logins === 1 && asks === 1 && b.setup.isWaiting(), "Join and share: logged in, asked once");
+      assert.equal(messages(), before[0] + 1, "the request is the one new message");
       assert.deepEqual(b.tab.getSettingDefinitions().map((g: any) => g.heading), ["Waiting to be let in"]);
 
       b.setup.cancelJoin(); // already logged in: the next try skips the login
       b.tab.go("join");
       r = draw();
-      assert.match(r.desc, /^Then press Join\. The vault's owner/);
+      assert.match(r.desc, /^Then press Join\. If you are not a member yet/);
       r.field.change(line);
       const back = r.join();
       answer(true);
