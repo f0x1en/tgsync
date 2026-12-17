@@ -923,4 +923,5 @@ test("what syncs by default: notes, pictures, files with no extension and Obsidi
     const ig = vaultIgnore("Private/\ndrafts.md\n*.log", deviceIgnore(skip, "", ".obsidian"));
     assert.ok(["Private/secret.md", "Private/README", "drafts.md", "x.log"].every(ig), skip.join());
   }
+  assert.ok(!vaultIgnore("!.trash/", deviceIgnore(["audio"], "", ".obsidian"))(".trash/old.md"), "the vault's own ! rules still work");
 });

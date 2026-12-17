@@ -8,8 +8,10 @@ cd "$(dirname "$0")/.."
 REPO=$(pwd)
 T="${XDG_CACHE_HOME:-$HOME/.cache}/tgsync-store-check"
 mkdir -p "$T"
-[ -d "$T/node_modules/eslint-plugin-obsidianmd" ] && [ -d "$T/node_modules/stylelint-config-obsidianmd" ] ||
-  npm i --prefix "$T" --no-audit --no-fund --silent eslint@9 eslint-plugin-obsidianmd typescript-eslint stylelint stylelint-config-obsidianmd || exit 1
+# reinstalled weekly: the store runs the latest rules
+[ -n "$(find "$T/installed" -mtime -7 2>/dev/null)" ] || {
+  npm i --prefix "$T" --no-audit --no-fund --silent eslint@9 eslint-plugin-obsidianmd@latest typescript-eslint stylelint stylelint-config-obsidianmd@latest || exit 1
+  touch "$T/installed"; }
 cat > "$T/eslint.config.mjs" <<EOF
 import obsidianmd from "eslint-plugin-obsidianmd";
 export default [

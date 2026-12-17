@@ -49,6 +49,6 @@ export function makeIgnore(extra = ""): (rel: string) => boolean {
 
 /** The vault's .tgsyncignore and this device's choices, each on its own: a device's "!" rules never sync what the vault leaves out. */
 export function vaultIgnore(vault: string, device: string): (rel: string) => boolean {
-  const v = makeIgnore(vault), d = makeIgnore(device);
-  return (rel) => v(rel) || d(rel);
+  const v = makeIgnore(vault), d = ignore().add(device); // no defaults in d: a vault "!" rule may still override them
+  return (rel) => v(rel) || d.ignores(rel);
 }
