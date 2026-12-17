@@ -13,7 +13,7 @@ import {
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
-import { decodeInvite, inviteLink, readInvite, type JoinRequest, type Role } from "../host/src/protocol.ts";
+import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
 
@@ -175,12 +175,17 @@ export class VaultSetup {
   /** Removed from this vault: ask to join it again with the invite this folder joined with. -> as join(). */
   rejoin(): Promise<Waiting | null> { return this.join(this.host.cfg()?.code); }
 
+  /** A pasted invite (the link, or the bare invite), checked here without Telegram. -> [invite line, invite]. */
+  checkInvite(pasted: string): [string, Invite] {
+    const line = readInvite(pasted).code.trim();
+    if (!line) throw new SetupError("Paste the invite link you were sent.");
+    try { return [line, decodeInvite(line)]; } catch (e) { throw new SetupError((e as Error).message); }
+  }
+
   /** A new device with an invite: the invite brings the Telegram API key, so log in (phone number and
    *  code) and ask to join in one go. -> as join(). */
   async joinNew(pasted: string, adv: Advanced, ask: LoginPrompts): Promise<Waiting | null> {
-    const line = readInvite(pasted).code; // the link, or the bare invite
-    let inv;
-    try { inv = decodeInvite(line); } catch (e) { throw new SetupError((e as Error).message); }
+    const [line, inv] = this.checkInvite(pasted);
     if (!this.loggedIn()) {
       if (this.needsApiKey() && !(adv.apiId.trim() && adv.apiHash.trim())) {
         if (!inv.api) throw new SetupError("This invite carries no Telegram API key (made by an older tgsync). Ask for a new invite, or fill in your own key below.");

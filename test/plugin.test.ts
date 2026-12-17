@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, Setting, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Setting, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { w } from "../host/src/core.ts";
@@ -482,6 +482,86 @@ test("a new device joins with only the invite: it brings the inviter's API key; 
     assert.deepEqual(loadCreds("carol"), { api_id: 4242, api_hash: "0123456789abcdef0123456789abcdef", proxy: null }, "key saved from the invite");
     assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "asked to join");
     await b.onunload();
+  });
+});
+
+test("joining: a typo is told before logging in; nothing is asked or shared until Join and share; one request for two taps", async () => {
+  await both(async (a) => {
+    const E = join(tmp, "erin");
+    mkdirSync(E, { recursive: true });
+    writeFileSync(join(E, "mine.md"), "erin's note\n");
+    writeFileSync(join(E, "song.mp3"), "la"); // audio: off by default on a new device
+    const b = await start(E, { account: "erin" });
+    let logins = 0, asks = 0;
+    b.setup.loggedIn = () => logins > 0;
+    b.setup.login = async () => { logins++; return "Erin"; };
+    const post = Vault.postJoinRequest;
+    Vault.postJoinRequest = (...x: Parameters<typeof post>) => { asks++; return post(...x); };
+    try {
+      b.tab.go("join");
+      /** The join row, drawn: its field, its Join button and its text. */
+      const draw = () => {
+        const item = b.tab.getSettingDefinitions()[0].items[0], s = new Setting();
+        item.render(s);
+        return { desc: item.desc as string, field: s.texts[0], join: () => s.controlEl.kids.find((k: any) => k.text === "Join").click() };
+      };
+      const answer = (yes: boolean) => (modals.at(-1)!.contentEl as any).kids.flatMap((k: any) => k.kids).find((k: any) => k.text === (yes ? "Join and share" : "Cancel")).click();
+      let r = draw();
+      assert.match(r.desc, /log in to Telegram.*lets you in/);
+
+      r.field.change("not an invite");
+      notices.length = 0;
+      await r.join();
+      assert.equal(modals.length, 0, "a typo: no question");
+      assert.ok(notices.length === 1 && logins === 0 && asks === 0, `told at once, before logging in: ${notices}`);
+      assert.equal(draw().field.value, "not an invite", "the field keeps the text to fix");
+
+      const line = await a.setup.invite();
+      r = draw();
+      r.field.change(line);
+      const first = r.join(), again = r.join();
+      await again;
+      assert.equal(modals.length, 1, "asked once, also for two taps");
+      assert.equal(modals[0].titleEl.text, "Join and share this vault's files?");
+      const said = (modals[0].contentEl as any).kids.find((k: any) => /shared/.test(k.text)).text;
+      assert.match(said, /^Notes, images and Obsidian settings already in this vault are shared/, "what this device's choices share");
+      answer(false);
+      await first;
+      assert.ok(logins === 0 && asks === 0 && !b.setup.isWaiting() && !b.host.cfg(), "Cancel: not logged in, nothing asked, not set up");
+      assert.equal(draw().field.value, line, "the invite stays");
+
+      const go = draw().join();
+      answer(true);
+      await go;
+      assert.ok(logins === 1 && asks === 1 && b.setup.isWaiting(), "Join and share: logged in, asked once");
+      assert.deepEqual(b.tab.getSettingDefinitions().map((g: any) => g.heading), ["Waiting to be let in"]);
+
+      b.setup.cancelJoin(); // already logged in: the next try skips the login
+      b.tab.go("join");
+      r = draw();
+      assert.match(r.desc, /^Then press Join\. The vault's owner/);
+      r.field.change(line);
+      const back = r.join();
+      answer(true);
+      await back;
+      assert.ok(logins === 1 && asks === 2 && b.setup.isWaiting(), "asked again without a new login");
+
+      const w = await b.setup.waiting();
+      const asked = (await requests(a)).filter((q) => q.code === w!.code);
+      assert.equal(asked.length, 1);
+      await a.setup.accept(asked[0]);
+      a.decided(asked[0]);
+      await b.sync(false);
+      assert.equal(b.state, "synced", "the first sync, once let in");
+      await a.sync(false);
+      assert.equal(readFileSync(join(A, "mine.md"), "utf8"), "erin's note\n", "the note is shared");
+      assert.ok(!existsSync(join(A, "song.mp3")), "audio is not, as the question said");
+      const erin = (await a.setup.members()).members.find((m: any) => m.name.includes(w!.code));
+      await a.setup.remove(erin!.id); // the vault as the next tests expect it
+    } finally {
+      Vault.postJoinRequest = post;
+      await b.onunload();
+    }
   });
 });
 

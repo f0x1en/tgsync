@@ -33,14 +33,19 @@ export class Plugin {
   async saveData(d: unknown) { this.data = d; }
 }
 export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
+export class TextComponent { value = ""; inputEl = { type: "", addEventListener() {} }; change = (_v: string) => {};
+  setPlaceholder() { return this; } setValue(v: string) { this.value = v; return this; } onChange(f: (v: string) => unknown) { this.change = (v) => { this.value = v; f(v); }; return this; } }
 export class Setting {
-  nameEl = new El(); controlEl = new El();
-  constructor(_el?: unknown) {}
-  setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; } addText() { return this; } addToggle() { return this; }
+  nameEl = new El(); controlEl = new El(); settingEl = new El(); texts: TextComponent[] = [];
+  constructor(el?: unknown) { if (el instanceof El) el.kids.push(this.controlEl); }
+  setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; } addToggle() { return this; }
+  addText(f?: (t: TextComponent) => unknown) { const t = new TextComponent(); this.texts.push(t); f?.(t); return this; }
   addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
 }
-export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() {} close() {} onClose() {} }
-export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } setDisabled() { return this; }
+/** Open windows, newest last; close() takes one off. */
+export const modals: Modal[] = [];
+export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
+export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
   onClick(f: () => unknown) { const e = this.el?.kids.at(-1); if (e) (e as any).click = f; return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
 export type WorkspaceLeaf = any;
