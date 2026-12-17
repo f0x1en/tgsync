@@ -16,6 +16,8 @@ class El {
   empty() { this.kids = []; }
   createEl(_tag?: string, o?: { text?: string; cls?: string }) { const e = new El(); e.text = o?.text ?? ""; if (o?.cls) e.classes.push(o.cls); this.kids.push(e); return e; }
   createDiv(o?: { text?: string; cls?: string }) { return this.createEl("div", o); }
+  doc = { activeElement: null };
+  contains() { return false; }
   querySelectorAll() { return []; }
   querySelector() { return null; }
 }

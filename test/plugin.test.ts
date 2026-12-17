@@ -20,7 +20,7 @@ import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
 import { CHOICES, DEFAULT_SKIP, deviceIgnore } from "../src/choices.ts";
-import { makeIgnore } from "../host/src/paths.ts";
+import { makeIgnore, vaultIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
 
@@ -911,12 +911,16 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
 test("what syncs by default: notes, pictures, files with no extension and Obsidian settings; PDFs, audio, video and other files only when turned on", () => {
   const synced = (skip: string[]) => {
     const ig = makeIgnore(deviceIgnore(skip, "", ".obsidian"));
-    return ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/workspace.json", ".trash/old.md", ".tgsyncignore"]
+    return ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".obsidian/workspace.json", ".trash/old.md", ".tgsyncignore"]
       .filter((p) => !ig(p));
   };
-  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "Makefile", "keys/credentials", ".obsidian/app.json", ".tgsyncignore"]);
-  assert.deepEqual(synced([...DEFAULT_SKIP, "noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", ".obsidian/app.json", ".tgsyncignore"], "no extension: its own switch");
-  assert.deepEqual(synced(["noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".tgsyncignore"], "only those left out");
-  assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".tgsyncignore"]);
-  assert.deepEqual(synced([]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"]);
+  assert.deepEqual(synced([...DEFAULT_SKIP, "noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"], "no extension: its own switch");
+  assert.deepEqual(synced(["noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"], "only those left out");
+  assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"]);
+  assert.deepEqual(synced([]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"]);
+  for (const skip of [[], DEFAULT_SKIP, ["noext"], ["noext", "other"]]) { // a device's "!" rules never sync what the vault leaves out
+    const ig = vaultIgnore("Private/\ndrafts.md\n*.log", deviceIgnore(skip, "", ".obsidian"));
+    assert.ok(["Private/secret.md", "Private/README", "drafts.md", "x.log"].every(ig), skip.join());
+  }
 });
