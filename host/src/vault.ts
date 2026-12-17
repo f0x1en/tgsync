@@ -4,7 +4,7 @@
 // and moves bytes. No printing, no prompts.
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
 import type { Files, Stat } from "./files.ts";
-import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, makeIgnore, normalize } from "./paths.ts";
+import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, normalize, vaultIgnore } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
 import { DEFAULT_CHUNK, INLINE_MAX, KIND, openChunk, sealChunk, type Identity, type JoinRequest, type Member, type Role } from "./protocol.ts";
 import { OfflineError, type Transport } from "./transport.ts";
@@ -161,14 +161,14 @@ export class Vault {
     const signing = Vault.signing(me);
     const state = await LocalState.load(files);
     const text = async (p: string) => await files.stat(p) ? dec.decode(await files.read(p)) : "";
-    const ig = `${await text(".tgsyncignore")}\n${await text(DEVICE_IGNORE_FILE)}`;
+    const ig = vaultIgnore(await text(".tgsyncignore"), await text(DEVICE_IGNORE_FILE));
     let engine: w.Engine;
     if (await files.stat(ENGINE_FILE)) {
       engine = w.Engine.load(me.secret, me.recipient, signing, await files.read(ENGINE_FILE));
     } else {
       engine = new w.Engine(me.secret, me.recipient, signing, undefined);
     }
-    const v = new Vault(files, me, transport, engine, state, makeIgnore(ig));
+    const v = new Vault(files, me, transport, engine, state, ig);
     v.adoptSeq();
     return v;
   }

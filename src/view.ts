@@ -58,6 +58,7 @@ export class SyncView extends ItemView {
     const shape = [p.paused, fast, again, again && failed(p)].join();
     if (shape !== this.drawn) { // the same buttons stay (and keep focus)
       this.drawn = shape;
+      const doc = e.buttons.doc, had = e.buttons.contains(doc.activeElement) ? doc.activeElement?.textContent : null;
       e.buttons.empty();
       if (p.paused) new ButtonComponent(e.buttons).setButtonText("Resume").setCta().onClick(() => p.resume());
       else {
@@ -66,6 +67,10 @@ export class SyncView extends ItemView {
         if (again) new ButtonComponent(e.buttons).setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => void p.sync(true));
       }
       new ButtonComponent(e.buttons).setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open());
+      if (had != null) { // focus was on a button that just went: same button if still there, else the first
+        const bs = Array.from(e.buttons.querySelectorAll("button"));
+        (bs.find((b) => b.textContent === had) ?? bs[0])?.focus();
+      }
     }
     e.why.setText(fast ? "Speed up: ignores tgsync's slow-down until this sync ends. If Telegram is still strict, it makes this account wait longer." : "");
     e.why.toggle(fast);
