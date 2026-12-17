@@ -347,11 +347,12 @@ type Team = Awaited<ReturnType<TgsyncPlugin["setup"]["members"]>>;
 /** A row with buttons or inputs, drawn by `render`. */
 const row = (name: string, desc: string, draw: (s: Setting) => unknown, aliases?: string[]): SettingDefinition =>
   ({ name, desc, render: (s) => { draw(s); }, aliases });
-/** What joining shares from this device, by its What syncs choices, e.g. "Notes, images and Obsidian settings". */
+/** What joining shares from this device, by its What syncs choices, e.g. "Notes, canvases, bases, images and Obsidian settings". */
 function shared(skip: readonly string[]): string {
   const on = (k: string) => !skip.includes(k);
-  const kinds = ["Notes", ...(["images", "pdf", "audio", "video", "other"] as const).filter(on).map((k) => k === "pdf" ? "PDFs" : CHOICES[k].name.toLowerCase())];
-  if ((["appearance", "hotkeys", "plugins", "settings"] as const).some(on)) kinds.push("Obsidian settings");
+  const kinds = ["Notes", "canvases", "bases", ...(["images", "pdf", "audio", "video", "other"] as const).filter(on).map((k) => k === "pdf" ? "PDFs" : CHOICES[k].name.toLowerCase())];
+  if (on("plugins")) kinds.push("community plugins");
+  if ((["appearance", "hotkeys", "settings"] as const).some(on)) kinds.push("Obsidian settings");
   return kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0];
 }
 /** A paragraph of text (an item with no name is drawn only through render). */
@@ -490,7 +491,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
             const invite = this.invite; // the one confirmed, even if an invite link opens meanwhile
             s.checkInvite(invite); // a typo is told now, before logging in
             if (!await confirm(this.app, "Join and share this vault's files?", `${shared(p.settings.skip)} already in this vault ` +
-              "are shared with the vault's members as soon as you are in. To keep a file private, move it out of this vault first.", "Join and share")) return;
+              "are shared with the vault's members as soon as you are in, unless you are let in as a viewer (a viewer's files are not uploaded). " +
+              "To keep a file private, move it out of this vault first.", "Join and share")) return;
             const w = await s.joinNew(invite, p.settings, loginPrompts(this.app));
             if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
             else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }

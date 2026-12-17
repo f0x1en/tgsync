@@ -526,7 +526,7 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       assert.equal(modals.length, 1, "asked once, also for two taps");
       assert.equal(modals[0].titleEl.text, "Join and share this vault's files?");
       const said = (modals[0].contentEl as any).kids.find((k: any) => /shared/.test(k.text)).text;
-      assert.match(said, /^Notes, images and Obsidian settings already in this vault are shared/, "what this device's choices share");
+      assert.match(said, /^Notes, canvases, bases, images, community plugins and Obsidian settings already in this vault are shared .*unless you are let in as a viewer/, "what this device's choices share");
       answer(false);
       await first;
       assert.ok(logins === 0 && asks === 0 && !b.setup.isWaiting() && !b.host.cfg(), "Cancel: not logged in, nothing asked, not set up");
