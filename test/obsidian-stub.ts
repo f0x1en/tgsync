@@ -15,6 +15,8 @@ class El {
   empty() { this.kids = []; }
   createEl(_tag?: string, o?: { text?: string; cls?: string }) { const e = new El(); e.text = o?.text ?? ""; if (o?.cls) e.classes.push(o.cls); this.kids.push(e); return e; }
   createDiv(o?: { text?: string; cls?: string }) { return this.createEl("div", o); }
+  querySelectorAll() { return []; }
+  querySelector() { return null; }
 }
 export class Plugin {
   bars: El[] = []; commands: { id: string; callback: () => unknown }[] = [];
@@ -45,7 +47,7 @@ export class Setting {
 /** Open windows, newest last; close() takes one off. */
 export const modals: Modal[] = [];
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
-export class ButtonComponent { constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
+export class ButtonComponent { buttonEl = { isConnected: false, focus() {}, doc: { activeElement: null, body: {} } }; constructor(private el?: El) {} setButtonText(t: string) { this.el?.createEl("button", { text: t, cls: "button" }); return this; } setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
   onClick(f: () => unknown) { const e = this.el?.kids.at(-1); if (e) (e as any).click = f; return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
 export type WorkspaceLeaf = any;
