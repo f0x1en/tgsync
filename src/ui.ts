@@ -445,9 +445,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
       return;
     }
     if (key.startsWith("config:")) { // a Vault configuration sync switch
-      const k = key.slice(7), rest = p.settings.config.filter((x) => x !== k);
+      const k = key.slice(7), rest = p.settings.config.filter((x) => x !== k), name = CONFIG[k as keyof typeof CONFIG]?.name ?? k;
+      if (value && p.host?.cfg() && !await confirm(this.app, `Sync ${name}?`, `The vault's ${name.toLowerCase()} replace${name.endsWith("s") ? "" : "s"} this device's.`, "Sync")) { this.update(); return; }
       p.settings.config = value ? [...rest, k] : rest;
-      await p.saveChoices();
+      await p.saveChoices(!!value);
       return;
     }
     Object.assign(p.settings, { [key]: typeof value === "string" ? value.trim() : value });

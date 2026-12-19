@@ -258,7 +258,11 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   /** What syncs changed (settings): save it, write this device's ignore file, sync with the new rules. */
-  async saveChoices(): Promise<void> {
+  /** A settings switch was turned on: at the next sync the vault's settings replace this device's own. */
+  private takeConfig = false; // shortcut: kept in memory only, so a restart before that sync gives conflict copies instead; persist if seen
+
+  async saveChoices(takeConfig = false): Promise<void> {
+    this.takeConfig ||= takeConfig;
     await this.save();
     await this.writeChoices();
     void this.sync(false);
@@ -311,7 +315,10 @@ export default class TgsyncPlugin extends Plugin {
     this.show(this.paused ? "paused" : "syncing");
     try {
       await this.saveEditors();
-      const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const);
+      const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => {
+        if (this.takeConfig) { await v.takeVaultConfig(); this.takeConfig = false; }
+        return [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const;
+      });
       this.readOnly = readOnly;
       this.tell(pushed, pulled, loud);
       this.record(pushed, pulled);

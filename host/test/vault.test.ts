@@ -671,6 +671,27 @@ test("what this device syncs: folders not picked are not downloaded (nor deleted
   await cleanup();
 });
 
+test("an Obsidian setting turned on later: the vault's copy replaces this device's, no conflict copy", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  const reopen = async (p: Peer) => { const v = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport()); p.vault.engine.free(); p.vault = v; };
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["."], []));
+  await reopen(b);
+  await a.write(".obsidian/hotkeys.json", "vault's");
+  await sync(a);
+  await b.write(".obsidian/hotkeys.json", "bob's own");
+  await sync(b);
+  assert.equal(await b.read(".obsidian/hotkeys.json"), "bob's own", "off: this device keeps its own");
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["."], [], [], ["hotkeys"]));
+  await reopen(b);
+  await b.vault.takeVaultConfig();
+  const r = await sync(b);
+  await sync(a);
+  assert.deepEqual(r.conflicts, []);
+  assert.deepEqual([await b.read(".obsidian/hotkeys.json"), await a.read(".obsidian/hotkeys.json")], ["vault's", "vault's"]);
+  assert.deepEqual((await b.files()).filter((f) => f.includes("conflict")), []);
+  await cleanup();
+});
+
 test("progress: each file uploaded or downloaded is counted against the total", async () => {
   const { a, b, cleanup } = await pair();
   for (let i = 0; i < 25; i++) await a.write(`n${i}.md`, `note ${i}\n`);

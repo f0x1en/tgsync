@@ -922,3 +922,25 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
   const none = makeIgnore(deviceIgnore([], []));
   assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".tgsyncignore"], "nothing picked: nothing syncs");
 });
+
+test("an Obsidian settings switch turned on asks, then takes the vault's copy (no conflict copy)", async () => {
+  await both(async (a, b) => {
+    mkdirSync(join(A, ".obsidian"), { recursive: true }); mkdirSync(join(B, ".obsidian"), { recursive: true });
+    a.settings.config = ["hotkeys"];
+    writeFileSync(join(A, ".obsidian", "hotkeys.json"), "alice's\n");
+    await a.saveChoices(); await a.running; await a.sync(false);
+    writeFileSync(join(B, ".obsidian", "hotkeys.json"), "bob's\n");
+    await b.sync(false);
+    const on = b.tab.setControlValue("config:hotkeys", true);
+    await until(() => modals.length > 0);
+    assert.equal(modals.at(-1)!.titleEl.text, "Sync Hotkeys?");
+    assert.equal(modals.at(-1)!.contentEl.kids[0].text, "The vault's hotkeys replace this device's.");
+    button(modals.at(-1)!.contentEl, "Sync").click();
+    await on; await b.running; await a.sync(false);
+    assert.deepEqual([readFileSync(join(B, ".obsidian", "hotkeys.json"), "utf8"), readFileSync(join(A, ".obsidian", "hotkeys.json"), "utf8")], ["alice's\n", "alice's\n"]);
+    assert.deepEqual([...readdirSync(join(A, ".obsidian")), ...readdirSync(join(B, ".obsidian"))].filter((f) => f.includes("conflict")), []);
+    assert.ok(!b.activity.some(([, t]: [number, string]) => t.startsWith("Changed on two devices")), "no conflict copy anywhere");
+    a.settings.config = b.settings.config = [];
+    await a.saveChoices(); await b.saveChoices(); await a.running; await b.running;
+  });
+});
