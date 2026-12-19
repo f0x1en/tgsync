@@ -944,3 +944,16 @@ test("an Obsidian settings switch turned on asks, then takes the vault's copy (n
     await a.saveChoices(); await b.saveChoices(); await a.running; await b.running;
   });
 });
+
+test("0.3.29 settings: the whole vault still syncs, minus the kinds and folders left out; its settings switches on", async () => {
+  const p = await start(A, { account: "alice", skip: ["audio"], skipFolders: "Old" });
+  try {
+    assert.deepEqual([p.settings.folders, p.settings.skipFolders, p.settings.skip], [["."], ["Old"], ["audio"]]);
+    assert.deepEqual([...p.settings.config].sort(), ["app", "appearance", "communityPlugins", "corePlugins", "coreSettings", "hotkeys", "plugins", "themes"]);
+    const ig = makeIgnore(readFileSync(join(A, ".tgsync", "ignore"), "utf8"));
+    assert.deepEqual(["top.md", "Old/x.md", "a.mp3", "a.pdf", ".obsidian/appearance.json"].filter((f) => !ig(f)), ["top.md", "a.pdf", ".obsidian/appearance.json"]);
+    assert.deepEqual((await p.loadData()).folders, ["."], "saved");
+  } finally {
+    p.settings.folders = []; p.settings.config = []; await p.saveChoices(); await p.running; await p.onunload();
+  }
+});

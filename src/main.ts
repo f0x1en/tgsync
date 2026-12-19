@@ -9,7 +9,7 @@ import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
-import { DEFAULT_SKIP, deviceIgnore } from "./choices.ts";
+import { DEFAULT_SKIP, KINDS, deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
@@ -75,7 +75,8 @@ export default class TgsyncPlugin extends Plugin {
 
   async onload(): Promise<void> {
     setConfigDir(this.app.vault.configDir); // the built-in rules (per-device UI state, this plugin) live there
-    this.settings = { ...DEFAULTS, ...(await this.loadData() as Partial<Settings> | null) };
+    const saved = await this.loadData() as Partial<Settings> | null;
+    this.settings = { ...DEFAULTS, ...saved };
     if (typeof this.settings.skipFolders === "string") this.settings.skipFolders = (this.settings.skipFolders as string).split(/[\n,]/).map((f) => f.trim()).filter(Boolean); // before 0.3.30: text
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
@@ -114,6 +115,7 @@ export default class TgsyncPlugin extends Plugin {
     usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
     await this.host.load();
+    if (saved && !("folders" in saved) && this.host.cfg()) await this.fromOld(saved.skip ?? ["audio", "video", "pdf", "other"]);
     this.host.onNews(() => this.autoSync());
     this.host.progress = (verb, done, total, path) => this.showProgress(verb, done, total, path); // another device changed something: fetch it now, not at the next look
     this.host.gate = () => this.unpaused ?? Promise.resolve();
@@ -258,6 +260,17 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   /** What syncs changed (settings): save it, write this device's ignore file, sync with the new rules. */
+  /** Settings of 0.3.29 and before (`skip`: the kinds left out then): the whole vault synced, its Obsidian settings too. */
+  private async fromOld(skip: string[]): Promise<void> {
+    const had = (k: string) => !skip.includes(k);
+    this.settings.folders = ["."];
+    this.settings.skip = skip.filter((k) => k in KINDS); // "noext" left out alone: those files sync now (one switch, "other")
+    this.settings.config = [...had("settings") ? ["app", "corePlugins", "coreSettings"] : [], ...had("appearance") ? ["appearance", "themes"] : [],
+      ...had("hotkeys") ? ["hotkeys"] : [], ...had("plugins") ? ["communityPlugins", "plugins"] : []];
+    await this.save();
+    await this.writeChoices();
+  }
+
   /** A settings switch was turned on: at the next sync the vault's settings replace this device's own. */
   private takeConfig = false; // shortcut: kept in memory only, so a restart before that sync gives conflict copies instead; persist if seen
 
