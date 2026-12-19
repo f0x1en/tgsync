@@ -682,7 +682,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
         const all = [...(key === "folders" ? ["."] : []), ...await this.folders(paths)].filter((f) => !list.includes(f));
         if (!all.length) throw new Error("no other folders in this vault");
         new FolderPicker(this.app, all, (f) => void (async () => {
-          const n = paths.filter((x) => f === "." || x.startsWith(f + "/")).length;
+          const a = this.app.vault.adapter, inF = paths.filter((x) => f === "." || x.startsWith(f + "/"));
+          const n = (await Promise.all(inF.map((x) => a.exists(x)))).filter((here) => !here).length; // only what this device lacks
           if (key === "folders" && !await confirm(this.app, `Sync ${f === "." ? "the whole vault" : f}?`, (n ? `${n === 1 ? "1 file" : `${n} files`} in the vault come${n === 1 ? "s" : ""} down. ` : "") +
             "Your files in it are uploaded, encrypted, for every member: Telegram keeps what was uploaded.", "Sync")) return;
           await set(f === "." ? ["."] : [...list, f]); // the whole vault takes in every folder
