@@ -22,7 +22,8 @@ class El {
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}
   addClass(c: string) { this.classes.push(c); }
-  onClickEvent(_f: () => void) {}
+  clicked?: (e: unknown) => void;
+  onClickEvent(f: (e: unknown) => void) { this.clicked = f; }
   empty() { this.kids = []; }
   createEl(_tag?: string, o?: { text?: string; cls?: string }) { const e = new El(); e.text = o?.text ?? ""; if (o?.cls) e.classes.push(o.cls); this.kids.push(e); return e; }
   createDiv(o?: { text?: string; cls?: string }) { return this.createEl("div", o); }
@@ -59,6 +60,9 @@ export class Setting {
   addExtraButton() { return this; }
 }
 /** Open windows, newest last; close() takes one off. */
+export const menus: Menu[] = [];
+export class MenuItem { title = ""; f = () => {}; setTitle(t: string) { this.title = t; return this; } setIcon() { return this; } onClick(f: () => void) { this.f = f; return this; } }
+export class Menu { items: MenuItem[] = []; addItem(f: (i: MenuItem) => void) { const i = new MenuItem(); f(i); this.items.push(i); return this; } showAtMouseEvent() { menus.push(this); } }
 export const modals: Modal[] = [];
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
 export class FuzzySuggestModal extends Modal { setPlaceholder() {} }

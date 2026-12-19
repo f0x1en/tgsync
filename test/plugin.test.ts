@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, Setting, modals, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Setting, menus, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { PutBackModal, VersionsModal } from "../src/ui.ts";
@@ -232,6 +232,21 @@ async function until<T>(f: () => T): Promise<T> {
   for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await new Promise((r) => setTimeout(r, 25)); }
   throw new Error("timed out");
 }
+
+test("the status icon opens Obsidian Sync's menu: pause, version history, sync log, deleted files, activity, settings", async () => {
+  await both(async (a) => {
+    const titles = () => { a.bars[0].clicked({}); return menus.at(-1)!.items.map((i) => i.title); };
+    assert.deepEqual(titles(), ["Pause", "Sync log", "Deleted files", "Sync activity", "Sync settings"], "no open file: no version history");
+    a.app.workspace.getActiveFile = () => ({ path: "x.md" });
+    assert.deepEqual(titles(), ["Pause", "Version history", "Sync log", "Deleted files", "Sync activity", "Sync settings"]);
+    menus.at(-1)!.items[0].f();
+    assert.ok(a.paused, "Pause pauses");
+    assert.equal(titles()[0], "Resume");
+    menus.at(-1)!.items[0].f();
+    assert.ok(!a.paused, "Resume resumes");
+    a.app.workspace.getActiveFile = () => null;
+  });
+});
 
 test("recovery: every put-back first says what changes and that it syncs to everyone; Cancel changes nothing", async () => {
   await both(async (a, b) => {

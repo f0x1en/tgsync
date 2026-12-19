@@ -3,7 +3,7 @@
 // Obsidian Sync. The sync engine runs inside the plugin (no separate program). It uploads your
 // changes a few seconds after you stop typing, and downloads others' changes every 30 seconds (slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
-import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Menu, Notice, Platform, Plugin, TFile } from "obsidian";
 import { Stopped, VaultHost } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
@@ -80,7 +80,7 @@ export default class TgsyncPlugin extends Plugin {
     if (typeof this.settings.skipFolders === "string") this.settings.skipFolders = (this.settings.skipFolders as string).split(/[\n,]/).map((f) => f.trim()).filter(Boolean); // before 0.3.30: text
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
-    this.bar.onClickEvent(() => this.clickBar());
+    this.bar.onClickEvent((e) => this.clickBar(e));
     this.registerView(SYNC_VIEW, (leaf) => new SyncView(leaf, this));
     this.addCommand({ id: "activity", name: "Sync activity (files, progress, pause, speed)", callback: () => void this.openActivity() });
     this.addRibbonIcon("refresh-cw", "Sync now (tgsync)", () => this.sync(true));
@@ -193,11 +193,21 @@ export default class TgsyncPlugin extends Plugin {
     if (!this.paused) void this.sync(false);
   }
 
-  private clickBar(): void {
+  /** Obsidian Sync's status menu (pause, version history, sync log, deleted files, settings), plus the activity pane. */
+  private clickBar(e: MouseEvent): void {
     if (this.pending.length) { this.askAccept(this.pending[0]); return; }
     if (this.state === "not set up" || this.state === "waiting") { this.openSettings(); return; }
     if (this.state === "error" || this.state === "offline") new Notice(`tgsync: ${this.lastError}`, 10_000);
-    void this.openActivity();
+    const m = new Menu(), file = this.app.workspace.getActiveFile();
+    const item = (title: string, icon: string, f: () => unknown) => m.addItem((i) => i.setTitle(title).setIcon(icon).onClick(() => void f()));
+    if (this.paused) item("Resume", "circle-play", () => this.resume());
+    else item("Pause", "pause", () => this.pause());
+    if (file) item("Version history", "history", () => new VersionsModal(this.app, this, file.path).open());
+    item("Sync log", "align-left", () => new LogModal(this.app, this).open());
+    item("Deleted files", "trash-2", () => new PutBackModal(this.app, this, "deleted").open());
+    item("Sync activity", "activity", () => this.openActivity());
+    item("Sync settings", "settings", () => this.openSettings());
+    m.showAtMouseEvent(e);
   }
 
   /** Open the Sync activity pane in the right sidebar (or show it if open). */
