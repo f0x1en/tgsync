@@ -700,14 +700,14 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, list = p.settings[key];
     const set = async (next: string[]) => { p.settings[key] = next; await p.saveChoices(); this.update(); };
     return row(name, list.length ? "" : empty, (r) => {
-      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(list.filter((x) => x !== f))));
+      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(p.settings[key].filter((x) => x !== f))));
       r.addButton((b) => b.setButtonText("Add…").onClick(() => busy(b, async () => {
         const paths = (await this.plugin.setup.known().catch(() => null))?.paths ?? [];
         if (key === "folders" && list.includes(".")) throw new Error("the whole vault syncs already: remove . first to pick folders");
         const all = [...(key === "folders" ? ["."] : []), ...await this.folders(paths)].filter((f) => !list.includes(f));
         if (!all.length) throw new Error("no other folders in this vault");
         new FolderPicker(this.app, all, (f) => void (async () => {
-          const next = f === "." ? ["."] : [...list, f]; // the whole vault takes in every folder
+          const next = f === "." ? ["."] : [...p.settings[key], f]; // the whole vault takes in every folder; the list now, not when drawn (a save can wait behind a sync)
           if (key === "folders") {
             const a = this.app.vault.adapter, s = p.settings, vault = await a.exists(".tgsyncignore") ? await a.read(".tgsyncignore") : "";
             const ig = vaultIgnore(vault, deviceIgnore(next, s.skipFolders, s.skip, s.config, this.app.vault.configDir));

@@ -969,6 +969,17 @@ test("an Obsidian settings switch turned on asks, then takes the vault's copy (n
   });
 });
 
+test("0.3.29 with nothing saved (no switch ever changed): still the whole vault and its settings", async () => {
+  writeFileSync(join(A, ".tgsync", "ignore"), ""); // 0.3.29's file: nothing left out
+  const p = await start(A, null as unknown as object);
+  try {
+    assert.deepEqual([p.settings.folders, p.settings.skip.includes("pdf"), p.settings.config.length], [["."], true, 8]);
+    assert.deepEqual((await p.loadData()).folders, ["."], "saved");
+  } finally {
+    p.settings.folders = []; p.settings.config = []; await p.saveChoices(); await p.running; await p.onunload();
+  }
+});
+
 test("0.3.29 settings: the whole vault still syncs, minus the kinds and folders left out; its settings switches on", async () => {
   const p = await start(A, { account: "alice", skip: ["audio"], skipFolders: "Old" });
   try {

@@ -115,7 +115,8 @@ export default class TgsyncPlugin extends Plugin {
     usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
     await this.host.load();
-    if (saved && !("folders" in saved) && this.host.cfg()) await this.fromOld(saved.skip ?? ["audio", "video", "pdf", "other"]);
+    // 0.3.29 saved nothing until a switch changed: no data but an ignore file there means that version (writeChoices saves now)
+    if (this.host.cfg() && (saved ? !("folders" in saved) : !!await this.host.files.stat(DEVICE_IGNORE_FILE))) await this.fromOld(saved?.skip ?? ["audio", "video", "pdf", "other"]);
     this.host.onNews(() => this.autoSync());
     this.host.progress = (verb, done, total, path) => this.showProgress(verb, done, total, path); // another device changed something: fetch it now, not at the next look
     this.host.gate = () => this.unpaused ?? Promise.resolve();
@@ -267,7 +268,6 @@ export default class TgsyncPlugin extends Plugin {
     this.settings.skip = skip.filter((k) => k in KINDS);
     this.settings.config = [...had("settings") ? ["app", "corePlugins", "coreSettings"] : [], ...had("appearance") ? ["appearance", "themes"] : [],
       ...had("hotkeys") ? ["hotkeys"] : [], ...had("plugins") ? ["communityPlugins", "plugins"] : []];
-    await this.save();
     await this.writeChoices();
   }
 
@@ -275,14 +275,14 @@ export default class TgsyncPlugin extends Plugin {
   private takeConfig = false; // shortcut: kept in memory only, so a restart before that sync gives conflict copies instead; persist if seen
 
   async saveChoices(takeConfig = false): Promise<void> {
-    this.takeConfig ||= takeConfig;
-    await this.save();
     await this.writeChoices();
+    this.takeConfig ||= takeConfig; // after the new rules: a sync queued before them must not use up the flag
     void this.sync(false);
   }
 
   private async writeChoices(): Promise<void> {
     const host = this.host!;
+    await this.save();
     await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.folders, this.settings.skipFolders, this.settings.skip, this.settings.config, this.app.vault.configDir)), Date.now()));
   }
 
