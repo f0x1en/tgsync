@@ -662,12 +662,19 @@ export class TgsyncSettingTab extends PluginSettingTab {
     else if (this.statusEl?.isConnected) this.statusEl.setText(this.statusLine());
   }
 
-  /** Set up: status and its action first; then what syncs, members, history, account and backup; rare options in
-   *  Advanced; stopping last. */
+  /** Set up, in Obsidian Sync's order: the remote vault (Disconnect), status and its action; then what syncs,
+   *  members, history, account and backup; rare options in Advanced. */
   private synced(): SettingDefinitionItem[] {
     const p = this.plugin, s = p.setup;
     return [{
       type: "group", items: [
+        row("Remote vault", "A Telegram group. Disconnect stops syncing on this device; your files stay here.", (r) => r
+          .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
+            if (!await confirm(this.app, "Disconnect this vault?", "It stops syncing on this device. Your files stay here. Others are not affected.", "Disconnect")) return;
+            await s.leave();
+            new Notice("tgsync: this vault no longer syncs on this device.");
+            this.update();
+          }))), ["remote vault", "disconnect", "leave", "unlink", "stop syncing"]),
         row(this.statusLine(), !s.loggedIn() ? "Logged out on this device: log in again to sync."
           : p.readOnly ? "You are a viewer: your changes are not uploaded."
           : !p.settings.folders.length ? "No folders sync yet: add them under Synced folders." : "", (r) => {
@@ -675,7 +682,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           r.setName(this.statusLine());
           if (s.loggedIn()) {
             if (p.paused) r.addButton((b) => b.setButtonText("Resume").onClick(() => { p.resume(); this.update(); })); // as in the pane: no extra sync
-            else r.addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
+            else r.addButton((b) => b.setButtonText("Pause").onClick(() => { p.pause(); this.update(); })).addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
             r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
                 showText(this.app, "Invite", "Send this link to one person or device, or scan the code.", await s.inviteLink(), true);
               })));
@@ -727,17 +734,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             showText(this.app, "Key backup", "Keep this and the password somewhere safe, off this device.", await s.keyBackup(pw));
           }))), ["backup", "keys", "lost device", "export"]),
       ],
-    }, this.advanced(), {
-      type: "group", heading: "Disconnect", items: [
-        row("Disconnect this vault", "Stop syncing it on this device. Your files stay here.", (r) => r
-          .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
-            if (!await confirm(this.app, "Disconnect this vault?", "It stops syncing on this device. Your files stay here. Others are not affected.", "Disconnect")) return;
-            await s.leave();
-            new Notice("tgsync: this vault no longer syncs on this device.");
-            this.update();
-          }))), ["disconnect", "leave", "unlink", "stop syncing"]),
-      ],
-    }];
+    }, this.advanced()];
   }
 
   /** A folder list in one row: a button per folder (press: take it off), then Add…. Adding a synced folder asks first. */

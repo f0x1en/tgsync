@@ -66,14 +66,17 @@ changes notes; **Viewer** only reads (their changes stay on their device; everyo
 
 The code next to a name tells two Sams apart: ask your friend which code they see.
 
-Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then); click it to sync now.
-Settings → tgsync starts with the status, when it last synced, and the button that helps now (Sync now, Resume,
-Try again or Log in) beside **Invite…**. Below, in Obsidian Sync's order: **Selective sync** (**Synced folders** and
+Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then). Click it for Obsidian
+Sync's menu: **Pause** (or **Resume**), **Version history** (of the open file), **Sync log** (filters: All, Errors,
+Skipped, Conflicts; and a search box), **Deleted files**, **Sync activity** and **Sync settings**.
+Settings → tgsync starts with **Remote vault** (the Telegram group, with **Disconnect…**: files stay; then join or
+start another vault there), then the status, when it last synced, **Pause**, and the button that helps now (Sync now,
+Resume, Try again or Log in) beside **Invite…**. Below, in Obsidian Sync's order: **Selective sync** (**Synced folders** and
 **Excluded folders**, each picked from the vault's folders, then the file-kind switches), **Vault configuration sync**,
 members (**Load members** reads them from Telegram), **History** (**Deleted files**, **Version history**: by person
-or by time, the **Sync log**), **Telegram** (account, key backup), **Advanced** (the proxy) and, last, **Disconnect**
-(files stay; then join or start another vault there). Right-click a
-file → **Open version history (tgsync)**. Every way of putting things back first says which files change and asks;
+or by time, the **Sync log**), **Telegram** (account, key backup) and **Advanced** (the proxy). Right-click a
+file → **Open version history (tgsync)**: its versions by day and person on the left, the chosen one on the right with
+**Show changes** and **Restore**. Every way of putting things back first says which files change and asks;
 **Cancel** changes nothing. What it replaces stays in the history, and the change syncs to every member. Removing a member changes the key: they can't read anything new.
 
 tgsync always syncs: your changes a few seconds after you stop typing, others' changes every 30 seconds

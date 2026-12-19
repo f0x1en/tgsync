@@ -335,7 +335,7 @@ test("another program holding the folder: skipped quietly, no error", async () =
 test("the status bar, settings and Sync activity pane agree, and show Synced only after a sync works", async () => {
   await both(async (_a, b) => {
     const pane = paneOf(b);
-    const line = () => b.tab.getSettingDefinitions()[0].items[0].name;
+    const line = () => b.tab.getSettingDefinitions()[0].items[1].name;
     const surfaces = () => [b.bars[0].text, line(), ...paneText(pane)]; // the pane redraws by itself: no draw() here
     assert.deepEqual(surfaces(), ["↻ Checking…", "↻ Checking…", "↻ Checking…"], "startup: not known yet");
 
@@ -448,21 +448,22 @@ test("settings: status and its action first, then grouped; every setting kept an
     b.host.use = realUse;
     const defs = () => b.tab.getSettingDefinitions();
     assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Selective sync", "Vault configuration sync",
-      "Members", "History", "Telegram", "Advanced", "Disconnect"], "in Obsidian Sync's order and names");
+      "Members", "History", "Telegram", "Advanced"], "in Obsidian Sync's order and names");
+    assert.equal(defs()[0].items[0].name, "Remote vault", "first, as in Obsidian Sync: the remote vault, with Disconnect");
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
     for (const n of ["Synced folders", "Excluded folders", "Deleted files", "Version history", "Sync log", "Telegram account",
-      "Back up this device's keys", "Proxy", "Disconnect this vault"]) assert.ok(names.includes(n), `${n} is still there`);
+      "Back up this device's keys", "Proxy", "Remote vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
     assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
       "kind:audio", "kind:images", "kind:noext", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
-      const d = defs()[0].items[0], s = new Setting();
+      const d = defs()[0].items[1], s = new Setting();
       d.render(s);
       return [s.nameEl.text, d.desc, s.controlEl.kids.map((k: any) => k.text)];
     };
-    assert.deepEqual(top(), ["✓ Synced · last synced just now", "", ["Sync now", "Invite…"]], "status, last success, Sync now and Invite");
+    assert.deepEqual(top(), ["✓ Synced · last synced just now", "", ["Pause", "Sync now", "Invite…"]], "status, last success, Pause, Sync now and Invite");
     b.pause();
     assert.deepEqual(top()[2], ["Resume", "Invite…"], "paused: Resume");
     b.resume();
@@ -471,7 +472,7 @@ test("settings: status and its action first, then grouped; every setting kept an
     b.host.use = async () => { throw new Error("boom"); };
     await b.sync(false);
     b.host.use = use;
-    assert.deepEqual(top().slice(0, 1).concat([top()[2]]), ["⚠ Sync problem: boom · last synced just now", ["Try again", "Invite…"]], "a problem: Try again");
+    assert.deepEqual(top().slice(0, 1).concat([top()[2]]), ["⚠ Sync problem: boom · last synced just now", ["Pause", "Try again", "Invite…"]], "a problem: Try again");
     b.readOnly = true;
     assert.match(top()[1], /viewer/, "a viewer is told first");
     b.readOnly = false;
@@ -485,7 +486,7 @@ test("settings: status and its action first, then grouped; every setting kept an
   });
 });
 
-test("settings: Resume resumes, as in the pane: one sync", async () => {
+test("settings: Pause pauses; Resume resumes, as in the pane: one sync", async () => {
   await both(async (_a, b) => {
     await b.sync(false);
     let passes = 0;
@@ -493,12 +494,13 @@ test("settings: Resume resumes, as in the pane: one sync", async () => {
     b.syncOnce = (loud: boolean) => { passes++; return once(loud); };
     const press = (text: string) => {
       const s = new Setting();
-      b.tab.getSettingDefinitions()[0].items[0].render(s);
+      b.tab.getSettingDefinitions()[0].items[1].render(s); // the sync status row, after Remote vault
       const button = s.controlEl.kids.find((k: any) => k.text === text);
       assert.ok(button, `${text} is shown`);
       (button as any).click();
     };
-    b.pause();
+    press("Pause");
+    assert.ok(b.paused, "paused");
     press("Resume");
     await b.running;
     assert.ok(!b.paused, "resumed");
@@ -513,7 +515,7 @@ test("settings: a viewer is told at once, from the members list (before any sync
     await a.setup.setRole(bob.id, "viewer");
     try {
       assert.equal(b.readOnly, false, "no sync yet: not known");
-      const desc = () => b.tab.getSettingDefinitions()[0].items[0].desc;
+      const desc = () => b.tab.getSettingDefinitions()[0].items[1].desc;
       await b.tab.loadTeam();
       assert.ok(b.readOnly, "the members list says viewer");
       assert.match(desc(), /viewer/);
@@ -658,7 +660,7 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       a.decided(asked[0]);
       await b.sync(false);
       assert.equal(b.state, "synced", "the first sync, once let in");
-      assert.match(b.tab.getSettingDefinitions()[0].items[0].desc, /No folders sync yet/);
+      assert.match(b.tab.getSettingDefinitions()[0].items[1].desc, /No folders sync yet/);
       await a.sync(false);
       assert.ok(!existsSync(join(A, "Notes", "mine.md")) && !existsSync(join(A, "top.md")), "no folder picked: nothing shared");
       assert.ok(!existsSync(join(E, "Shared", "s.md")), "nor downloaded");
