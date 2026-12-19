@@ -647,9 +647,9 @@ test("ignored files: the tgsync plugin is never synced; a file synced before and
 });
 
 test("what this device syncs: folders not picked are not downloaded (nor deleted for others); picked later, they come down", async () => {
-  const ig = makeIgnore(deviceIgnore(["Notes", ".obsidian", "A/B"], ["Notes/Old"]));
-  assert.deepEqual(["n.md", "Notes/x.md", "Notes/Old/y.md", ".obsidian/app.json", "A/x.md", "A/B/x.md", "Other/z.md", ".tgsyncignore"].map(ig),
-    [true, false, true, false, true, false, true, false]);
+  const ig = makeIgnore(deviceIgnore(["Notes", ".obsidian", "A/B"], ["Notes/Old"], [], ["app"]));
+  assert.deepEqual(["n.md", "Notes/x.md", "Notes/Old/y.md", ".obsidian/app.json", ".obsidian/hotkeys.json", "A/x.md", "A/B/x.md", "Other/z.md", ".tgsyncignore"].map(ig),
+    [true, false, true, false, true, true, false, true, false]);
   assert.equal(makeIgnore(deviceIgnore([], []))("Notes/x.md"), true, "nothing picked: nothing syncs");
 
   const { a, b, ch, cleanup } = await pair();

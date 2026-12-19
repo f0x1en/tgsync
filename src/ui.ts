@@ -7,7 +7,7 @@ import type TgsyncPlugin from "./main.ts";
 import { QR_HOW, qrCanvas } from "./qr.ts";
 import type { Role } from "../host/src/protocol.ts";
 import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
-import { KINDS } from "./choices.ts";
+import { CONFIG, KINDS } from "./choices.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
 export function ask(app: App, title: string, desc: string, secret = false): Promise<string> {
@@ -432,6 +432,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   getControlValue(key: string): unknown {
     const p = this.plugin;
     if (key.startsWith("kind:")) return !p.settings.skip.includes(key.slice(5));
+    if (key.startsWith("config:")) return p.settings.config.includes(key.slice(7));
     return (p.settings as unknown as Record<string, unknown>)[key];
   }
 
@@ -440,6 +441,12 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (key.startsWith("kind:")) { // a Selective sync switch
       const k = key.slice(5), rest = p.settings.skip.filter((x) => x !== k);
       p.settings.skip = value ? rest : [...rest, k];
+      await p.saveChoices();
+      return;
+    }
+    if (key.startsWith("config:")) { // a Vault configuration sync switch
+      const k = key.slice(7), rest = p.settings.config.filter((x) => x !== k);
+      p.settings.config = value ? [...rest, k] : rest;
       await p.saveChoices();
       return;
     }
@@ -647,6 +654,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
         ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `kind:${k}` } })),
       ],
     }, {
+      type: "group", heading: "Vault configuration sync", items:
+        Object.entries(CONFIG).map(([k, c]): SettingDefinition => ({ name: c.name, control: { type: "toggle", key: `config:${k}` } })),
+    }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
       type: "group", heading: "History & recovery", items: [
@@ -703,7 +713,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }, aliases);
   }
 
-  /** Every folder here (hidden ones too) and of these vault `paths`, but tgsync's own. */
+  /** Every folder here (hidden ones too) and of these vault `paths`, but tgsync's own and the config folder (its switches say). */
   private async folders(paths: string[]): Promise<string[]> {
     const a = this.app.vault.adapter, out = new Set<string>();
     const walk = async (dir: string): Promise<void> => {
@@ -715,7 +725,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     };
     await walk("/");
     for (const p of paths) p.split("/").slice(0, -1).forEach((_, i, a) => out.add(a.slice(0, i + 1).join("/")));
-    return [...out].sort();
+    const cfg = this.app.vault.configDir;
+    return [...out].filter((f) => f !== cfg && !f.startsWith(cfg + "/")).sort();
   }
 
   /** Members loading now, if they are. */

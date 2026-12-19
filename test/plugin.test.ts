@@ -404,14 +404,15 @@ test("settings: status and its action first, then grouped; every setting kept an
   await both(async (_a, b) => {
     await b.sync(false);
     const defs = () => b.tab.getSettingDefinitions();
-    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Folders",
+    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Folders", "Vault configuration sync",
       "Members", "History & recovery", "Account & backup", "Advanced", "Stop syncing"]);
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
     for (const n of ["Synced folders", "Folders not to sync", "Put things back", "Telegram account",
       "Back up this device's keys", "Proxy", "Stop syncing this vault on this device"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
-    assert.deepEqual(keys, ["kind:audio", "kind:images", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind switches");
+    assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
+      "kind:audio", "kind:images", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
       const d = defs()[0].items[0], s = new Setting();
@@ -899,7 +900,7 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
   const ig = makeIgnore(deviceIgnore(["Work", "A/B/", "/A/C", ".obsidian"], ["Work/Secret"]));
   const synced = ["x.md", "Other/x.md", "Work/x.md", "Work/sub/z.png", "Work/Secret/x.md", "A/x.md", "A/B/x.md", "A/C/y.pdf", "A/D/x.md", ".obsidian/app.json", ".obsidian/workspace.json", ".attachments/p.png", ".tgsyncignore"]
     .filter((p) => !ig(p));
-  assert.deepEqual(synced, ["Work/x.md", "Work/sub/z.png", "A/B/x.md", "A/C/y.pdf", ".obsidian/app.json", ".tgsyncignore"]);
+  assert.deepEqual(synced, ["Work/x.md", "Work/sub/z.png", "A/B/x.md", "A/C/y.pdf", ".tgsyncignore"], "the config folder is no folder to pick: its switches say");
   const odd = makeIgnore(deviceIgnore(["[Draft]", "X\\Y"], []));
   assert.deepEqual(["[Draft]/a.md", "D/a.md", "X/Y/a.md", "XY/a.md"].filter((p) => !odd(p)), ["[Draft]/a.md", "X/Y/a.md"], "names taken as written, \\ as /");
   assert.ok(!makeIgnore(deviceIgnore(["."], []))("top.md"), '"." picked: the whole vault');
@@ -910,6 +911,14 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
     ["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", ".tgsyncignore"], "default kinds: notes, canvases, bases and images only");
   const other = makeIgnore(deviceIgnore(["Work"], [], ["audio"]));
   assert.deepEqual(["Work/x.zip", "Work/Makefile", "Work/a.pdf", "Work/a.mp3"].filter((p) => !other(p)), ["Work/x.zip", "Work/Makefile", "Work/a.pdf"], "other types on: any file but the kinds off");
+  const cfg = [".obsidian/app.json", ".obsidian/appearance.json", ".obsidian/hotkeys.json", ".obsidian/core-plugins.json", ".obsidian/graph.json",
+    ".obsidian/community-plugins.json", ".obsidian/themes/t/theme.css", ".obsidian/snippets/s.css", ".obsidian/plugins/x/main.js", ".obsidian/plugins/tgsync/main.js", ".obsidian/workspace.json"];
+  const conf = (synced: string[], on: string[]) => { const ig = makeIgnore(deviceIgnore(synced, [], [], on)); return cfg.filter((p) => !ig(p)); };
+  assert.deepEqual(conf(["."], []), [], '"." alone: no Obsidian settings');
+  assert.deepEqual(conf(["Work"], ["hotkeys"]), [".obsidian/hotkeys.json"], "Hotkeys on: only hotkeys.json");
+  assert.deepEqual(conf(["."], ["plugins"]), [".obsidian/plugins/x/main.js"], "installed plugins on: never tgsync itself");
+  assert.deepEqual(conf(["."], ["coreSettings", "themes"]), [".obsidian/graph.json", ".obsidian/themes/t/theme.css", ".obsidian/snippets/s.css"], "core plugin settings: the other json files only");
+  assert.deepEqual(conf([], ["app", "appearance", "corePlugins", "communityPlugins"]), [".obsidian/app.json", ".obsidian/appearance.json", ".obsidian/core-plugins.json", ".obsidian/community-plugins.json"], "switches work with no folder picked");
   const none = makeIgnore(deviceIgnore([], []));
   assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".tgsyncignore"], "nothing picked: nothing syncs");
 });

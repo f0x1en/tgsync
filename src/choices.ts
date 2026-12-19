@@ -17,12 +17,26 @@ export type Kind = keyof typeof KINDS;
 /** A new device syncs notes and their pictures; PDFs, audio, video and other types only when turned on. */
 export const DEFAULT_SKIP: Kind[] = ["audio", "video", "pdf", "other"];
 
+/** Obsidian settings a device can sync (Vault configuration sync), in the config folder. All off at first. */
+export const CONFIG = {
+  app: { name: "Main settings", rules: ["app.json"] },
+  appearance: { name: "Appearance", rules: ["appearance.json"] },
+  themes: { name: "Themes and snippets", rules: ["themes/", "snippets/"] },
+  hotkeys: { name: "Hotkeys", rules: ["hotkeys.json"] },
+  corePlugins: { name: "Active core plugin list", rules: ["core-plugins.json", "core-plugins-migration.json"] },
+  coreSettings: { name: "Core plugin settings", rules: ["*.json"] }, // every other settings file of the folder's top
+  communityPlugins: { name: "Active community plugin list", rules: ["community-plugins.json"] },
+  plugins: { name: "Installed community plugins", rules: ["plugins/"] },
+} as const;
+
+export type ConfigPart = keyof typeof CONFIG;
+
 /** A folder as rule text: `\` read as `/`, no slash at either end ("" or ".": the whole vault), pattern characters escaped. */
 const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/^\.$/, "").replace(/[[\]*?]/g, "\\$&");
 
 /** The ignore file: only the folders in `synced` sync (none: nothing but the vault's .tgsyncignore), except the
- *  folders in `skip` and the kinds in `kinds`. `configDir`: the vault's Obsidian config folder (Vault#configDir). */
-export function deviceIgnore(synced: readonly string[], skip: readonly string[], kinds: readonly string[] = [], configDir = ".obsidian"): string {
+ *  folders in `skip` and the kinds in `kinds`. Of the config folder only the parts in `config` sync. `configDir`: the vault's Obsidian config folder (Vault#configDir). */
+export function deviceIgnore(synced: readonly string[], skip: readonly string[], kinds: readonly string[] = [], config: readonly string[] = [], configDir = ".obsidian"): string {
   const out = ["# what this device syncs (tgsync settings, Selective sync)"];
   // kinds first: the folder rules after them hide more, never let these back in
   if (kinds.includes("other")) { // every file, except notes, the config folder and the kinds kept
@@ -34,7 +48,7 @@ export function deviceIgnore(synced: readonly string[], skip: readonly string[],
   const whole = synced.some((f) => !folder(f)); // "." picked: everything
   if (!whole) out.push("/*", "!/.tgsyncignore");
   // shortcut: matching ignores letter case (as all rules do), so on Linux or Android "notes/" also syncs with "Notes"; fine while such pairs are rare
-  const keep = whole ? [] : synced.map(folder).filter(Boolean), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
+  const keep = whole ? [] : synced.map(folder).filter((f) => f && f !== configDir && !f.startsWith(configDir + "/")), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
   // each level: hide all, then let the way to a picked folder back in
   const ways = new Set(keep.filter((f) => !inside(f)).flatMap((f) => f.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"))));
   for (let d = 1; [...ways].some((w) => w.split("/").length === d); d++) {
@@ -43,5 +57,13 @@ export function deviceIgnore(synced: readonly string[], skip: readonly string[],
     out.push(...level.map((w) => `!/${w}/`));
   }
   for (const f of skip.map(folder).filter(Boolean)) out.push(`/${f}/`);
-  return out.map((r) => r.replace(/^(!?)@\//, `$1${configDir}/`)).join("\n") + "\n";
+  // the config folder: hidden but for the parts turned on ("*.json" first: the named files after it say for themselves)
+  if (!whole && config.length) out.push("!/@/");
+  out.push("/@/*");
+  for (const [k, c] of Object.entries(CONFIG).sort(([a], [b]) => +(b === "coreSettings") - +(a === "coreSettings"))) {
+    if (config.includes(k)) out.push(...c.rules.map((r) => `!/@/${r}`));
+    else if (k !== "coreSettings") out.push(...c.rules.map((r) => `/@/${r}`));
+  }
+  if (config.length) out.push(defaultIgnore(configDir)); // what the lines above let back in (workspace.json, plugins/tgsync/…) stays out
+  return out.map((r) => r.replace(/^(!?\/?)@\//, `$1${configDir}/`)).join("\n") + "\n";
 }
