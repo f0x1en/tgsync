@@ -13,7 +13,7 @@ Resume: `/where-am-i`, then read this file. Durable copy: `docs/SETTINGS-PLAN.md
 ## Decisions (user, 2026-12-19)
 
 - Default stays: **nothing syncs until folders are picked**. Not like Obsidian Sync. "." = whole vault.
-- Bring back the **file-kind switches** in Obsidian's style. Default: images on; PDFs, audio, videos and other types off. Notes, canvas and base files always sync.
+- Bring back the **file-kind switches** in Obsidian's style. Default: images and files with no extension on (the noext switch, user decision 2026-12-17); PDFs, audio, videos and other types off. Notes, canvas and base files always sync.
 - Add **vault configuration switches** like Obsidian's, **all off** by default.
 - Turning a config switch on: the vault's copy replaces this device's. No conflict copies.
 - No push, CI or review until the user says "checkpoint" (memory `tgsync-test-before-push`).

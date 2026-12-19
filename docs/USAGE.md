@@ -53,7 +53,8 @@ A mistyped invite is told at once, before logging in. No API key: the invite bri
 **A device syncs nothing until you pick folders** (Settings → tgsync → **Synced folders** → **Add…**; hidden
 folders too, and `.` for the whole vault). The list has the vault's folders, also those not on
 this device yet: picking one brings down what was there before. Each asks first, with how many files come down.
-Inside them, notes, canvases, bases and images sync; PDFs, audio, videos and other types each have a switch (off at first).
+Inside them, notes, canvases, bases, images and files with no extension (Makefile, LICENSE) sync; PDFs, audio, videos and
+other types each have a switch (off at first).
 Obsidian's own settings (main settings, appearance, themes, hotkeys, core and community plugins) have their own
 switches under **Vault configuration sync**, all off at first; turning one on asks, then the vault's copy replaces this device's. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own

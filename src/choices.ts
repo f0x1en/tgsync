@@ -9,12 +9,13 @@ export const KINDS = {
   audio: { name: "Audio", desc: "mp3, wav, m4a, ogg, flac…", rules: ["*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac", "*.3gp"] },
   video: { name: "Videos", desc: "mp4, mov, mkv, webm…", rules: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.ogv"] },
   pdf: { name: "PDFs", desc: "", rules: ["*.pdf"] },
-  other: { name: "Other types", desc: "zip, docx, files with no extension… anything not above", rules: [] },
+  other: { name: "Other types", desc: "zip, docx, exe… anything with an extension not a note, canvas, base or kind above", rules: [] },
+  noext: { name: "Files with no extension", desc: "Makefile, LICENSE, Dockerfile…", rules: [] },
 } as const;
 
 export type Kind = keyof typeof KINDS;
 
-/** A new device syncs notes and their pictures; PDFs, audio, video and other types only when turned on. */
+/** A new device syncs notes, their pictures and files with no extension; PDFs, audio, video and other types only when turned on. */
 export const DEFAULT_SKIP: Kind[] = ["audio", "video", "pdf", "other"];
 
 /** Obsidian settings a device can sync (Vault configuration sync), in the config folder. All off at first. */
@@ -39,8 +40,9 @@ const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/
 export function deviceIgnore(synced: readonly string[], skip: readonly string[], kinds: readonly string[] = [], config: readonly string[] = [], configDir = vaultConfigDir()): string {
   const out = ["# what this device syncs (tgsync settings, Selective sync)"];
   // kinds first: the folder rules after them hide more, never let these back in
-  if (kinds.includes("other")) { // every file, except notes, the config folder and the kinds kept
-    out.push("*", "!*/", "!*.md", "!*.canvas", "!*.base", "!.tgsyncignore", "!@/**");
+  if (kinds.includes("noext")) out.push("*", "!*.*", "!*/", "!@/**", defaultIgnore(configDir)); // the config folder has its own switches; what "!*.*" lets back in stays out
+  if (kinds.includes("other")) { // every file with an extension, except notes, the config folder and the kinds kept
+    out.push("*.*", "!*/", "!*.md", "!*.canvas", "!*.base", "!.tgsyncignore", "!@/**");
     for (const [k, c] of Object.entries(KINDS)) if (!kinds.includes(k)) out.push(...c.rules.map((r) => `!${r}`));
     out.push(defaultIgnore(configDir)); // what the lines above let back in (.trash/, workspace.json…) stays out
   }

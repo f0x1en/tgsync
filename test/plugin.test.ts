@@ -416,7 +416,7 @@ test("settings: status and its action first, then grouped; every setting kept an
       "Back up this device's keys", "Proxy", "Disconnect this vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
     assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
-      "kind:audio", "kind:images", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
+      "kind:audio", "kind:images", "kind:noext", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
       const d = defs()[0].items[0], s = new Setting();
@@ -932,9 +932,9 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
   assert.deepEqual(["A/x.md", "A/B/y.md", "n.md"].filter((p) => !all(p)), ["A/x.md", "A/B/y.md", "n.md"], '"." with a nested folder: still the whole vault');
   const kinds = makeIgnore(deviceIgnore(["Work"], [], ["audio", "video", "pdf", "other"]));
   assert.deepEqual(["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", "Work/a.pdf", "Work/a.mp3", "Work/a.mp4", "Work/x.zip", "Work/Makefile", "top.png", ".tgsyncignore"].filter((p) => !kinds(p)),
-    ["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", ".tgsyncignore"], "default kinds: notes, canvases, bases and images only");
-  const other = makeIgnore(deviceIgnore(["Work"], [], ["audio"]));
-  assert.deepEqual(["Work/x.zip", "Work/Makefile", "Work/a.pdf", "Work/a.mp3"].filter((p) => !other(p)), ["Work/x.zip", "Work/Makefile", "Work/a.pdf"], "other types on: any file but the kinds off");
+    ["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", "Work/Makefile", ".tgsyncignore"], "default kinds: notes, canvases, bases, images and files with no extension");
+  const other = makeIgnore(deviceIgnore(["Work"], [], ["audio", "noext"]));
+  assert.deepEqual(["Work/x.zip", "Work/Makefile", "Work/a.pdf", "Work/a.mp3", "Work/a.md"].filter((p) => !other(p)), ["Work/x.zip", "Work/a.pdf", "Work/a.md"], "other types on, no extension off");
   const cfg = [".obsidian/app.json", ".obsidian/appearance.json", ".obsidian/hotkeys.json", ".obsidian/core-plugins.json", ".obsidian/graph.json",
     ".obsidian/community-plugins.json", ".obsidian/themes/t/theme.css", ".obsidian/snippets/s.css", ".obsidian/plugins/x/main.js", ".obsidian/plugins/tgsync/main.js", ".obsidian/workspace.json"];
   const conf = (synced: string[], on: string[]) => { const ig = makeIgnore(deviceIgnore(synced, [], [], on)); return cfg.filter((p) => !ig(p)); };

@@ -264,7 +264,7 @@ export default class TgsyncPlugin extends Plugin {
   private async fromOld(skip: string[]): Promise<void> {
     const had = (k: string) => !skip.includes(k);
     this.settings.folders = ["."];
-    this.settings.skip = skip.filter((k) => k in KINDS); // "noext" left out alone: those files sync now (one switch, "other")
+    this.settings.skip = skip.filter((k) => k in KINDS);
     this.settings.config = [...had("settings") ? ["app", "corePlugins", "coreSettings"] : [], ...had("appearance") ? ["appearance", "themes"] : [],
       ...had("hotkeys") ? ["hotkeys"] : [], ...had("plugins") ? ["communityPlugins", "plugins"] : []];
     await this.save();
