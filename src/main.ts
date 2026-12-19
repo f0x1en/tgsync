@@ -86,7 +86,7 @@ export default class TgsyncPlugin extends Plugin {
     this.addRibbonIcon("refresh-cw", "Sync now (tgsync)", () => this.sync(true));
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.sync(true) });
     this.addCommand({
-      id: "versions", name: "Older versions of this file",
+      id: "versions", name: "Open version history of this file",
       checkCallback: (checking) => {
         const f = this.app.workspace.getActiveFile();
         if (!f || !this.host?.cfg()) return false;
@@ -110,7 +110,7 @@ export default class TgsyncPlugin extends Plugin {
     // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
-      menu.addItem((i) => i.setTitle("Older versions (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
+      menu.addItem((i) => i.setTitle("Open version history (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
     }));
     usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
@@ -343,7 +343,7 @@ export default class TgsyncPlugin extends Plugin {
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known
-      if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Stop syncing: leave() takes it from here
+      if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Disconnect: leave() takes it from here
       this.lastError = (e as Error).message || String(e);
       this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : /you were removed/.test(this.lastError) ? "removed" : "error");
       this.note(`Problem: ${this.lastError}`);
@@ -436,7 +436,7 @@ export default class TgsyncPlugin extends Plugin {
     if (!inUse) return;
     this.warnedSync = true;
     new Notice("tgsync: Obsidian Sync also syncs this vault. Two sync tools on one vault fight over every file: " +
-      "turn one of them off (Settings → Core plugins → Sync, or tgsync's Stop syncing).", 0);
+      "turn one of them off (Settings → Core plugins → Sync, or tgsync's Disconnect).", 0);
   }
 
   /** Only what needs the user's attention; quiet otherwise (like Obsidian Sync). */

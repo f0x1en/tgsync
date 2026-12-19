@@ -494,8 +494,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
             await s.rejoin();
             this.update();
           }))), ["removed", "join", "rejoin"]),
-        row("Stop syncing here", "Your files stay here.", (r) => r
-          .addButton((b) => b.setButtonText("Stop syncing").onClick(() => busy(b, async () => {
+        row("Disconnect here", "Your files stay here.", (r) => r
+          .addButton((b) => b.setButtonText("Disconnect").onClick(() => busy(b, async () => {
             await s.leave();
             new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
@@ -650,9 +650,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open())),
           ["waiting", "join request", "let in", "asks to join"])),
     }, {
-      type: "group", heading: "Folders", items: [
+      type: "group", heading: "Selective sync", items: [
         this.folderRow("Synced folders", "folders", "None yet: nothing leaves this device.", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
-        this.folderRow("Folders not to sync", "skipFolders", "", ["exclude", "ignore", "folders"]),
+        this.folderRow("Excluded folders", "skipFolders", "", ["exclude", "ignore", "folders", "folders not to sync"]),
         ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `kind:${k}` } })),
       ],
     }, {
@@ -661,14 +661,17 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
-      type: "group", heading: "History & recovery", items: [
-        row("Put things back", "Undo changes, go back in time, deleted files.", (r) => r
-          .addButton((b) => b.setButtonText("Put things back").onClick(() => new PutBackModal(this.app, p).open()))
-          .addButton((b) => b.setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open())),
-        ["put things back", "undo changes", "deleted files", "restore", "vault history", "versions", "sync log", "trash"]),
+      type: "group", heading: "History", items: [
+        row("Deleted files", "Bring back files deleted on any device.", (r) => r
+          .addButton((b) => b.setButtonText("View").onClick(() => new PutBackModal(this.app, p, "deleted").open())), ["deleted files", "restore", "trash"]),
+        row("Version history", "Undo a member's changes, or go back in time. One file: its menu → Open version history.", (r) => r
+          .addButton((b) => b.setButtonText("View").onClick(() => new PutBackModal(this.app, p).open())),
+        ["put things back", "undo changes", "vault history", "versions", "restore"]),
+        row("Sync log", "What synced since Obsidian started.", (r) => r
+          .addButton((b) => b.setButtonText("View").onClick(() => new LogModal(this.app, p).open())), ["sync log", "activity"]),
       ],
     }, {
-      type: "group", heading: "Account & backup", items: [
+      type: "group", heading: "Telegram", items: [
         row("Telegram account", `${s.loggedIn() ? "Logged in" : "Logged out"} on this device.`, (r) => {
           void s.known().then((k) => { if (k.me) r.setDesc(`${k.me}, ${s.loggedIn() ? "logged in" : "logged out"} on this device.`); }, () => {});
         }, ["telegram", "account", "profile"]),
@@ -680,14 +683,14 @@ export class TgsyncSettingTab extends PluginSettingTab {
           }))), ["backup", "keys", "lost device", "export"]),
       ],
     }, this.advanced(), {
-      type: "group", heading: "Stop syncing", items: [
-        row("Stop syncing this vault on this device", "Your files stay here.", (r) => r
-          .addButton((b) => b.setButtonText("Stop syncing…").setDestructive().onClick(() => busy(b, async () => {
-            if (!await confirm(this.app, "Stop syncing this vault?", "Your files stay here. Others are not affected.", "Stop syncing")) return;
+      type: "group", heading: "Disconnect", items: [
+        row("Disconnect this vault", "Stop syncing it on this device. Your files stay here.", (r) => r
+          .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
+            if (!await confirm(this.app, "Disconnect this vault?", "It stops syncing on this device. Your files stay here. Others are not affected.", "Disconnect")) return;
             await s.leave();
             new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
-          }))), ["disconnect", "leave", "unlink"]),
+          }))), ["disconnect", "leave", "unlink", "stop syncing"]),
       ],
     }];
   }

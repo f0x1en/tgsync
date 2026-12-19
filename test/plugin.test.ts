@@ -408,12 +408,12 @@ test("settings: status and its action first, then grouped; every setting kept an
     assert.ok((await b.setup.known()).paths.length > 0, "the vault's files, as of the last sync: nothing asked of Telegram");
     b.host.use = realUse;
     const defs = () => b.tab.getSettingDefinitions();
-    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Folders", "Vault configuration sync",
-      "Members", "History & recovery", "Account & backup", "Advanced", "Stop syncing"]);
+    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Selective sync", "Vault configuration sync",
+      "Members", "History", "Telegram", "Advanced", "Disconnect"], "in Obsidian Sync's order and names");
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
-    for (const n of ["Synced folders", "Folders not to sync", "Put things back", "Telegram account",
-      "Back up this device's keys", "Proxy", "Stop syncing this vault on this device"]) assert.ok(names.includes(n), `${n} is still there`);
+    for (const n of ["Synced folders", "Excluded folders", "Deleted files", "Version history", "Sync log", "Telegram account",
+      "Back up this device's keys", "Proxy", "Disconnect this vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
     assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
       "kind:audio", "kind:images", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
