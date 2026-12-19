@@ -1,13 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// What this device syncs: only the folders picked (none at first), minus the folders left out, as ignore rules.
+// What this device syncs: only the folders picked (none at first), minus the folders left out, and only the kinds
+// of files turned on, as ignore rules. `@/` in a rule: the vault's Obsidian config folder; deviceIgnore() fills it in.
+import { defaultIgnore } from "../host/src/paths.ts";
+
+/** Kinds of files a device can leave out (Selective sync). Notes, canvases and bases always sync. */
+export const KINDS = {
+  images: { name: "Images", desc: "png, jpg, gif, svg, webp, heic…", rules: ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.svg", "*.webp", "*.avif", "*.heic"] },
+  audio: { name: "Audio", desc: "mp3, wav, m4a, ogg, flac…", rules: ["*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac", "*.3gp"] },
+  video: { name: "Videos", desc: "mp4, mov, mkv, webm…", rules: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.ogv"] },
+  pdf: { name: "PDFs", desc: "", rules: ["*.pdf"] },
+  other: { name: "Other types", desc: "zip, docx, files with no extension… anything not above", rules: [] },
+} as const;
+
+export type Kind = keyof typeof KINDS;
+
+/** A new device syncs notes and their pictures; PDFs, audio, video and other types only when turned on. */
+export const DEFAULT_SKIP: Kind[] = ["audio", "video", "pdf", "other"];
 
 /** A folder as rule text: `\` read as `/`, no slash at either end ("" or ".": the whole vault), pattern characters escaped. */
 const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/^\.$/, "").replace(/[[\]*?]/g, "\\$&");
 
 /** The ignore file: only the folders in `synced` sync (none: nothing but the vault's .tgsyncignore), except the
- *  folders in `skip`. The vault's Obsidian config folder is a folder like any other. */
-export function deviceIgnore(synced: readonly string[], skip: readonly string[]): string {
-  const out = ["# what this device syncs (tgsync settings, Synced folders)"];
+ *  folders in `skip` and the kinds in `kinds`. `configDir`: the vault's Obsidian config folder (Vault#configDir). */
+export function deviceIgnore(synced: readonly string[], skip: readonly string[], kinds: readonly string[] = [], configDir = ".obsidian"): string {
+  const out = ["# what this device syncs (tgsync settings, Selective sync)"];
+  // kinds first: the folder rules after them hide more, never let these back in
+  if (kinds.includes("other")) { // every file, except notes, the config folder and the kinds kept
+    out.push("*", "!*/", "!*.md", "!*.canvas", "!*.base", "!.tgsyncignore", "!@/**");
+    for (const [k, c] of Object.entries(KINDS)) if (!kinds.includes(k)) out.push(...c.rules.map((r) => `!${r}`));
+    out.push(defaultIgnore(configDir)); // what the lines above let back in (.trash/, workspace.json…) stays out
+  }
+  for (const k of kinds) out.push(...(KINDS[k as Kind]?.rules ?? []));
   const whole = synced.some((f) => !folder(f)); // "." picked: everything
   if (!whole) out.push("/*", "!/.tgsyncignore");
   // shortcut: matching ignores letter case (as all rules do), so on Linux or Android "notes/" also syncs with "Notes"; fine while such pairs are rare
@@ -20,5 +43,5 @@ export function deviceIgnore(synced: readonly string[], skip: readonly string[])
     out.push(...level.map((w) => `!/${w}/`));
   }
   for (const f of skip.map(folder).filter(Boolean)) out.push(`/${f}/`);
-  return out.join("\n") + "\n";
+  return out.map((r) => r.replace(/^(!?)@\//, `$1${configDir}/`)).join("\n") + "\n";
 }

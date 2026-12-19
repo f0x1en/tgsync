@@ -52,7 +52,7 @@ async function start(folder: string, settings: object = {}) {
 
 /** Two plugins (alice's, bob's), syncing every kind of file; `fn` runs with both; both are closed after. */
 async function both(fn: (a: any, b: any) => Promise<void>) {
-  const a = await start(A, { account: "alice", folders: ["/"] }), b = await start(B, { account: "bob", folders: ["/"] });
+  const a = await start(A, { account: "alice", folders: ["."], skip: [] }), b = await start(B, { account: "bob", folders: ["."], skip: [] });
   try { await fn(a, b); } finally { await a.onunload(); await b.onunload(); }
 }
 
@@ -411,7 +411,7 @@ test("settings: status and its action first, then grouped; every setting kept an
     for (const n of ["Synced folders", "Folders not to sync", "Put things back", "Telegram account",
       "Back up this device's keys", "Proxy", "Stop syncing this vault on this device"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
-    assert.deepEqual(keys, ["proxy"], "no interval, no sync switch, no kinds");
+    assert.deepEqual(keys, ["kind:audio", "kind:images", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind switches");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
       const d = defs()[0].items[0], s = new Setting();
@@ -905,6 +905,11 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
   assert.ok(!makeIgnore(deviceIgnore(["."], []))("top.md"), '"." picked: the whole vault');
   const all = makeIgnore(deviceIgnore([".", "A/B"], []));
   assert.deepEqual(["A/x.md", "A/B/y.md", "n.md"].filter((p) => !all(p)), ["A/x.md", "A/B/y.md", "n.md"], '"." with a nested folder: still the whole vault');
+  const kinds = makeIgnore(deviceIgnore(["Work"], [], ["audio", "video", "pdf", "other"]));
+  assert.deepEqual(["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", "Work/a.pdf", "Work/a.mp3", "Work/a.mp4", "Work/x.zip", "Work/Makefile", "top.png", ".tgsyncignore"].filter((p) => !kinds(p)),
+    ["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", ".tgsyncignore"], "default kinds: notes, canvases, bases and images only");
+  const other = makeIgnore(deviceIgnore(["Work"], [], ["audio"]));
+  assert.deepEqual(["Work/x.zip", "Work/Makefile", "Work/a.pdf", "Work/a.mp3"].filter((p) => !other(p)), ["Work/x.zip", "Work/Makefile", "Work/a.pdf"], "other types on: any file but the kinds off");
   const none = makeIgnore(deviceIgnore([], []));
   assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".tgsyncignore"], "nothing picked: nothing syncs");
 });

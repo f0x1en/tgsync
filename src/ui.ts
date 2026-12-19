@@ -7,6 +7,7 @@ import type TgsyncPlugin from "./main.ts";
 import { QR_HOW, qrCanvas } from "./qr.ts";
 import type { Role } from "../host/src/protocol.ts";
 import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
+import { KINDS } from "./choices.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
 export function ask(app: App, title: string, desc: string, secret = false): Promise<string> {
@@ -430,11 +431,18 @@ export class TgsyncSettingTab extends PluginSettingTab {
 
   getControlValue(key: string): unknown {
     const p = this.plugin;
+    if (key.startsWith("kind:")) return !p.settings.skip.includes(key.slice(5));
     return (p.settings as unknown as Record<string, unknown>)[key];
   }
 
   async setControlValue(key: string, value: unknown): Promise<void> {
     const p = this.plugin;
+    if (key.startsWith("kind:")) { // a Selective sync switch
+      const k = key.slice(5), rest = p.settings.skip.filter((x) => x !== k);
+      p.settings.skip = value ? rest : [...rest, k];
+      await p.saveChoices();
+      return;
+    }
     Object.assign(p.settings, { [key]: typeof value === "string" ? value.trim() : value });
     await p.save();
   }
@@ -636,6 +644,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Folders", items: [
         this.folderRow("Synced folders", "folders", "None yet: nothing leaves this device.", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
         this.folderRow("Folders not to sync", "skipFolders", "", ["exclude", "ignore", "folders"]),
+        ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `kind:${k}` } })),
       ],
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
