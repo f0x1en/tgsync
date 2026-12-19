@@ -372,7 +372,8 @@ export default class TgsyncPlugin extends Plugin {
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
-    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
+    for (const s of [...pushed.skipped, ...pulled.skipped]) this.note(`Skipped: ${s}`);
+    for (const s of [...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
   }
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */

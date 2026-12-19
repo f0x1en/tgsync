@@ -133,7 +133,15 @@ export class VersionsModal extends Modal {
   }
 }
 
-/** What sync did since Obsidian started, newest first. */
+/** Obsidian Sync's log filters: which rows each shows. */
+const LOG_FILTERS: Record<string, (text: string) => boolean> = {
+  All: () => true,
+  Errors: (t) => t.startsWith("Problem"),
+  Skipped: (t) => t.startsWith("Skipped"),
+  Conflicts: (t) => t.startsWith("Changed on two devices"),
+};
+
+/** What sync did since Obsidian started, newest first; filters and a search box, as in Obsidian Sync's log. */
 export class LogModal extends Modal {
   constructor(app: App, private plugin: TgsyncPlugin) { super(app); }
 
@@ -141,10 +149,22 @@ export class LogModal extends Modal {
     this.titleEl.setText("Sync log");
     const rows = [...this.plugin.activity].reverse();
     if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet since Obsidian started." }); return; }
-    const pre = this.contentEl.createDiv({ cls: "tgsync-log" });
-    for (const [t, text] of rows) {
-      pre.createDiv({ text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
-    }
+    const bar = this.contentEl.createDiv({ cls: "tgsync-log-filters" });
+    const search = this.contentEl.createEl("input", { type: "search", placeholder: "Search the log", cls: "tgsync-log-search" });
+    const list = this.contentEl.createDiv({ cls: "tgsync-log" });
+    let filter = "All";
+    const draw = () => {
+      list.empty();
+      const q = search.value.trim().toLowerCase();
+      for (const b of Array.from(bar.children)) b.toggleClass("is-active", b.textContent === filter);
+      for (const [t, text] of rows) {
+        if (!LOG_FILTERS[filter](text) || (q && !text.toLowerCase().includes(q))) continue;
+        list.createDiv({ text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
+      }
+    };
+    for (const name of Object.keys(LOG_FILTERS)) bar.createEl("button", { text: name }).onClickEvent(() => { filter = name; draw(); });
+    search.addEventListener("input", draw);
+    draw();
   }
 }
 

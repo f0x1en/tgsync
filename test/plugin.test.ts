@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, Setting, menus, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
-import { PutBackModal, VersionsModal } from "../src/ui.ts";
+import { LogModal, PutBackModal, VersionsModal } from "../src/ui.ts";
 import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
@@ -246,6 +246,21 @@ test("the status icon opens Obsidian Sync's menu: pause, version history, sync l
     assert.ok(!a.paused, "Resume resumes");
     a.app.workspace.getActiveFile = () => null;
   });
+});
+
+test("the sync log filters like Obsidian Sync's: all, errors, skipped, conflicts, and a search box", () => {
+  const p: any = { activity: [[1, "Uploaded a.md"], [2, "Problem: no network"], [3, "Skipped: big.mov is over 2 GB"], [4, "Changed on two devices at once: b.png; the other version is b (conflict).png"], [5, "Downloaded notes/c.md"]] };
+  const m = new LogModal({} as any, p);
+  m.onOpen();
+  const [bar, search, list] = m.contentEl.kids;
+  const shown = () => list.kids.map((k: any) => k.text.split("  ")[1]);
+  assert.deepEqual(bar.kids.map((k: any) => k.text), ["All", "Errors", "Skipped", "Conflicts"]);
+  assert.equal(shown().length, 5);
+  bar.kids[1].clicked!({}); assert.deepEqual(shown(), ["Problem: no network"]);
+  bar.kids[2].clicked!({}); assert.deepEqual(shown(), ["Skipped: big.mov is over 2 GB"]);
+  bar.kids[3].clicked!({}); assert.match(shown().join(), /^Changed on two devices/);
+  bar.kids[0].clicked!({}); search.value = "notes/"; search.listeners.input();
+  assert.deepEqual(shown(), ["Downloaded notes/c.md"]);
 });
 
 test("recovery: every put-back first says what changes and that it syncs to everyone; Cancel changes nothing", async () => {

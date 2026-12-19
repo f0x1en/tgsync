@@ -27,3 +27,8 @@
 /* said to screen readers only (the pane's state, once per change) */
 .tgsync-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; white-space: nowrap; }
 .tgsync-buttons { display: flex; gap: var(--size-4-2); flex-wrap: wrap; margin-bottom: var(--size-4-3); }
+
+/* Sync log: Obsidian Sync's filter buttons and search box */
+.tgsync-log-filters { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-bottom: var(--size-4-2); }
+.tgsync-log-filters button.is-active { background-color: var(--interactive-accent); color: var(--text-on-accent); }
+.tgsync-log-search { width: 100%; margin-bottom: var(--size-4-2); }
