@@ -21,13 +21,13 @@ export type Choice = keyof typeof CHOICES;
 /** A new device syncs notes, their pictures and Obsidian settings; PDFs, audio, video and other files only when turned on. */
 export const DEFAULT_SKIP: Choice[] = ["audio", "video", "pdf", "other"];
 
-/** Folders, one per line or comma, as rule text: `\` read as `/`, pattern characters escaped. */
-const folderList = (text: string) => text.split(/[\n,]/).map((f) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/[[\]*?]/g, "\\$&")).filter(Boolean);
+/** A folder as rule text: `\` read as `/`, no slash at either end ("" = the vault's top), pattern characters escaped. */
+const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/[[\]*?]/g, "\\$&");
 
-/** The ignore file for: these kinds left out, and these folders (one per line or comma); `only`: if set, nothing
- *  outside these folders syncs (the config folder still follows its switches).
+/** The ignore file for: these kinds left out, and these folders not synced (one per line or comma); only the folders
+ *  in `synced` sync ("/": the whole vault; none: no folder), the config folder following its own switches.
  *  `configDir`: the vault's Obsidian config folder (Vault#configDir). */
-export function deviceIgnore(skip: readonly string[], folders: string, configDir: string, only = ""): string {
+export function deviceIgnore(skip: readonly string[], folders: string, configDir: string, synced: readonly string[] = ["/"]): string {
   const out = ["# what this device does not sync (tgsync settings, What syncs)"];
   // first: the rules after it may leave out more, never let these back in
   if (skip.includes("noext")) out.push("*", "!*.*", "!*/", "!@/**", defaultIgnore(configDir)); // the config folder follows its own switches; what "!*.*" lets back in stays out
@@ -43,14 +43,17 @@ export function deviceIgnore(skip: readonly string[], folders: string, configDir
   }
   // after the kind rules: their "!*/" would let every folder back in. Each level: hide all, then let the way in back.
   // shortcut: matching ignores letter case (as all rules do), so on Linux or Android "notes/" also syncs with "Notes"; fine while such pairs are rare
-  const keep = folderList(only).filter((f) => f !== configDir && !f.startsWith(configDir + "/")), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
-  const ways = new Set(keep.filter((f) => !inside(f)).flatMap((f) => f.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"))));
-  for (let d = 1; ways.size && [...ways].some((w) => w.split("/").length === d); d++) {
-    const level = [...ways].filter((w) => w.split("/").length === d);
-    for (const parent of new Set(level.map((w) => w.split("/").slice(0, -1).join("/")))) out.push(parent ? `/${parent}/*` : "/*");
-    out.push(...level.map((w) => `!/${w}/`));
-    if (d === 1) out.push("!/.tgsyncignore", `!/${configDir}/`);
+  const keep = synced.map(folder);
+  if (!keep.includes("")) {
+    const mine = keep.filter((f) => f && f !== configDir && !f.startsWith(configDir + "/")), inside = (f: string) => mine.some((k) => f.startsWith(k + "/"));
+    const ways = new Set(mine.filter((f) => !inside(f)).flatMap((f) => f.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"))));
+    out.push("/*", "!/.tgsyncignore", `!/${configDir}/`);
+    for (let d = 1; [...ways].some((w) => w.split("/").length === d); d++) {
+      const level = [...ways].filter((w) => w.split("/").length === d);
+      for (const parent of new Set(level.map((w) => w.split("/").slice(0, -1).join("/")))) if (parent) out.push(`/${parent}/*`);
+      out.push(...level.map((w) => `!/${w}/`));
+    }
   }
-  for (const f of folderList(folders)) out.push(`/${f}/`);
+  for (const f of folders.split(/[\n,]/).map(folder).filter(Boolean)) out.push(`/${f}/`);
   return out.map((r) => r.replace(/^(!?)@\//, `$1${configDir}/`)).join("\n") + "\n";
 }

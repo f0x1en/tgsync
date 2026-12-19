@@ -408,7 +408,7 @@ test("settings: status and its action first, then grouped; every setting kept an
       "Members", "History & recovery", "Account & backup", "Advanced", "Stop syncing"]);
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
-    for (const n of ["Only these folders", "Folders not to sync", "Put things back", "Telegram account",
+    for (const n of ["Synced folders", "Whole vault", "Folders not to sync", "Put things back", "Telegram account",
       "Back up this device's keys", "Proxy", "Stop syncing this vault on this device"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
     assert.deepEqual(keys, ["proxy", ...Object.keys(CHOICES).map((k) => `sync:${k}`)].sort(), "no interval, no sync switch");
@@ -917,14 +917,16 @@ test("no one changes their own role; owners change anyone else's, admins only ed
   assert.deepEqual(rolesFor("admin", { role: "owner", you: false }), []);
 });
 
-test("only these folders: nothing else syncs, Obsidian settings follow their switches", () => {
+test("synced folders: nothing else syncs (none: no folder), Obsidian settings follow their switches", () => {
   for (const skip of [[], DEFAULT_SKIP, ["noext", "other"]]) {
-    const ig = makeIgnore(deviceIgnore(skip, "Work/Secret", ".obsidian", "Work\nA/B/\n/A/C"));
+    const ig = makeIgnore(deviceIgnore(skip, "Work/Secret", ".obsidian", ["Work", "A/B/", "/A/C"]));
     const synced = ["x.md", "Other/x.md", "Work/x.md", "Work/sub/z.md", "Work/Secret/x.md", "A/x.md", "A/B/x.md", "A/C/y.png", "A/D/x.md", ".obsidian/app.json", ".obsidian/workspace.json", ".tgsyncignore"]
       .filter((p) => !ig(p));
     assert.deepEqual(synced, ["Work/x.md", "Work/sub/z.md", "A/B/x.md", "A/C/y.png", ".obsidian/app.json", ".tgsyncignore"], skip.join());
   }
-  const ig = makeIgnore(deviceIgnore([], "", ".obsidian", "[Draft]\nX\\Y\n.obsidian/snippets"));
+  const ig = makeIgnore(deviceIgnore([], "", ".obsidian", ["[Draft]", "X\\Y", ".obsidian/snippets"]));
   assert.deepEqual(["[Draft]/a.md", "D/a.md", "X/Y/a.md", "XY/a.md", ".obsidian/app.json"].filter((p) => !ig(p)), ["[Draft]/a.md", "X/Y/a.md", ".obsidian/app.json"],
     "names taken as written, \\ as /, the config folder left to its switches");
+  const none = makeIgnore(deviceIgnore([], "", ".obsidian", []));
+  assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".obsidian/app.json", ".tgsyncignore"], "no folder: no notes");
 });

@@ -63,8 +63,8 @@ The code next to a name tells two Sams apart: ask your friend which code they se
 
 Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then); click it to sync now.
 Settings → tgsync starts with the status, when it last synced, and the button that helps now (Sync now, Resume,
-Try again or Log in) beside **Invite…**. Below: **What syncs on this device** (kinds of files, **Only these
-folders**, **Folders not to sync**), members (**Load members** reads them from Telegram),
+Try again or Log in) beside **Invite…**. Below: **What syncs on this device** (kinds of files, **Synced
+folders** picked from the vault, **Folders not to sync**), members (**Load members** reads them from Telegram),
 **History & recovery** (**Put things back**: by person, by time, deleted files; the **Sync log**),
 **Account & backup**, **Advanced** (the proxy) and, last, **Stop syncing**
 (files stay; then join or start another vault there). Right-click a

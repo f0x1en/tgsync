@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem, type TFolder } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { CHOICES } from "./choices.ts";
@@ -320,6 +320,17 @@ export class PutBackModal extends Modal {
         })));
     }
   }
+}
+
+/** Pick a folder of this vault (the top: the whole vault). */
+class FolderPicker extends FuzzySuggestModal<TFolder> {
+  constructor(app: App, private skip: string[], private pick: (path: string) => void) { super(app); this.setPlaceholder("Folder to sync"); }
+  getItems(): TFolder[] {
+    const cfg = this.app.vault.configDir;
+    return this.app.vault.getAllFolders(true).filter((f) => !this.skip.includes(f.path) && f.path !== cfg && !f.path.startsWith(cfg + "/"));
+  }
+  getItemText(f: TFolder): string { return f.isRoot() ? "Whole vault" : f.path; }
+  onChooseItem(f: TFolder): void { this.pick(f.path); }
 }
 
 /** "Someone asks to join": let in, or refuse (not asked again). Not now: it waits in the status bar. */
@@ -644,10 +655,17 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "What syncs on this device", items: [
         note("Off keeps what is already here."),
         ...Object.entries(CHOICES).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `sync:${k}` } })),
-        row("Only these folders", "One per line. Empty: the whole vault.", (r) => r.addTextArea((t) => {
-          t.setPlaceholder("Work").setValue(p.settings.onlyFolders).onChange((v) => { p.settings.onlyFolders = v; });
-          t.inputEl.addEventListener("change", () => void p.saveChoices());
-        }).settingEl.addClass("tgsync-wide"), ["include", "only", "folder", "subfolder"]),
+        row("Synced folders", p.settings.folders.length ? "" : "None: no notes or files sync.", (r) => r
+          .addButton((b) => b.setButtonText("Add folder…").onClick(() => new FolderPicker(this.app, p.settings.folders, (f) => {
+            p.settings.folders = f === "/" ? ["/"] : [...p.settings.folders.filter((x) => x !== "/"), f]; // a folder picked: only the folders picked
+            void p.saveChoices();
+            this.update();
+          }).open())), ["include", "only", "folder", "subfolder", "synced folders"]),
+        ...p.settings.folders.map((f) => row(f === "/" ? "Whole vault" : f, "", (r) => r.addExtraButton((b) => b.setIcon("x").setTooltip("Stop syncing this folder").onClick(() => {
+          p.settings.folders = p.settings.folders.filter((x) => x !== f);
+          void p.saveChoices();
+          this.update();
+        })))),
         row("Folders not to sync", "One per line.", (r) => r.addTextArea((t) => {
           t.setPlaceholder("Archive").setValue(p.settings.skipFolders).onChange((v) => { p.settings.skipFolders = v; });
           t.inputEl.addEventListener("change", () => void p.saveChoices());
@@ -711,7 +729,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, t = this.team;
     // loaded by hand: it reads the group from Telegram, which is slow
     const load = (name: string, desc = "") => [row(name, desc, (r) => r.addButton((b) => {
-      b.setButtonText(this.teamLoad ? "Loading…" : t === null ? "Load members" : "Reload").setDisabled(!!this.teamLoad)
+      b.setButtonText(this.teamLoad ? "Loading…" : "Load members").setDisabled(!!this.teamLoad)
         .onClick(() => this.reloadTeam());
     }), ["members", "load members"])];
     if (t === null) return load("Members");

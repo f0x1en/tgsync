@@ -20,10 +20,10 @@ interface Settings extends Advanced {
   refused: string[]; // join requests refused (their keys): not asked again
   skip: string[]; // kinds this device does not sync (choices.ts)
   skipFolders: string; // folders this device does not sync, one per line or comma
-  onlyFolders: string; // if set: only these folders sync on this device (and the Obsidian settings chosen)
+  folders: string[]; // the folders this device syncs ("/": the whole vault); the Obsidian settings follow their own switches
 }
 
-const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: DEFAULT_SKIP, skipFolders: "", onlyFolders: "" };
+const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: DEFAULT_SKIP, skipFolders: "", folders: ["/"] };
 
 /** What the status bar shows. */
 type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
@@ -264,7 +264,7 @@ export default class TgsyncPlugin extends Plugin {
 
   private async writeChoices(): Promise<void> {
     const host = this.host!;
-    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir, this.settings.onlyFolders)), Date.now()));
+    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir, this.settings.folders)), Date.now()));
   }
 
   /** Phones: the notice that shows a long upload or download (no status bar there). */
