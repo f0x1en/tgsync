@@ -330,7 +330,9 @@ export default class TgsyncPlugin extends Plugin {
       await this.saveEditors();
       const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => {
         if (this.takeConfig) { await v.takeVaultConfig(); this.takeConfig = false; }
-        return [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const;
+        const r = [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const;
+        this.setup.remember(v);
+        return r;
       });
       this.readOnly = readOnly;
       this.tell(pushed, pulled, loud);

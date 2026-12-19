@@ -403,6 +403,10 @@ test("paused during the last file: the sync finishes, but stays paused, with Res
 test("settings: status and its action first, then grouped; every setting kept and findable", async () => {
   await both(async (_a, b) => {
     await b.sync(false);
+    const realUse = b.host.use;
+    b.host.use = () => Promise.reject(new Error("no Telegram now"));
+    assert.ok((await b.setup.known()).paths.length > 0, "the vault's files, as of the last sync: nothing asked of Telegram");
+    b.host.use = realUse;
     const defs = () => b.tab.getSettingDefinitions();
     assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Folders", "Vault configuration sync",
       "Members", "History & recovery", "Account & backup", "Advanced", "Stop syncing"]);
