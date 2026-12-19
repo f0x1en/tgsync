@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Just enough of the `obsidian` module to load the plugin in Node and watch what it does.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 export const notices: string[] = [];
 export class Notice { constructor(msg: string) { notices.push(msg); } }
 export const Platform = { isMobile: false };
-export class FileSystemAdapter { constructor(private base: string) {} getBasePath() { return this.base; } }
+export class FileSystemAdapter {
+  constructor(private base: string) {} getBasePath() { return this.base; }
+  async exists(p: string) { return existsSync(join(this.base, p)); }
+  async read(p: string) { return readFileSync(join(this.base, p), "utf8"); }
+  async list(dir: string) { // Obsidian's: paths from the vault's top
+    const es = readdirSync(join(this.base, dir), { withFileTypes: true }), at = (n: string) => (dir === "/" || !dir ? n : `${dir}/${n}`);
+    return { folders: es.filter((e) => e.isDirectory()).map((e) => at(e.name)), files: es.filter((e) => e.isFile()).map((e) => at(e.name)) };
+  }
+}
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
 class El {

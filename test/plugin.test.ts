@@ -590,6 +590,9 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
 
       mkdirSync(join(A, "Shared"), { recursive: true });
       writeFileSync(join(A, "Shared", "s.md"), "there before erin\n");
+      mkdirSync(join(A, "Shared", "Old"), { recursive: true });
+      writeFileSync(join(A, "Shared", "Old", "o.md"), "left out\n");
+      writeFileSync(join(A, "Shared", "a.pdf"), "a pdf");
       await a.sync(false);
       const line = await a.setup.invite();
       r = draw();
@@ -617,8 +620,25 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       assert.ok(!existsSync(join(A, "Notes", "mine.md")) && !existsSync(join(A, "top.md")), "no folder picked: nothing shared");
       assert.ok(!existsSync(join(E, "Shared", "s.md")), "nor downloaded");
       assert.ok((await b.setup.known()).paths.includes("Shared/s.md"), "but the vault's folders are known, to pick from");
-      b.settings.folders = ["Notes", "Shared"];
-      await b.saveChoices();
+      b.settings.folders = ["Notes"];
+      b.settings.skipFolders = ["Shared/Old"];
+      const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
+      const add = async () => { // Synced folders → Add…: the folder list, drawn and pressed
+        const s = new Setting(), n = modals.length;
+        all(b.tab.getSettingDefinitions()).find((d: any) => d.name === "Synced folders").render(s);
+        button(s.controlEl, "Add…").click();
+        await until(() => modals.length > n);
+        return modals.at(-1)! as any;
+      };
+      const picker = await add();
+      assert.ok(picker.getItems().includes(".") && picker.getItems().includes("Shared") && !picker.getItems().includes("Notes"), "the vault, its folders, not those picked");
+      picker.close();
+      (await add()).onChooseItem("Shared");
+      await until(() => modals.at(-1)?.titleEl.text === "Sync Shared?");
+      assert.match(modals.at(-1)!.contentEl.kids[0].text, /^1 file in the vault comes down\. Your files in it are uploaded/, "only the file not here yet, not left out, not a PDF");
+      button(modals.at(-1)!.contentEl, "Sync").click();
+      await until(() => b.settings.folders.length === 2);
+      assert.deepEqual(b.settings.folders, ["Notes", "Shared"]);
       await b.running;
       await a.sync(false);
       assert.equal(readFileSync(join(A, "Notes", "mine.md"), "utf8"), "erin's note\n", "the folder picked is shared");

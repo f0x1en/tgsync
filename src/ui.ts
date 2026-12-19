@@ -7,7 +7,8 @@ import type TgsyncPlugin from "./main.ts";
 import { QR_HOW, qrCanvas } from "./qr.ts";
 import type { Role } from "../host/src/protocol.ts";
 import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
-import { CONFIG, KINDS } from "./choices.ts";
+import { CONFIG, KINDS, deviceIgnore } from "./choices.ts";
+import { vaultIgnore } from "../host/src/paths.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
 export function ask(app: App, title: string, desc: string, secret = false): Promise<string> {
@@ -703,11 +704,16 @@ export class TgsyncSettingTab extends PluginSettingTab {
         const all = [...(key === "folders" ? ["."] : []), ...await this.folders(paths)].filter((f) => !list.includes(f));
         if (!all.length) throw new Error("no other folders in this vault");
         new FolderPicker(this.app, all, (f) => void (async () => {
-          const a = this.app.vault.adapter, inF = paths.filter((x) => f === "." || x.startsWith(f + "/"));
-          const n = (await Promise.all(inF.map((x) => a.exists(x)))).filter((here) => !here).length; // only what this device lacks
-          if (key === "folders" && !await confirm(this.app, `Sync ${f === "." ? "the whole vault" : f}?`, (n ? `${n === 1 ? "1 file" : `${n} files`} in the vault come${n === 1 ? "s" : ""} down. ` : "") +
-            "Your files in it are uploaded, encrypted, for every member: Telegram keeps what was uploaded.", "Sync")) return;
-          await set(f === "." ? ["."] : [...list, f]); // the whole vault takes in every folder
+          const next = f === "." ? ["."] : [...list, f]; // the whole vault takes in every folder
+          if (key === "folders") {
+            const a = this.app.vault.adapter, s = p.settings, vault = await a.exists(".tgsyncignore") ? await a.read(".tgsyncignore") : "";
+            const ig = vaultIgnore(vault, deviceIgnore(next, s.skipFolders, s.skip, s.config, this.app.vault.configDir));
+            const inF = paths.filter((x) => (f === "." || x.startsWith(f + "/")) && !ig(x));
+            const n = (await Promise.all(inF.map((x) => a.exists(x)))).filter((here) => !here).length; // only what this device lacks
+            if (!await confirm(this.app, `Sync ${f === "." ? "the whole vault" : f}?`, (n ? `${n === 1 ? "1 file" : `${n} files`} in the vault come${n === 1 ? "s" : ""} down. ` : "") +
+              (p.readOnly ? "You are a viewer: your files are not uploaded." : "Your files in it are uploaded, encrypted, for every member: Telegram keeps what was uploaded."), "Sync")) return;
+          }
+          await set(next);
         })()).open();
       })));
       r.settingEl.addClass("tgsync-wide");

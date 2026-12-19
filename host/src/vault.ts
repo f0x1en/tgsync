@@ -671,7 +671,8 @@ export class Vault {
   }
 
   /** Every path in the vault, as of the last fetch. */
-  paths(): string[] { return Object.keys(parse<Tree>(this.engine.tree())); }
+  /** Every file in the vault (no folders). */
+  paths(): string[] { return Object.entries(parse<Tree>(this.engine.tree())).filter(([, n]) => n.sha !== "dir").map(([p]) => p); }
 
   async status() {
     const rep = newReport();
