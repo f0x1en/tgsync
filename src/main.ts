@@ -366,7 +366,7 @@ export default class TgsyncPlugin extends Plugin {
       if (loud) new Notice(`tgsync: ${this.lastError}`, 10_000);
       return false;
     }
-    new Notice("tgsync: you were let in. This vault is now in sync.");
+    new Notice("tgsync: you were let in. Pick what syncs: Settings → tgsync → Synced folders.", 15_000);
     return true;
   }
 

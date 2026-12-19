@@ -51,7 +51,8 @@ Starting (you, the owner):
 Joining (the new device): **Join a vault** → paste the invite → **Join** → scan the QR code (or phone number → code).
 A mistyped invite is told at once, before logging in. No API key: the invite brings it.
 **A device syncs nothing until you pick folders** (Settings → tgsync → **Synced folders** → **Add…**; hidden
-folders such as `.obsidian` too). Each folder asks first: what is uploaded stays in Telegram. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
+folders such as `.obsidian` too, and `.` for the whole vault). The list has the vault's folders, also those not on
+this device yet: picking one brings down what was there before. Each asks first, with how many files come down. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
 Telegram account shows as *"Your device"*, with your role picked.
 

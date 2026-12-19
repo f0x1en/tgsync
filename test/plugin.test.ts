@@ -587,6 +587,9 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       assert.ok(notices.length === 1 && logins === 0 && asks === 0, `a typo: told at once, before logging in: ${notices}`);
       assert.equal(draw().field.value, "not an invite", "the field keeps the text to fix");
 
+      mkdirSync(join(A, "Shared"), { recursive: true });
+      writeFileSync(join(A, "Shared", "s.md"), "there before erin\n");
+      await a.sync(false);
       const line = await a.setup.invite();
       r = draw();
       r.field.change(line);
@@ -611,12 +614,15 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       assert.match(b.tab.getSettingDefinitions()[0].items[0].desc, /No folders sync yet/);
       await a.sync(false);
       assert.ok(!existsSync(join(A, "Notes", "mine.md")) && !existsSync(join(A, "top.md")), "no folder picked: nothing shared");
-      b.settings.folders = ["Notes"];
+      assert.ok(!existsSync(join(E, "Shared", "s.md")), "nor downloaded");
+      assert.ok((await b.setup.known()).paths.includes("Shared/s.md"), "but the vault's folders are known, to pick from");
+      b.settings.folders = ["Notes", "Shared"];
       await b.saveChoices();
       await b.running;
       await a.sync(false);
       assert.equal(readFileSync(join(A, "Notes", "mine.md"), "utf8"), "erin's note\n", "the folder picked is shared");
       assert.ok(!existsSync(join(A, "top.md")), "the top of the vault is not");
+      assert.equal(readFileSync(join(E, "Shared", "s.md"), "utf8"), "there before erin\n", "what was there before comes down");
       const erin = (await a.setup.members()).members.find((m: any) => m.name.includes(w!.code));
       await a.setup.remove(erin!.id); // the vault as the next tests expect it
     } finally {
@@ -896,6 +902,7 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
   assert.deepEqual(synced, ["Work/x.md", "Work/sub/z.png", "A/B/x.md", "A/C/y.pdf", ".obsidian/app.json", ".tgsyncignore"]);
   const odd = makeIgnore(deviceIgnore(["[Draft]", "X\\Y"], []));
   assert.deepEqual(["[Draft]/a.md", "D/a.md", "X/Y/a.md", "XY/a.md"].filter((p) => !odd(p)), ["[Draft]/a.md", "X/Y/a.md"], "names taken as written, \\ as /");
+  assert.ok(!makeIgnore(deviceIgnore(["."], []))("top.md"), '"." picked: the whole vault');
   const none = makeIgnore(deviceIgnore([], []));
   assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".tgsyncignore"], "nothing picked: nothing syncs");
 });

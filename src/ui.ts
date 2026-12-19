@@ -556,7 +556,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       (r) => r.addButton((b) => {
         b.setButtonText("Start").onClick(() => busy(b, async () => {
           await s.create();
-          new Notice("tgsync: this vault now syncs. Invite others from the tgsync settings.");
+          new Notice("tgsync: vault started. Pick what syncs: Synced folders, below.", 15_000);
           await p.sync(true);
           this.update();
         }));
@@ -678,20 +678,22 @@ export class TgsyncSettingTab extends PluginSettingTab {
     return row(name, list.length ? "" : empty, (r) => {
       for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(list.filter((x) => x !== f))));
       r.addButton((b) => b.setButtonText("Add…").onClick(() => busy(b, async () => {
-        const all = (await this.folders()).filter((f) => !list.includes(f));
+        const paths = (await this.plugin.setup.known().catch(() => null))?.paths ?? [];
+        const all = [...(key === "folders" ? ["."] : []), ...await this.folders(paths)].filter((f) => !list.includes(f));
         if (!all.length) throw new Error("no other folders in this vault");
         new FolderPicker(this.app, all, (f) => void (async () => {
-          if (key === "folders" && !await confirm(this.app, `Sync ${f}?`, "Its files are uploaded, encrypted, to the vault's Telegram group for every member. " +
-            "Telegram keeps what was uploaded.", "Sync")) return;
-          await set([...list, f]);
+          const n = paths.filter((x) => f === "." || x.startsWith(f + "/")).length;
+          if (key === "folders" && !await confirm(this.app, `Sync ${f === "." ? "the whole vault" : f}?`, (n ? `${n === 1 ? "1 file" : `${n} files`} in the vault come${n === 1 ? "s" : ""} down. ` : "") +
+            "Your files in it are uploaded, encrypted, for every member: Telegram keeps what was uploaded.", "Sync")) return;
+          await set(f === "." ? ["."] : [...list, f]); // the whole vault takes in every folder
         })()).open();
       })));
       r.settingEl.addClass("tgsync-wide");
     }, aliases);
   }
 
-  /** Every folder here (hidden ones too) and in the vault as of the last sync, but tgsync's own. */
-  private async folders(): Promise<string[]> {
+  /** Every folder here (hidden ones too) and of these vault `paths`, but tgsync's own. */
+  private async folders(paths: string[]): Promise<string[]> {
     const a = this.app.vault.adapter, out = new Set<string>();
     const walk = async (dir: string): Promise<void> => {
       for (const f of (await a.list(dir)).folders.map((x) => x.replace(/^\/+/, ""))) {
@@ -701,7 +703,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       }
     };
     await walk("/");
-    for (const f of (await this.plugin.setup.known().catch(() => ({ folders: [] as string[] }))).folders) out.add(f);
+    for (const p of paths) p.split("/").slice(0, -1).forEach((_, i, a) => out.add(a.slice(0, i + 1).join("/")));
     return [...out].sort();
   }
 

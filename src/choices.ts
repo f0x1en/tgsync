@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What this device syncs: only the folders picked (none at first), minus the folders left out, as ignore rules.
 
-/** A folder as rule text: `\` read as `/`, no slash at either end, pattern characters escaped. */
-const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/[[\]*?]/g, "\\$&");
+/** A folder as rule text: `\` read as `/`, no slash at either end ("" or ".": the whole vault), pattern characters escaped. */
+const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/^\.$/, "").replace(/[[\]*?]/g, "\\$&");
 
 /** The ignore file: only the folders in `synced` sync (none: nothing but the vault's .tgsyncignore), except the
  *  folders in `skip`. The vault's Obsidian config folder is a folder like any other. */
 export function deviceIgnore(synced: readonly string[], skip: readonly string[]): string {
   const out = ["# what this device syncs (tgsync settings, Synced folders)"];
-  if (!synced.some((f) => !folder(f))) out.push("/*", "!/.tgsyncignore"); // "/" (the tests; never offered): everything
+  if (!synced.some((f) => !folder(f))) out.push("/*", "!/.tgsyncignore"); // "." picked: everything
   // shortcut: matching ignores letter case (as all rules do), so on Linux or Android "notes/" also syncs with "Notes"; fine while such pairs are rare
   const keep = synced.map(folder).filter(Boolean), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
   // each level: hide all, then let the way to a picked folder back in
