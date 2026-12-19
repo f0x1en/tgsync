@@ -63,15 +63,17 @@ The code next to a name tells two Sams apart: ask your friend which code they se
 
 Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then); click it to sync now.
 Settings → tgsync starts with the status, when it last synced, and the button that helps now (Sync now, Resume,
-Try again or Log in) beside **Invite…**. Below: **Sync** and **What syncs on this device**, members,
+Try again or Log in) beside **Invite…**. Below: **What syncs on this device** (kinds of files, **Only these
+folders**, **Folders not to sync**), members (**Load members** reads them from Telegram),
 **History & recovery** (**Put things back**: by person, by time, deleted files; the **Sync log**),
-**Account & backup**, **Advanced** (how often to look for changes, the proxy) and, last, **Stop syncing**
+**Account & backup**, **Advanced** (the proxy) and, last, **Stop syncing**
 (files stay; then join or start another vault there). Right-click a
 file → **Older versions (tgsync)**. Every way of putting things back first says which files change and asks;
 **Cancel** changes nothing. What it replaces stays in the history, and the change syncs to every member. Removing a member changes the key: they can't read anything new.
 
-**Two accounts on one computer** (say two vault windows): Settings → tgsync → Advanced →
-Account, give each vault a name before logging in. **Telegram blocked?** Advanced → Proxy (desktop);
+tgsync always syncs: your changes a few seconds after you stop typing, others' changes every 30 seconds
+(longer when Telegram asks tgsync to slow down). No one can change their own role.
+**Telegram blocked?** Advanced → Proxy (desktop);
 on a phone, use a VPN app.
 
 **Phones:** install the same way, then log in and join from an invite, like a second computer. A phone

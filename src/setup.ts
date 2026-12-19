@@ -39,11 +39,11 @@ export const ROLE_TEXT: Record<Role, [string, string]> = {
   viewer: ["Viewer", "Reads only: their changes are not uploaded."],
 };
 
-/** The roles `me` can give member `m` (theirs included); empty: `me` cannot change it. `owners`: how many there are. */
-export function rolesFor(me: Role, m: { role: Role; you: boolean }, owners: number): Role[] {
+/** The roles `me` can give member `m`; empty: `me` cannot change it (never their own role). */
+export function rolesFor(me: Role, m: { role: Role; you: boolean }): Role[] {
   const plain: Role[] = ["editor", "viewer"];
-  if (me === "owner") return m.you && owners < 2 ? [] : ["owner", "admin", ...plain];
-  if (me === "admin" && m.you) return ["admin", ...plain];
+  if (m.you) return [];
+  if (me === "owner") return ["owner", "admin", ...plain];
   if (me === "admin" && plain.includes(m.role)) return plain;
   return [];
 }

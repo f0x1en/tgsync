@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync for Obsidian (desktop and phones): keeps this vault in sync through its private Telegram group, like
 // Obsidian Sync. The sync engine runs inside the plugin (no separate program). It uploads your
-// changes a few seconds after you stop typing, and downloads others' changes every few seconds (as set; slower when Telegram asks), when
+// changes a few seconds after you stop typing, and downloads others' changes every 30 seconds (slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
 import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
 import { Stopped, VaultHost } from "../host/src/node/host.ts";
@@ -17,14 +17,13 @@ import { AcceptModal, LogModal, PutBackModal, STATUS_TEXT, TgsyncSettingTab, Ver
 import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
-  auto: boolean; // sync automatically
-  every: number; // seconds between looks for others' changes, as set; Telegram's Pace may stretch it
   refused: string[]; // join requests refused (their keys): not asked again
   skip: string[]; // kinds this device does not sync (choices.ts)
   skipFolders: string; // folders this device does not sync, one per line or comma
+  onlyFolders: string; // if set: only these folders sync on this device (and the Obsidian settings chosen)
 }
 
-const DEFAULTS: Settings = { auto: true, every: 30, apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: DEFAULT_SKIP, skipFolders: "" };
+const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: DEFAULT_SKIP, skipFolders: "", onlyFolders: "" };
 
 /** What the status bar shows. */
 type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
@@ -48,8 +47,8 @@ export default class TgsyncPlugin extends Plugin {
   editDelay = 5_000;
   /** This account's Pace: how much Telegram wants us to slow down now (1 = not at all). */
   pace(): Pace { return Pace.of(this.setup.profile()); }
-  /** ms between looks for others' changes (idle, one look is one Telegram call): as set, times the Pace. */
-  pollEvery(): number { return this.settings.every * 1000 * this.pace().now(); }
+  /** ms between looks for others' changes (idle, one look is one Telegram call): 30 s, times the Pace. */
+  pollEvery(): number { return 30_000 * this.pace().now(); }
   /** ms between looks while waiting to be let in (each reads the whole group: fewer). */
   joinEvery(): number { return 3 * this.pollEvery(); }
   private lastJoinTry = 0;
@@ -169,10 +168,10 @@ export default class TgsyncPlugin extends Plugin {
     this.pollTimer = this.editTimer = null;
   }
 
-  /** (Re)start the timers after a settings change. */
+  /** (Re)start the timers (after a pause). */
   schedule(): void {
     this.stopTimers();
-    if (!this.settings.auto || this.paused) { this.show("paused"); return; }
+    if (this.paused) { this.show("paused"); return; }
     const next = () => { // a timeout each time: the gap follows the Pace
       this.pollTimer = window.setTimeout(() => { this.autoSync(); next(); }, this.pollEvery());
     };
@@ -181,13 +180,12 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   private edited(): void {
-    if (!this.settings.auto) return;
     if (this.editTimer !== null) window.clearTimeout(this.editTimer);
     this.editTimer = window.setTimeout(() => { this.editTimer = null; this.autoSync(); }, this.editDelay);
   }
 
   private autoSync(): void {
-    if (this.settings.auto && !this.paused) void this.sync(false);
+    if (!this.paused) void this.sync(false);
   }
 
   private clickBar(): void {
@@ -266,7 +264,7 @@ export default class TgsyncPlugin extends Plugin {
 
   private async writeChoices(): Promise<void> {
     const host = this.host!;
-    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir)), Date.now()));
+    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir, this.settings.onlyFolders)), Date.now()));
   }
 
   /** Phones: the notice that shows a long upload or download (no status bar there). */
@@ -317,7 +315,7 @@ export default class TgsyncPlugin extends Plugin {
       this.record(pushed, pulled);
       this.warnObsidianSync();
       this.lastSync = Date.now();
-      this.show(this.settings.auto && !this.paused ? "synced" : "paused"); // paused during the last file: still paused
+      this.show(this.paused ? "paused" : "synced"); // paused during the last file: still paused
       await this.lookForRequests(asks > 0);
     } catch (e) {
       if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known
