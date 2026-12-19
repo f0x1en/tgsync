@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem, type TFolder } from "obsidian";
+import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
-import { CHOICES } from "./choices.ts";
 import { QR_HOW, qrCanvas } from "./qr.ts";
 import type { Role } from "../host/src/protocol.ts";
 import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
@@ -322,15 +321,12 @@ export class PutBackModal extends Modal {
   }
 }
 
-/** Pick a folder of this vault (the top: the whole vault). */
-class FolderPicker extends FuzzySuggestModal<TFolder> {
-  constructor(app: App, private skip: string[], private pick: (path: string) => void) { super(app); this.setPlaceholder("Folder to sync"); }
-  getItems(): TFolder[] {
-    const cfg = this.app.vault.configDir;
-    return this.app.vault.getAllFolders(true).filter((f) => !this.skip.includes(f.path) && f.path !== cfg && !f.path.startsWith(cfg + "/"));
-  }
-  getItemText(f: TFolder): string { return f.isRoot() ? "Whole vault" : f.path; }
-  onChooseItem(f: TFolder): void { this.pick(f.path); }
+/** Pick one of these folders. */
+class FolderPicker extends FuzzySuggestModal<string> {
+  constructor(app: App, private folders: string[], private pick: (path: string) => void) { super(app); this.setPlaceholder("Folder"); }
+  getItems(): string[] { return this.folders; }
+  getItemText(f: string): string { return f; }
+  onChooseItem(f: string): void { this.pick(f); }
 }
 
 /** "Someone asks to join": let in, or refuse (not asked again). Not now: it waits in the status bar. */
@@ -377,14 +373,6 @@ const row = (name: string, desc: string, draw: (s: Setting) => unknown, aliases?
 function label(s: Setting, name = s.nameEl.textContent ?? ""): Setting {
   for (const e of Array.from(s.controlEl.querySelectorAll("input, textarea, select"))) if (!e.hasAttribute("aria-label")) e.setAttribute("aria-label", name);
   return s;
-}
-/** What joining shares from this device, by its What syncs choices, e.g. "Notes, canvases, bases, images and Obsidian settings". */
-function shared(skip: readonly string[]): string {
-  const on = (k: string) => !skip.includes(k);
-  const kinds = ["Notes", "canvases", "bases", ...(on("noext") ? ["files with no extension"] : []), ...(["images", "pdf", "audio", "video", "other"] as const).filter(on).map((k) => k === "pdf" ? "PDFs" : CHOICES[k].name.toLowerCase())];
-  if (on("plugins")) kinds.push("community plugins");
-  if ((["appearance", "hotkeys", "settings"] as const).some(on)) kinds.push("Obsidian settings");
-  return kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0];
 }
 /** A paragraph of text (an item with no name is drawn only through render). */
 const note = (desc: string): SettingDefinition => ({ name: "", searchable: false, render: (s) => { s.setDesc(desc); } });
@@ -442,18 +430,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
 
   getControlValue(key: string): unknown {
     const p = this.plugin;
-    if (key.startsWith("sync:")) return !p.settings.skip.includes(key.slice(5));
     return (p.settings as unknown as Record<string, unknown>)[key];
   }
 
   async setControlValue(key: string, value: unknown): Promise<void> {
     const p = this.plugin;
-    if (key.startsWith("sync:")) { // a "What syncs on this device" switch
-      const k = key.slice(5), rest = p.settings.skip.filter((x) => x !== k);
-      p.settings.skip = value ? rest : [...rest, k];
-      await p.saveChoices();
-      return;
-    }
     Object.assign(p.settings, { [key]: typeof value === "string" ? value.trim() : value });
     await p.save();
   }
@@ -516,7 +497,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
             const invite = this.invite; // the one confirmed, even if an invite link opens meanwhile
             s.checkInvite(invite); // a typo is told now, before logging in
-            if (!await confirm(this.app, "Join and share files?", `${shared(p.settings.skip)} in this vault get shared with its members.`, "Join and share")) return;
             const w = await s.joinNew(invite, p.settings, loginPrompts(this.app));
             if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
             else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
@@ -627,7 +607,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     return [{
       type: "group", items: [
         row(this.statusLine(), !s.loggedIn() ? "Logged out on this device: log in again to sync."
-          : p.readOnly ? "You are a viewer: your changes are not uploaded." : "", (r) => {
+          : p.readOnly ? "You are a viewer: your changes are not uploaded."
+          : !p.settings.folders.length ? "No folders sync yet: add them under Synced folders." : "", (r) => {
           this.statusEl = r.nameEl;
           r.setName(this.statusLine());
           if (s.loggedIn()) {
@@ -652,24 +633,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open())),
           ["waiting", "join request", "let in", "asks to join"])),
     }, {
-      type: "group", heading: "What syncs on this device", items: [
-        note("Off keeps what is already here."),
-        ...Object.entries(CHOICES).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `sync:${k}` } })),
-        row("Synced folders", p.settings.folders.length ? "" : "None: no notes or files sync.", (r) => r
-          .addButton((b) => b.setButtonText("Add folder…").onClick(() => new FolderPicker(this.app, p.settings.folders, (f) => {
-            p.settings.folders = f === "/" ? ["/"] : [...p.settings.folders.filter((x) => x !== "/"), f]; // a folder picked: only the folders picked
-            void p.saveChoices();
-            this.update();
-          }).open())), ["include", "only", "folder", "subfolder", "synced folders"]),
-        ...p.settings.folders.map((f) => row(f === "/" ? "Whole vault" : f, "", (r) => r.addExtraButton((b) => b.setIcon("x").setTooltip("Stop syncing this folder").onClick(() => {
-          p.settings.folders = p.settings.folders.filter((x) => x !== f);
-          void p.saveChoices();
-          this.update();
-        })))),
-        row("Folders not to sync", "One per line.", (r) => r.addTextArea((t) => {
-          t.setPlaceholder("Archive").setValue(p.settings.skipFolders).onChange((v) => { p.settings.skipFolders = v; });
-          t.inputEl.addEventListener("change", () => void p.saveChoices());
-        }).settingEl.addClass("tgsync-wide"), ["exclude", "ignore", "folders"]),
+      type: "group", heading: "Folders", items: [
+        this.folderRow("Synced folders", "folders", "None yet: nothing leaves this device.", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
+        this.folderRow("Folders not to sync", "skipFolders", "", ["exclude", "ignore", "folders"]),
       ],
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
@@ -682,7 +648,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
       ],
     }, {
       type: "group", heading: "Account & backup", items: [
-        { name: "Telegram account", desc: `'${s.profile()}', ${s.loggedIn() ? "logged in" : "logged out"} on this device.`, aliases: ["telegram", "account", "profile"] },
+        row("Telegram account", `${s.loggedIn() ? "Logged in" : "Logged out"} on this device.`, (r) => {
+          void s.known().then((k) => { if (k.me) r.setDesc(`${k.me}, ${s.loggedIn() ? "logged in" : "logged out"} on this device.`); }, () => {});
+        }, ["telegram", "account", "profile"]),
         row("Back up this device's keys", "For when this device is lost.", (r) => r
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
             const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
@@ -701,6 +669,40 @@ export class TgsyncSettingTab extends PluginSettingTab {
           }))), ["disconnect", "leave", "unlink"]),
       ],
     }];
+  }
+
+  /** A folder list in one row: a button per folder (press: take it off), then Add…. Adding a synced folder asks first. */
+  private folderRow(name: string, key: "folders" | "skipFolders", empty: string, aliases: string[]): SettingDefinition {
+    const p = this.plugin, list = p.settings[key];
+    const set = async (next: string[]) => { p.settings[key] = next; await p.saveChoices(); this.update(); };
+    return row(name, list.length ? "" : empty, (r) => {
+      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(list.filter((x) => x !== f))));
+      r.addButton((b) => b.setButtonText("Add…").onClick(() => busy(b, async () => {
+        const all = (await this.folders()).filter((f) => !list.includes(f));
+        if (!all.length) throw new Error("no other folders in this vault");
+        new FolderPicker(this.app, all, (f) => void (async () => {
+          if (key === "folders" && !await confirm(this.app, `Sync ${f}?`, "Its files are uploaded, encrypted, to the vault's Telegram group for every member. " +
+            "Telegram keeps what was uploaded.", "Sync")) return;
+          await set([...list, f]);
+        })()).open();
+      })));
+      r.settingEl.addClass("tgsync-wide");
+    }, aliases);
+  }
+
+  /** Every folder here (hidden ones too) and in the vault as of the last sync, but tgsync's own. */
+  private async folders(): Promise<string[]> {
+    const a = this.app.vault.adapter, out = new Set<string>();
+    const walk = async (dir: string): Promise<void> => {
+      for (const f of (await a.list(dir)).folders.map((x) => x.replace(/^\/+/, ""))) {
+        if (/^(\.tgsync|\.git(\/|$))/.test(f)) continue;
+        out.add(f);
+        await walk(f);
+      }
+    };
+    await walk("/");
+    for (const f of (await this.plugin.setup.known().catch(() => ({ folders: [] as string[] }))).folders) out.add(f);
+    return [...out].sort();
   }
 
   /** Members loading now, if they are. */

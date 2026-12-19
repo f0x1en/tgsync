@@ -664,6 +664,9 @@ export class Vault {
     return out;
   }
 
+  /** Every path in the vault, as of the last fetch. */
+  paths(): string[] { return Object.keys(parse<Tree>(this.engine.tree())); }
+
   async status() {
     const rep = newReport();
     const changes = await this.pendingChanges(rep);

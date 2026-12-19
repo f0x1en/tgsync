@@ -9,7 +9,7 @@ import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
-import { DEFAULT_SKIP, deviceIgnore } from "./choices.ts";
+import { deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
@@ -18,12 +18,11 @@ import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
   refused: string[]; // join requests refused (their keys): not asked again
-  skip: string[]; // kinds this device does not sync (choices.ts)
-  skipFolders: string; // folders this device does not sync, one per line or comma
-  folders: string[]; // the folders this device syncs ("/": the whole vault); the Obsidian settings follow their own switches
+  folders: string[]; // the folders this device syncs (none at first: nothing leaves the device unpicked)
+  skipFolders: string[]; // folders inside those that this device does not sync
 }
 
-const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], skip: DEFAULT_SKIP, skipFolders: "", folders: ["/"] };
+const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], folders: [], skipFolders: [] };
 
 /** What the status bar shows. */
 type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
@@ -75,6 +74,7 @@ export default class TgsyncPlugin extends Plugin {
   async onload(): Promise<void> {
     setConfigDir(this.app.vault.configDir); // the built-in rules (per-device UI state, this plugin) live there
     this.settings = { ...DEFAULTS, ...(await this.loadData() as Partial<Settings> | null) };
+    if (typeof this.settings.skipFolders === "string") this.settings.skipFolders = (this.settings.skipFolders as string).split(/[\n,]/).map((f) => f.trim()).filter(Boolean); // before 0.3.30: text
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
     this.bar.onClickEvent(() => this.clickBar());
@@ -264,7 +264,7 @@ export default class TgsyncPlugin extends Plugin {
 
   private async writeChoices(): Promise<void> {
     const host = this.host!;
-    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.skip, this.settings.skipFolders, this.app.vault.configDir, this.settings.folders)), Date.now()));
+    await host.exclusive(() => host.files.write(DEVICE_IGNORE_FILE, new TextEncoder().encode(deviceIgnore(this.settings.folders, this.settings.skipFolders)), Date.now()));
   }
 
   /** Phones: the notice that shows a long upload or download (no status bar there). */

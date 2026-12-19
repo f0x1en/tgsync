@@ -646,28 +646,28 @@ test("ignored files: the tgsync plugin is never synced; a file synced before and
   await cleanup();
 });
 
-test("what this device syncs: kinds left out are not downloaded (nor deleted for others); turned back on, they come down", async () => {
-  const ig = makeIgnore(deviceIgnore(["images", "settings"], "Archive, /Old/", ".obsidian"));
-  assert.equal(makeIgnore(deviceIgnore(["hotkeys"], "", ".config-x"))(".config-x/hotkeys.json"), true, "a renamed config folder");
-  assert.deepEqual(["a/b.PNG", ".obsidian/app.json", ".obsidian/hotkeys.json", "Archive/x.md", "Old/y.md", "Notes/Archive/z.md", "n.md"].map(ig),
-    [true, true, false, true, true, false, false]);
+test("what this device syncs: folders not picked are not downloaded (nor deleted for others); picked later, they come down", async () => {
+  const ig = makeIgnore(deviceIgnore(["Notes", ".obsidian", "A/B"], ["Notes/Old"]));
+  assert.deepEqual(["n.md", "Notes/x.md", "Notes/Old/y.md", ".obsidian/app.json", "A/x.md", "A/B/x.md", "Other/z.md", ".tgsyncignore"].map(ig),
+    [true, false, true, false, true, false, true, false]);
+  assert.equal(makeIgnore(deviceIgnore([], []))("Notes/x.md"), true, "nothing picked: nothing syncs");
 
   const { a, b, ch, cleanup } = await pair();
   const reopen = async (p: Peer) => { const v = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport()); p.vault.engine.free(); p.vault = v; };
-  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["images"], "", ".obsidian"));
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["Notes"], []));
   await reopen(b);
-  await a.write("pic.png", "img");
-  await a.write("n.md", "note\n");
+  await a.write("Pics/pic.png", "img");
+  await a.write("Notes/n.md", "note\n");
   await sync(a);
   await sync(b);
-  assert.deepEqual([await b.exists("pic.png"), await b.read("n.md")], [false, "note\n"]);
+  assert.deepEqual([await b.exists("Pics/pic.png"), await b.read("Notes/n.md")], [false, "note\n"]);
   await sync(a);
-  assert.equal(await a.read("pic.png"), "img", "not deleted for alice");
+  assert.equal(await a.read("Pics/pic.png"), "img", "not deleted for alice");
 
-  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], "", ".obsidian"));
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["Notes", "Pics"], []));
   await reopen(b);
   await sync(b);
-  assert.equal(await b.read("pic.png"), "img");
+  assert.equal(await b.read("Pics/pic.png"), "img");
   await cleanup();
 });
 

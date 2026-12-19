@@ -48,10 +48,10 @@ Starting (you, the owner):
 4. **Invite…** shows the invite link, already selected, and its QR code: copy the link and send it to a
    friend (or to yourself), or scan the code with your phone's camera.
 
-Joining (the new device): **Join a vault** → paste the invite → **Join** → **Join and share** → scan the QR code (or phone number → code).
-A mistyped invite is told at once, before logging in. **Join and share** first says which files already in
-this vault are shared with its members (notes, canvases and bases, plus what *What syncs on this device* keeps on:
-files with no extension, images, community plugins and Obsidian settings for a new device; a viewer's files are not uploaded); **Cancel** asks nothing and shares nothing. No API key: the invite brings it. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
+Joining (the new device): **Join a vault** → paste the invite → **Join** → scan the QR code (or phone number → code).
+A mistyped invite is told at once, before logging in. No API key: the invite brings it.
+**A device syncs nothing until you pick folders** (Settings → tgsync → **Synced folders** → **Add…**; hidden
+folders such as `.obsidian` too). Each folder asks first: what is uploaded stays in Telegram. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
 Telegram account shows as *"Your device"*, with your role picked.
 
@@ -63,8 +63,8 @@ The code next to a name tells two Sams apart: ask your friend which code they se
 
 Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then); click it to sync now.
 Settings → tgsync starts with the status, when it last synced, and the button that helps now (Sync now, Resume,
-Try again or Log in) beside **Invite…**. Below: **What syncs on this device** (kinds of files, **Synced
-folders** picked from the vault, **Folders not to sync**), members (**Load members** reads them from Telegram),
+Try again or Log in) beside **Invite…**. Below: **Folders** (**Synced folders** and
+**Folders not to sync**, each picked from the vault's folders), members (**Load members** reads them from Telegram),
 **History & recovery** (**Put things back**: by person, by time, deleted files; the **Sync log**),
 **Account & backup**, **Advanced** (the proxy) and, last, **Stop syncing**
 (files stay; then join or start another vault there). Right-click a

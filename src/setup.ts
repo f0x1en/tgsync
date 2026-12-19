@@ -256,6 +256,14 @@ export class VaultSetup {
     }));
   }
 
+  /** As of the last sync (nothing asked of Telegram): your name in this vault, and every folder in it. */
+  known(): Promise<{ me: string; folders: string[] }> {
+    return this.host.use(async (v) => ({
+      me: v.members.find((m) => m.recipient === v.me.recipient)?.name ?? "",
+      folders: [...new Set(v.paths().flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))],
+    }));
+  }
+
   /** Remove a member (by member id): the vault key changes, so they cannot read anything new. */
   remove(id: string): Promise<void> { return this.host.use((v) => v.removeMember(id)); }
   /** Give a member (by member id) a role; yourself included (a lower one). */
