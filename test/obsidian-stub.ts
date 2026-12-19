@@ -22,6 +22,8 @@ class El {
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}
   addClass(c: string) { this.classes.push(c); }
+  removeClass(c: string) { this.classes = this.classes.filter((x) => x !== c); }
+  click() { this.clicked?.({}); }
   clicked?: (e: unknown) => void;
   onClickEvent(f: (e: unknown) => void) { this.clicked = f; }
   value = ""; children: El[] = []; toggleClass() {} listeners: Record<string, () => void> = {};
@@ -56,7 +58,8 @@ export class TextComponent { value = ""; inputEl = { type: "", addEventListener(
 export class Setting {
   nameEl = new El(); controlEl = new El(); settingEl = new El(); texts: TextComponent[] = [];
   constructor(el?: unknown) { if (el instanceof El) el.kids.push(this.controlEl); }
-  setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; } addToggle() { return this; }
+  setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; }
+  addToggle(f?: (t: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "toggle" }); const t: any = { setTooltip: () => t, setValue: (v: boolean) => { e.value = v; return t; }, onChange: (g: (v: boolean) => unknown) => { e.change = (v: boolean) => { e.value = v; return g(v); }; return t; } }; f?.(t); return this; }
   addText(f?: (t: TextComponent) => unknown) { const t = new TextComponent(); this.texts.push(t); f?.(t); return this; }
   addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
   addExtraButton() { return this; }
@@ -66,7 +69,7 @@ export const menus: Menu[] = [];
 export class MenuItem { title = ""; f = () => {}; setTitle(t: string) { this.title = t; return this; } setIcon() { return this; } onClick(f: () => void) { this.f = f; return this; } }
 export class Menu { items: MenuItem[] = []; addItem(f: (i: MenuItem) => void) { const i = new MenuItem(); f(i); this.items.push(i); return this; } showAtMouseEvent() { menus.push(this); } }
 export const modals: Modal[] = [];
-export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
+export class Modal { titleEl = new El(); contentEl = new El(); modalEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
 export class FuzzySuggestModal extends Modal { setPlaceholder() {} }
 export class ButtonComponent { buttonEl = { isConnected: false, focus() {}, doc: { activeElement: null, body: {} } }; constructor(private el?: El) {} setButtonText(t: string) { const e: any = this.el?.createEl("button", { text: t, cls: "button" }); if (e && this.f) e.click = this.f; return this; } private f?: () => unknown; setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
   onClick(f: () => unknown) { this.f = f; const e = this.el?.kids.at(-1); if (e) (e as any).click = f; return this; } }

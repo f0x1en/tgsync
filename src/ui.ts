@@ -101,36 +101,78 @@ const EVERYONE = "This syncs to every member's devices. What is there now stays 
 /** Up to 10 paths, then "and N more". */
 const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
 
-/** Older versions of one file, from the vault's history: pick one to bring back. */
+/** Older versions of one file, as Obsidian Sync shows them: versions by day and person on the left; the chosen
+ *  one on the right, with "Show changes" (to the file now) and Restore. */
 export class VersionsModal extends Modal {
+  private asked = 0; // the last version clicked: an older click that loads later is dropped
   constructor(app: App, private plugin: TgsyncPlugin, private path: string) { super(app); }
 
   onOpen(): void {
     this.titleEl.setText(`Older versions of ${this.path}`);
+    this.modalEl.addClass("tgsync-versions");
     const el = this.contentEl;
     el.createEl("p", { text: "Loading…" });
     this.plugin.setup.versions(this.path).then((rows) => {
       el.empty();
       if (!rows.length) { el.createEl("p", { text: "No versions yet: the file's history starts at its first upload." }); return; }
-      el.createEl("p", { text: "Restoring puts that version in place of the current one. The current one stays in the history." });
+      const left = el.createDiv({ cls: "tgsync-versions-list" }), right = el.createDiv({ cls: "tgsync-versions-view" });
+      const group = (r: { ts: number; who: string }) => `${new Date(r.ts * 1000).toDateString()}\n${r.who}`;
+      let last = "", chosen: HTMLElement | null = null;
       for (const [i, r] of rows.entries()) {
-        new Setting(el).setName(new Date(r.ts * 1000).toLocaleString() + (i === 0 ? " · latest" : "")).setDesc(r.who)
-          .addButton((b) => b.setButtonText("Compare").onClick(() => busy(b, async () => {
-            const { old, now } = await this.plugin.setup.compare(this.path, r.rev);
-            if (old === null) throw new Error("only text files can be compared");
-            new DiffModal(this.app, `${this.path}: ${new Date(r.ts * 1000).toLocaleString()} → now`, old, now ?? "").open();
-          })))
-          .addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
-            if (!(await confirm(this.app, "Restore this version?", `${this.path} becomes the version ${r.who} uploaded ${new Date(r.ts * 1000).toLocaleString()}. ` +
-              EVERYONE, "Restore"))) return;
-            await this.plugin.setup.restore(this.path, r.rev);
-            new Notice(`tgsync: ${this.path} is back as of ${new Date(r.ts * 1000).toLocaleString()}.`);
-            this.close();
-            void this.plugin.sync(false);
-          })));
+        const d = new Date(r.ts * 1000);
+        if (group(r) !== last) {
+          last = group(r);
+          const n = rows.filter((x) => group(x) === last).length;
+          left.createDiv({ cls: "tgsync-versions-group", text: `${d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })} · ${r.who} · ${n} version${n === 1 ? "" : "s"}` });
+        }
+        const item = left.createDiv({ cls: "tgsync-versions-item", text: d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) + (i === 0 ? " · latest" : "") });
+        item.onClickEvent(() => {
+          chosen?.removeClass("is-active"); item.addClass("is-active"); chosen = item;
+          this.show(right, r).catch((e) => { right.empty(); right.createEl("p", { text: `Could not load that version: ${(e as Error).message}` }); });
+        });
+        if (i === 0) item.click(); // the newest first, as in Obsidian Sync
       }
     }).catch((e) => { el.empty(); el.createEl("p", { text: `Could not load the history: ${(e as Error).message}` }); });
   }
+
+  /** The right pane: one version, its text or its changes to the file now, and Restore. */
+  private async show(view: HTMLElement, r: { rev: string; ts: number; who: string }): Promise<void> {
+    const when = new Date(r.ts * 1000).toLocaleString();
+    const ask = ++this.asked;
+    const { old, now } = await this.plugin.setup.compare(this.path, r.rev);
+    if (ask !== this.asked) return;
+    view.empty();
+    let changes = false;
+    const head = new Setting(view).setName(`${when} · ${r.who}`)
+      .addToggle((t) => t.setValue(false).setTooltip("Show changes").onChange((v) => { changes = v; body(); }))
+      .addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
+        if (!(await confirm(this.app, "Restore this version?", `${this.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
+        await this.plugin.setup.restore(this.path, r.rev);
+        new Notice(`tgsync: ${this.path} is back as of ${when}.`);
+        this.close();
+        void this.plugin.sync(false);
+      })));
+    const out = view.createDiv({ cls: "tgsync-diff" });
+    const body = () => {
+      out.empty();
+      if (old === null) out.createEl("p", { text: "Not a text file: it cannot be shown here. Restore still brings it back." });
+      else if (!changes) out.createDiv({ cls: "tgsync-versions-text", text: old });
+      else if (!drawDiff(out, old, now ?? "")) out.createEl("p", { text: "Same as the file now." });
+    };
+    head.setDesc(old === null ? "" : "Show changes: what is different in the file now.");
+    body();
+  }
+}
+
+/** What changed between two texts, line by line, into `el`: removed lines red, added lines green. -> any change. */
+function drawDiff(el: HTMLElement, before: string, after: string): boolean {
+  const parts = diffLines(before, after);
+  if (parts.every((p) => !p.added && !p.removed)) return false;
+  for (const p of parts) {
+    const [sign, cls] = p.added ? ["+ ", "tgsync-added"] : p.removed ? ["- ", "tgsync-removed"] : ["  ", "tgsync-same"];
+    el.createDiv({ text: p.value.replace(/\n$/, "").split("\n").map((l) => sign + l).join("\n"), cls });
+  }
+  return true;
 }
 
 /** Obsidian Sync's log filters: which rows each shows. */
@@ -165,23 +207,6 @@ export class LogModal extends Modal {
     for (const name of Object.keys(LOG_FILTERS)) bar.createEl("button", { text: name }).onClickEvent(() => { filter = name; draw(); });
     search.addEventListener("input", draw);
     draw();
-  }
-}
-
-/** What changed between two texts, line by line: removed lines red, added lines green. */
-export class DiffModal extends Modal {
-  constructor(app: App, private title: string, private before: string, private after: string) { super(app); }
-
-  onOpen(): void {
-    this.titleEl.setText(this.title);
-    const pre = this.contentEl.createEl("pre", { cls: "tgsync-diff" });
-    const parts = diffLines(this.before, this.after);
-    if (parts.every((p) => !p.added && !p.removed)) { this.contentEl.createEl("p", { text: "No difference." }); return; }
-    for (const p of parts) {
-      const [sign, cls] = p.added ? ["+ ", "tgsync-added"] : p.removed ? ["- ", "tgsync-removed"] : ["  ", "tgsync-same"];
-      const lines = p.value.replace(/\n$/, "").split("\n");
-      pre.createDiv({ text: lines.map((l) => sign + l).join("\n"), cls });
-    }
   }
 }
 

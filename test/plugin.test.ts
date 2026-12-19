@@ -273,10 +273,19 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     const v = new VersionsModal(a.app, a, "rec.md");
     v.onOpen();
     assert.equal(v.titleEl.text, "Older versions of rec.md");
-    const restores = () => v.contentEl.kids.flatMap((k: any) => k.kids).filter((k: any) => k.text === "Restore");
-    await until(() => restores().length >= 2);
+    // two panes, as in Obsidian Sync: versions by day and person on the left, the chosen one on the right
+    const items = () => (v.contentEl.kids[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
+    await until(() => items().length >= 2);
+    const [left, right] = v.contentEl.kids;
+    assert.match(left.kids[0].text, /· 2 versions$/, "one group: today, alice, 2 versions");
+    items().at(-1).clicked({}); // the oldest
+    await until(() => right.kids[1]?.kids.some((k: any) => k.text === "one\n"));
+    const toggle = right.kids[0].kids.find((k: any) => k.classes.includes("toggle"));
+    await toggle.change(true); // Show changes: from that version to the file now
+    assert.deepEqual(right.kids[1].kids.map((k: any) => k.classes[0]), ["tgsync-removed", "tgsync-added"]);
+    const restores = () => [button(right, "Restore")];
     const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
-    let go = restores().at(-1).click(); // the oldest
+    let go = restores().at(-1).click();
     const q = modals.at(-1)!;
     assert.equal(q.titleEl.text, "Restore this version?");
     assert.match(q.contentEl.kids[0].text, /^rec\.md becomes the version .* syncs to every member's devices\. What is there now stays in the history/);
