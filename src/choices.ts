@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What this device syncs: only the folders picked (none at first), minus the folders left out, and only the kinds
 // of files turned on, as ignore rules. `@/` in a rule: the vault's Obsidian config folder; deviceIgnore() fills it in.
-import { defaultIgnore } from "../host/src/paths.ts";
+import { configDir as vaultConfigDir, defaultIgnore } from "../host/src/paths.ts";
 
 /** Kinds of files a device can leave out (Selective sync). Notes, canvases and bases always sync. */
 export const KINDS = {
@@ -36,7 +36,7 @@ const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/
 
 /** The ignore file: only the folders in `synced` sync (none: nothing but the vault's .tgsyncignore), except the
  *  folders in `skip` and the kinds in `kinds`. Of the config folder only the parts in `config` sync. `configDir`: the vault's Obsidian config folder (Vault#configDir). */
-export function deviceIgnore(synced: readonly string[], skip: readonly string[], kinds: readonly string[] = [], config: readonly string[] = [], configDir = ".obsidian"): string {
+export function deviceIgnore(synced: readonly string[], skip: readonly string[], kinds: readonly string[] = [], config: readonly string[] = [], configDir = vaultConfigDir()): string {
   const out = ["# what this device syncs (tgsync settings, Selective sync)"];
   // kinds first: the folder rules after them hide more, never let these back in
   if (kinds.includes("other")) { // every file, except notes, the config folder and the kinds kept

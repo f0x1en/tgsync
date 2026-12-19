@@ -51,8 +51,11 @@ Starting (you, the owner):
 Joining (the new device): **Join a vault** → paste the invite → **Join** → scan the QR code (or phone number → code).
 A mistyped invite is told at once, before logging in. No API key: the invite brings it.
 **A device syncs nothing until you pick folders** (Settings → tgsync → **Synced folders** → **Add…**; hidden
-folders such as `.obsidian` too, and `.` for the whole vault). The list has the vault's folders, also those not on
-this device yet: picking one brings down what was there before. Each asks first, with how many files come down. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
+folders too, and `.` for the whole vault). The list has the vault's folders, also those not on
+this device yet: picking one brings down what was there before. Each asks first, with how many files come down.
+Inside them, notes, canvases, bases and images sync; PDFs, audio, videos and other types each have a switch (off at first).
+Obsidian's own settings (main settings, appearance, themes, hotkeys, core and community plugins) have their own
+switches under **Vault configuration sync**, all off at first; turning one on asks, then the vault's copy replaces this device's. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
 Telegram account shows as *"Your device"*, with your role picked.
 
@@ -64,12 +67,12 @@ The code next to a name tells two Sams apart: ask your friend which code they se
 
 Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then); click it to sync now.
 Settings → tgsync starts with the status, when it last synced, and the button that helps now (Sync now, Resume,
-Try again or Log in) beside **Invite…**. Below: **Folders** (**Synced folders** and
-**Folders not to sync**, each picked from the vault's folders), members (**Load members** reads them from Telegram),
-**History & recovery** (**Put things back**: by person, by time, deleted files; the **Sync log**),
-**Account & backup**, **Advanced** (the proxy) and, last, **Stop syncing**
+Try again or Log in) beside **Invite…**. Below, in Obsidian Sync's order: **Selective sync** (**Synced folders** and
+**Excluded folders**, each picked from the vault's folders, then the file-kind switches), **Vault configuration sync**,
+members (**Load members** reads them from Telegram), **History** (**Deleted files**, **Version history**: by person
+or by time, the **Sync log**), **Telegram** (account, key backup), **Advanced** (the proxy) and, last, **Disconnect**
 (files stay; then join or start another vault there). Right-click a
-file → **Older versions (tgsync)**. Every way of putting things back first says which files change and asks;
+file → **Open version history (tgsync)**. Every way of putting things back first says which files change and asks;
 **Cancel** changes nothing. What it replaces stays in the history, and the change syncs to every member. Removing a member changes the key: they can't read anything new.
 
 tgsync always syncs: your changes a few seconds after you stop typing, others' changes every 30 seconds
@@ -82,7 +85,7 @@ reads each file whole while uploading it, so very big files need the memory.
 
 **Keys:** each device keeps its keys and Telegram login in that vault's Keychain (Obsidian's secret storage),
 never in the vault: each vault logs in once per device, and reinstalling Obsidian means joining again. Settings →
-tgsync → **Account & backup** → **Make a backup…** makes a backup locked with a password; with it, a new device takes the old one's place
+tgsync → **Telegram** → **Make a backup…** makes a backup locked with a password; with it, a new device takes the old one's place
 (**I have a key backup**). On Linux without a keyring (Sway, i3, Hyprland) Obsidian shows *"Secrets are stored
 without encryption"*; tgsync still works, and keeps its keys if you add a keyring later.
 
