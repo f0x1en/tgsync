@@ -924,4 +924,7 @@ test("only these folders: nothing else syncs, Obsidian settings follow their swi
       .filter((p) => !ig(p));
     assert.deepEqual(synced, ["Work/x.md", "Work/sub/z.md", "A/B/x.md", "A/C/y.png", ".obsidian/app.json", ".tgsyncignore"], skip.join());
   }
+  const ig = makeIgnore(deviceIgnore([], "", ".obsidian", "[Draft]\nX\\Y\n.obsidian/snippets"));
+  assert.deepEqual(["[Draft]/a.md", "D/a.md", "X/Y/a.md", "XY/a.md", ".obsidian/app.json"].filter((p) => !ig(p)), ["[Draft]/a.md", "X/Y/a.md", ".obsidian/app.json"],
+    "names taken as written, \\ as /, the config folder left to its switches");
 });

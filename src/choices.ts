@@ -21,7 +21,8 @@ export type Choice = keyof typeof CHOICES;
 /** A new device syncs notes, their pictures and Obsidian settings; PDFs, audio, video and other files only when turned on. */
 export const DEFAULT_SKIP: Choice[] = ["audio", "video", "pdf", "other"];
 
-const folderList = (text: string) => text.split(/[\n,]/).map((f) => f.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+/** Folders, one per line or comma, as rule text: `\` read as `/`, pattern characters escaped. */
+const folderList = (text: string) => text.split(/[\n,]/).map((f) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/[[\]*?]/g, "\\$&")).filter(Boolean);
 
 /** The ignore file for: these kinds left out, and these folders (one per line or comma); `only`: if set, nothing
  *  outside these folders syncs (the config folder still follows its switches).
@@ -41,7 +42,8 @@ export function deviceIgnore(skip: readonly string[], folders: string, configDir
     for (const [k, c] of Object.entries(CHOICES)) if (!skip.includes(k)) out.push(...c.rules.filter((r) => r.endsWith(".json")).map((r) => `!${r}`));
   }
   // after the kind rules: their "!*/" would let every folder back in. Each level: hide all, then let the way in back.
-  const keep = folderList(only), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
+  // shortcut: matching ignores letter case (as all rules do), so on Linux or Android "notes/" also syncs with "Notes"; fine while such pairs are rare
+  const keep = folderList(only).filter((f) => f !== configDir && !f.startsWith(configDir + "/")), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
   const ways = new Set(keep.filter((f) => !inside(f)).flatMap((f) => f.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"))));
   for (let d = 1; ways.size && [...ways].some((w) => w.split("/").length === d); d++) {
     const level = [...ways].filter((w) => w.split("/").length === d);
