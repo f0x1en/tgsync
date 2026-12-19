@@ -679,6 +679,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(list.filter((x) => x !== f))));
       r.addButton((b) => b.setButtonText("Add…").onClick(() => busy(b, async () => {
         const paths = (await this.plugin.setup.known().catch(() => null))?.paths ?? [];
+        if (key === "folders" && list.includes(".")) throw new Error("the whole vault syncs already: remove . first to pick folders");
         const all = [...(key === "folders" ? ["."] : []), ...await this.folders(paths)].filter((f) => !list.includes(f));
         if (!all.length) throw new Error("no other folders in this vault");
         new FolderPicker(this.app, all, (f) => void (async () => {

@@ -903,6 +903,8 @@ test("synced folders: nothing else syncs (none: nothing), hidden folders too", (
   const odd = makeIgnore(deviceIgnore(["[Draft]", "X\\Y"], []));
   assert.deepEqual(["[Draft]/a.md", "D/a.md", "X/Y/a.md", "XY/a.md"].filter((p) => !odd(p)), ["[Draft]/a.md", "X/Y/a.md"], "names taken as written, \\ as /");
   assert.ok(!makeIgnore(deviceIgnore(["."], []))("top.md"), '"." picked: the whole vault');
+  const all = makeIgnore(deviceIgnore([".", "A/B"], []));
+  assert.deepEqual(["A/x.md", "A/B/y.md", "n.md"].filter((p) => !all(p)), ["A/x.md", "A/B/y.md", "n.md"], '"." with a nested folder: still the whole vault');
   const none = makeIgnore(deviceIgnore([], []));
   assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".tgsyncignore"], "nothing picked: nothing syncs");
 });

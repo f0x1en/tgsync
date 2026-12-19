@@ -8,9 +8,10 @@ const folder = (f: string) => f.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/
  *  folders in `skip`. The vault's Obsidian config folder is a folder like any other. */
 export function deviceIgnore(synced: readonly string[], skip: readonly string[]): string {
   const out = ["# what this device syncs (tgsync settings, Synced folders)"];
-  if (!synced.some((f) => !folder(f))) out.push("/*", "!/.tgsyncignore"); // "." picked: everything
+  const whole = synced.some((f) => !folder(f)); // "." picked: everything
+  if (!whole) out.push("/*", "!/.tgsyncignore");
   // shortcut: matching ignores letter case (as all rules do), so on Linux or Android "notes/" also syncs with "Notes"; fine while such pairs are rare
-  const keep = synced.map(folder).filter(Boolean), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
+  const keep = whole ? [] : synced.map(folder).filter(Boolean), inside = (f: string) => keep.some((k) => f.startsWith(k + "/"));
   // each level: hide all, then let the way to a picked folder back in
   const ways = new Set(keep.filter((f) => !inside(f)).flatMap((f) => f.split("/").map((_, i, a) => a.slice(0, i + 1).join("/"))));
   for (let d = 1; [...ways].some((w) => w.split("/").length === d); d++) {
