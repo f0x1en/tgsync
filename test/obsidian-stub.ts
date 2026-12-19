@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Just enough of the `obsidian` module to load the plugin in Node and watch what it does.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 export const notices: string[] = [];
 export class Notice { constructor(msg: string) { notices.push(msg); } }
 export const Platform = { isMobile: false };
-export class FileSystemAdapter { constructor(private base: string) {} getBasePath() { return this.base; } }
+export class FileSystemAdapter {
+  constructor(private base: string) {} getBasePath() { return this.base; }
+  async exists(p: string) { return existsSync(join(this.base, p)); }
+  async read(p: string) { return readFileSync(join(this.base, p), "utf8"); }
+  async list(dir: string) { // Obsidian's: paths from the vault's top
+    const es = readdirSync(join(this.base, dir), { withFileTypes: true }), at = (n: string) => (dir === "/" || !dir ? n : `${dir}/${n}`);
+    return { folders: es.filter((e) => e.isDirectory()).map((e) => at(e.name)), files: es.filter((e) => e.isFile()).map((e) => at(e.name)) };
+  }
+}
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
 class El {
@@ -46,10 +56,12 @@ export class Setting {
   setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; } addToggle() { return this; }
   addText(f?: (t: TextComponent) => unknown) { const t = new TextComponent(); this.texts.push(t); f?.(t); return this; }
   addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
+  addExtraButton() { return this; }
 }
 /** Open windows, newest last; close() takes one off. */
 export const modals: Modal[] = [];
 export class Modal { titleEl = new El(); contentEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
+export class FuzzySuggestModal extends Modal { setPlaceholder() {} }
 export class ButtonComponent { buttonEl = { isConnected: false, focus() {}, doc: { activeElement: null, body: {} } }; constructor(private el?: El) {} setButtonText(t: string) { const e: any = this.el?.createEl("button", { text: t, cls: "button" }); if (e && this.f) e.click = this.f; return this; } private f?: () => unknown; setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
   onClick(f: () => unknown) { this.f = f; const e = this.el?.kids.at(-1); if (e) (e as any).click = f; return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }

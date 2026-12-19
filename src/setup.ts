@@ -12,7 +12,7 @@ import {
   connect, createGroup, hasLogin, interactiveLogin, loadCreds, saveCreds, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
-import { ENGINE_FILE, LOCAL_FILE } from "../host/src/vault.ts";
+import { ENGINE_FILE, LOCAL_FILE, type Vault } from "../host/src/vault.ts";
 import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -39,11 +39,11 @@ export const ROLE_TEXT: Record<Role, [string, string]> = {
   viewer: ["Viewer", "Reads only: their changes are not uploaded."],
 };
 
-/** The roles `me` can give member `m` (theirs included); empty: `me` cannot change it. `owners`: how many there are. */
-export function rolesFor(me: Role, m: { role: Role; you: boolean }, owners: number): Role[] {
+/** The roles `me` can give member `m`; empty: `me` cannot change it (never their own role). */
+export function rolesFor(me: Role, m: { role: Role; you: boolean }): Role[] {
   const plain: Role[] = ["editor", "viewer"];
-  if (me === "owner") return m.you && owners < 2 ? [] : ["owner", "admin", ...plain];
-  if (me === "admin" && m.you) return ["admin", ...plain];
+  if (m.you) return [];
+  if (me === "owner") return ["owner", "admin", ...plain];
   if (me === "admin" && plain.includes(m.role)) return plain;
   return [];
 }
@@ -199,6 +199,7 @@ export class VaultSetup {
   /** This device stops syncing this vault, to start or join another one here. The files stay; the group
    *  and the other members are not touched. tgsync's state for it moves to `.tgsync.was-<time>/` (never synced). */
   leave(): Promise<void> {
+    this.last = null;
     this.host.stop(true); // else it waits for a running download to finish
     return this.host.exclusive(async () => {
       const release = await platform().lock(this.dir);
@@ -254,6 +255,20 @@ export class VaultSetup {
       })),
       waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : [],
     }));
+  }
+
+  /** As of the last sync: your name in this vault, and every file in it (kept by `remember`). */
+  last: { me: string; paths: string[] } | null = null;
+
+  /** Keep what `known` gives, from an open vault (each sync does this). */
+  remember(v: Vault): void {
+    this.last = { me: v.members.find((m) => m.recipient === v.me.recipient)?.name ?? "", paths: v.paths() };
+  }
+
+  /** As of the last sync, nothing asked of Telegram: your name in this vault, and every file in it. Before the first
+   *  sync since Obsidian started: read from the vault (that connects). */
+  known(): Promise<{ me: string; paths: string[] }> {
+    return this.last ? Promise.resolve(this.last) : this.host.use(async (v) => { this.remember(v); return this.last!; });
   }
 
   /** Remove a member (by member id): the vault key changes, so they cannot read anything new. */

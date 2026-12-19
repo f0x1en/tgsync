@@ -19,10 +19,11 @@ import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
-import { CHOICES, DEFAULT_SKIP, deviceIgnore } from "../src/choices.ts";
+import { deviceIgnore } from "../src/choices.ts";
 import { makeIgnore, vaultIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
+import { rolesFor } from "../src/setup.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
@@ -51,7 +52,7 @@ async function start(folder: string, settings: object = {}) {
 
 /** Two plugins (alice's, bob's), syncing every kind of file; `fn` runs with both; both are closed after. */
 async function both(fn: (a: any, b: any) => Promise<void>) {
-  const a = await start(A, { account: "alice", skip: [] }), b = await start(B, { account: "bob", skip: [] });
+  const a = await start(A, { account: "alice", folders: ["."], skip: [] }), b = await start(B, { account: "bob", folders: ["."], skip: [] });
   try { await fn(a, b); } finally { await a.onunload(); await b.onunload(); }
 }
 
@@ -402,20 +403,20 @@ test("paused during the last file: the sync finishes, but stays paused, with Res
 test("settings: status and its action first, then grouped; every setting kept and findable", async () => {
   await both(async (_a, b) => {
     await b.sync(false);
+    const realUse = b.host.use;
+    b.host.use = () => Promise.reject(new Error("no Telegram now"));
+    assert.ok((await b.setup.known()).paths.length > 0, "the vault's files, as of the last sync: nothing asked of Telegram");
+    b.host.use = realUse;
     const defs = () => b.tab.getSettingDefinitions();
-    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Sync", "What syncs on this device",
-      "Members", "History & recovery", "Account & backup", "Advanced", "Stop syncing"]);
+    assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Selective sync", "Vault configuration sync",
+      "Members", "History", "Telegram", "Advanced", "Disconnect"], "in Obsidian Sync's order and names");
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
-    for (const n of ["Sync automatically", "Also look for changes every", "Folders not to sync", "Put things back", "Telegram account",
-      "Back up this device's keys", "Proxy", "Stop syncing this vault on this device"]) assert.ok(names.includes(n), `${n} is still there`);
+    for (const n of ["Synced folders", "Excluded folders", "Deleted files", "Version history", "Sync log", "Telegram account",
+      "Back up this device's keys", "Proxy", "Disconnect this vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
-    assert.deepEqual(keys, ["auto", "every", "proxy", ...Object.keys(CHOICES).map((k) => `sync:${k}`)].sort(), "the same settings as before");
-    const advanced = defs().find((g: any) => g.name === "Advanced");
-    assert.ok(all(advanced.items).some((d: any) => d.control?.key === "every"), "the look interval is tucked into Advanced");
-    await b.tab.setControlValue("every", 60);
-    assert.equal(b.tab.getControlValue("every"), 60, "and keeps its value");
-    assert.equal(b.tab.getControlValue("auto"), true);
+    assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
+      "kind:audio", "kind:images", "kind:noext", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
       const d = defs()[0].items[0], s = new Setting();
@@ -440,12 +441,12 @@ test("settings: status and its action first, then grouped; every setting kept an
     try {
       assert.deepEqual([top()[1], top()[2]], ["Logged out on this device: log in again to sync.", ["Log in"]], "logged out: Log in, no Invite");
       assert.equal(defs().find((g: any) => g.heading === "Members").visible, false, "members need a login");
-      assert.match(all(defs()).find((d: any) => d.name === "Telegram account").desc, /logged out/);
+      assert.match(all(defs()).find((d: any) => d.name === "Telegram account").desc, /Logged out/);
     } finally { b.setup.loggedIn = loggedIn; }
   });
 });
 
-test("settings: Resume resumes, as in the pane: one sync with automatic sync on, none with it off", async () => {
+test("settings: Resume resumes, as in the pane: one sync", async () => {
   await both(async (_a, b) => {
     await b.sync(false);
     let passes = 0;
@@ -458,26 +459,20 @@ test("settings: Resume resumes, as in the pane: one sync with automatic sync on,
       assert.ok(button, `${text} is shown`);
       (button as any).click();
     };
-    for (const [auto, want] of [[true, 1], [false, 0]] as const) {
-      b.settings.auto = auto;
-      passes = 0;
-      b.pause();
-      press("Resume");
-      await b.running;
-      assert.ok(!b.paused, "resumed");
-      assert.equal(passes, want, `auto ${auto}: ${want} sync`);
-      assert.equal(b.state, auto ? "synced" : "paused", b.lastError);
-    }
-    b.settings.auto = true;
+    b.pause();
+    press("Resume");
+    await b.running;
+    assert.ok(!b.paused, "resumed");
+    assert.equal(passes, 1, "1 sync");
+    assert.equal(b.state, "synced", b.lastError);
   });
 });
 
-test("settings: a viewer is told at once, from the members list (before any sync, automatic sync off)", async () => {
+test("settings: a viewer is told at once, from the members list (before any sync)", async () => {
   await both(async (a, b) => {
     const bob = (await a.setup.members()).members.find((m: any) => !m.you);
     await a.setup.setRole(bob.id, "viewer");
     try {
-      b.settings.auto = false;
       assert.equal(b.readOnly, false, "no sync yet: not known");
       const desc = () => b.tab.getSettingDefinitions()[0].items[0].desc;
       await b.tab.loadTeam();
@@ -488,20 +483,16 @@ test("settings: a viewer is told at once, from the members list (before any sync
       await b.tab.loadTeam();
       assert.equal(b.readOnly, false, "an editor again");
       assert.equal(desc(), "");
-    } finally { await a.setup.setRole(bob.id, "editor").catch(() => {}); b.settings.auto = true; } // editor again, if a check failed early
+    } finally { await a.setup.setRole(bob.id, "editor").catch(() => {}); } // editor again, if a check failed early
   });
 });
 
-test("not a vault, and sync switched off", async () => {
+test("not a vault", async () => {
   const plain = mkdtempSync(join(tmpdir(), "tgsync-plain-"));
   const p = await start(plain);
   await p.sync(false);
   assert.equal(p.state, "not set up");
   await p.onunload();
-  const q = await start(B, { account: "bob", auto: false });
-  q.schedule();
-  assert.equal(q.bars[0].text, "Sync paused");
-  await q.onunload();
 });
 
 test("an account named in the vault's settings is used for setup", async () => {
@@ -574,13 +565,12 @@ test("a new device joins with only the invite: it brings the inviter's API key; 
   });
 });
 
-test("joining: a typo is told before logging in; nothing is asked or shared until Join and share; one request for two taps", async () => {
+test("joining: a typo is told before logging in; one request for two taps; nothing is shared until a folder is picked", async () => {
   await both(async (a) => {
     const E = join(tmp, "erin");
-    mkdirSync(E, { recursive: true });
-    writeFileSync(join(E, "mine.md"), "erin's note\n");
-    writeFileSync(join(E, "song.mp3"), "la"); // audio: off by default on a new device
-    writeFileSync(join(E, "NOTES"), "no extension\n"); // Files with no extension: on by default
+    mkdirSync(join(E, "Notes"), { recursive: true });
+    writeFileSync(join(E, "Notes", "mine.md"), "erin's note\n");
+    writeFileSync(join(E, "top.md"), "at the top\n");
     const b = await start(E, { account: "erin" });
     let logins = 0, asks = 0;
     b.setup.loggedIn = () => logins > 0;
@@ -589,55 +579,37 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
     Vault.postJoinRequest = (...x: Parameters<typeof post>) => { asks++; return post(...x); };
     try {
       b.tab.go("join");
-      /** The join row, drawn: its field, its Join button and its text. */
+      /** The join row, drawn: its field and its Join button. */
       const draw = () => {
         const item = b.tab.getSettingDefinitions()[0].items[0], s = new Setting();
         item.render(s);
-        return { desc: item.desc as string, field: s.texts[0], join: () => s.controlEl.kids.find((k: any) => k.text === "Join").click() };
+        return { field: s.texts[0], join: () => s.controlEl.kids.find((k: any) => k.text === "Join").click() };
       };
-      const answer = (yes: boolean) => (modals.at(-1)!.contentEl as any).kids.flatMap((k: any) => k.kids).find((k: any) => k.text === (yes ? "Join and share" : "Cancel")).click();
       let r = draw();
-      assert.match(r.desc, /log in to Telegram.*lets you in/);
-
       r.field.change("not an invite");
       notices.length = 0;
       await r.join();
-      assert.equal(modals.length, 0, "a typo: no question");
-      assert.ok(notices.length === 1 && logins === 0 && asks === 0, `told at once, before logging in: ${notices}`);
+      assert.ok(notices.length === 1 && logins === 0 && asks === 0, `a typo: told at once, before logging in: ${notices}`);
       assert.equal(draw().field.value, "not an invite", "the field keeps the text to fix");
 
+      mkdirSync(join(A, "Shared"), { recursive: true });
+      writeFileSync(join(A, "Shared", "s.md"), "there before erin\n");
+      mkdirSync(join(A, "Shared", "Old"), { recursive: true });
+      writeFileSync(join(A, "Shared", "Old", "o.md"), "left out\n");
+      writeFileSync(join(A, "Shared", "a.pdf"), "a pdf");
+      await a.sync(false);
       const line = await a.setup.invite();
-      const group = a.host.cfg().chat.slice("sandbox:".length), messages = () => readdirSync(group, { recursive: true }).length;
-      const before = [messages(), (await a.setup.members()).members.length];
       r = draw();
       r.field.change(line);
-      const first = r.join(), again = r.join();
-      assert.equal(modals.length, 1, "asked once, also for two taps");
-      assert.equal(modals[0].titleEl.text, "Join and share files?");
-      const said = (modals[0].contentEl as any).kids.find((k: any) => /shared/.test(k.text)).text;
-      assert.match(said, /^Notes, canvases, bases, files with no extension, images, community plugins and Obsidian settings already in this vault are shared .*unless you are let in as a viewer/, "what this device's choices share");
-      answer(false);
-      await Promise.all([first, again]);
-      assert.ok(logins === 0 && asks === 0 && !b.setup.isWaiting() && !b.host.cfg(), "Cancel: not logged in, nothing asked, not set up");
-      assert.deepEqual([messages(), (await a.setup.members()).members.length], before, "the group: no new message (no request, no upload), same members");
-      assert.equal(draw().field.value, line, "the invite stays");
-
-      const go = draw().join();
-      b.tab.openJoin("an invite link opened meanwhile");
-      answer(true);
-      await go;
-      assert.ok(logins === 1 && asks === 1 && b.setup.isWaiting(), "Join and share: logged in, asked once");
-      assert.equal(messages(), before[0] + 1, "the request is the one new message");
+      await Promise.all([r.join(), r.join()]);
+      assert.ok(logins === 1 && asks === 1 && b.setup.isWaiting(), "logged in, asked once, also for two taps");
       assert.deepEqual(b.tab.getSettingDefinitions().map((g: any) => g.heading), ["Waiting to be let in"]);
 
       b.setup.cancelJoin(); // already logged in: the next try skips the login
       b.tab.go("join");
       r = draw();
-      assert.match(r.desc, /^Then press Join\. If you are not a member yet/);
       r.field.change(line);
-      const back = r.join();
-      answer(true);
-      await back;
+      await r.join();
       assert.ok(logins === 1 && asks === 2 && b.setup.isWaiting(), "asked again without a new login");
 
       const w = await b.setup.waiting();
@@ -647,10 +619,35 @@ test("joining: a typo is told before logging in; nothing is asked or shared unti
       a.decided(asked[0]);
       await b.sync(false);
       assert.equal(b.state, "synced", "the first sync, once let in");
+      assert.match(b.tab.getSettingDefinitions()[0].items[0].desc, /No folders sync yet/);
       await a.sync(false);
-      assert.equal(readFileSync(join(A, "mine.md"), "utf8"), "erin's note\n", "the note is shared");
-      assert.equal(readFileSync(join(A, "NOTES"), "utf8"), "no extension\n", "a file with no extension too, as it said");
-      assert.ok(!existsSync(join(A, "song.mp3")), "audio is not, as the question said");
+      assert.ok(!existsSync(join(A, "Notes", "mine.md")) && !existsSync(join(A, "top.md")), "no folder picked: nothing shared");
+      assert.ok(!existsSync(join(E, "Shared", "s.md")), "nor downloaded");
+      assert.ok((await b.setup.known()).paths.includes("Shared/s.md"), "but the vault's folders are known, to pick from");
+      b.settings.folders = ["Notes"];
+      b.settings.skipFolders = ["Shared/Old"];
+      const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
+      const add = async () => { // Synced folders → Add…: the folder list, drawn and pressed
+        const s = new Setting(), n = modals.length;
+        all(b.tab.getSettingDefinitions()).find((d: any) => d.name === "Synced folders").render(s);
+        button(s.controlEl, "Add…").click();
+        await until(() => modals.length > n);
+        return modals.at(-1)! as any;
+      };
+      const picker = await add();
+      assert.ok(picker.getItems().includes(".") && picker.getItems().includes("Shared") && !picker.getItems().includes("Notes"), "the vault, its folders, not those picked");
+      picker.close();
+      (await add()).onChooseItem("Shared");
+      await until(() => modals.at(-1)?.titleEl.text === "Sync Shared?");
+      assert.match(modals.at(-1)!.contentEl.kids[0].text, /^1 file in the vault comes down\. Your files in it are uploaded/, "only the file not here yet, not left out, not a PDF");
+      button(modals.at(-1)!.contentEl, "Sync").click();
+      await until(() => b.settings.folders.length === 2);
+      assert.deepEqual(b.settings.folders, ["Notes", "Shared"]);
+      await b.running;
+      await a.sync(false);
+      assert.equal(readFileSync(join(A, "Notes", "mine.md"), "utf8"), "erin's note\n", "the folder picked is shared");
+      assert.ok(!existsSync(join(A, "top.md")), "the top of the vault is not");
+      assert.equal(readFileSync(join(E, "Shared", "s.md"), "utf8"), "there before erin\n", "what was there before comes down");
       const erin = (await a.setup.members()).members.find((m: any) => m.name.includes(w!.code));
       await a.setup.remove(erin!.id); // the vault as the next tests expect it
     } finally {
@@ -908,20 +905,90 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
   (await lock("v"))();
 });
 
-test("what syncs by default: notes, pictures, files with no extension and Obsidian settings; PDFs, audio, video and other files only when turned on", () => {
-  const synced = (skip: string[]) => {
-    const ig = makeIgnore(deviceIgnore(skip, "", ".obsidian"));
-    return ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".obsidian/workspace.json", ".trash/old.md", ".tgsyncignore"]
-      .filter((p) => !ig(p));
-  };
-  assert.deepEqual(synced(DEFAULT_SKIP), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"]);
-  assert.deepEqual(synced([...DEFAULT_SKIP, "noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"], "no extension: its own switch");
-  assert.deepEqual(synced(["noext"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"], "only those left out");
-  assert.deepEqual(synced(["other"]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"]);
-  assert.deepEqual(synced([]), ["a.md", "d.e/b.canvas", "c.base", "pic.png", "doc.pdf", "x.zip", "song.mp3", "Makefile", "keys/credentials", ".obsidian/app.json", ".obsidian/plugins/x/LICENSE", ".tgsyncignore"]);
-  for (const skip of [[], DEFAULT_SKIP, ["noext"], ["noext", "other"]]) { // a device's "!" rules never sync what the vault leaves out
-    const ig = vaultIgnore("Private/\ndrafts.md\n*.log", deviceIgnore(skip, "", ".obsidian"));
-    assert.ok(["Private/secret.md", "Private/README", "drafts.md", "x.log"].every(ig), skip.join());
+test("a device's folder rules never sync what the vault leaves out; the vault's own ! rules still work", () => {
+  for (const synced of [["/"], ["Private", "x"]]) {
+    const ig = vaultIgnore("Private/\ndrafts.md\n*.log", deviceIgnore(synced, []));
+    assert.ok(["Private/secret.md", "Private/README", "drafts.md", "x.log", "x/drafts.md"].every(ig), synced.join());
   }
-  assert.ok(!vaultIgnore("!.trash/", deviceIgnore(["audio"], "", ".obsidian"))(".trash/old.md"), "the vault's own ! rules still work");
+  assert.ok(!vaultIgnore("!.trash/", deviceIgnore(["/"], []))(".trash/old.md"));
+});
+
+test("no one changes their own role; owners change anyone else's, admins only editors and viewers", () => {
+  for (const me of ["owner", "admin", "editor", "viewer"] as const) assert.deepEqual(rolesFor(me, { role: me, you: true }), [], me);
+  assert.deepEqual(rolesFor("owner", { role: "admin", you: false }), ["owner", "admin", "editor", "viewer"]);
+  assert.deepEqual(rolesFor("admin", { role: "viewer", you: false }), ["editor", "viewer"]);
+  assert.deepEqual(rolesFor("admin", { role: "owner", you: false }), []);
+});
+
+test("synced folders: nothing else syncs (none: nothing), hidden folders too", () => {
+  const ig = makeIgnore(deviceIgnore(["Work", "A/B/", "/A/C", ".obsidian"], ["Work/Secret"]));
+  const synced = ["x.md", "Other/x.md", "Work/x.md", "Work/sub/z.png", "Work/Secret/x.md", "A/x.md", "A/B/x.md", "A/C/y.pdf", "A/D/x.md", ".obsidian/app.json", ".obsidian/workspace.json", ".attachments/p.png", ".tgsyncignore"]
+    .filter((p) => !ig(p));
+  assert.deepEqual(synced, ["Work/x.md", "Work/sub/z.png", "A/B/x.md", "A/C/y.pdf", ".tgsyncignore"], "the config folder is no folder to pick: its switches say");
+  const odd = makeIgnore(deviceIgnore(["[Draft]", "X\\Y"], []));
+  assert.deepEqual(["[Draft]/a.md", "D/a.md", "X/Y/a.md", "XY/a.md"].filter((p) => !odd(p)), ["[Draft]/a.md", "X/Y/a.md"], "names taken as written, \\ as /");
+  assert.ok(!makeIgnore(deviceIgnore(["."], []))("top.md"), '"." picked: the whole vault');
+  const all = makeIgnore(deviceIgnore([".", "A/B"], []));
+  assert.deepEqual(["A/x.md", "A/B/y.md", "n.md"].filter((p) => !all(p)), ["A/x.md", "A/B/y.md", "n.md"], '"." with a nested folder: still the whole vault');
+  const kinds = makeIgnore(deviceIgnore(["Work"], [], ["audio", "video", "pdf", "other"]));
+  assert.deepEqual(["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", "Work/a.pdf", "Work/a.mp3", "Work/a.mp4", "Work/x.zip", "Work/Makefile", "top.png", ".tgsyncignore"].filter((p) => !kinds(p)),
+    ["Work/a.md", "Work/a.canvas", "Work/a.base", "Work/a.png", "Work/Makefile", ".tgsyncignore"], "default kinds: notes, canvases, bases, images and files with no extension");
+  const other = makeIgnore(deviceIgnore(["Work"], [], ["audio", "noext"]));
+  assert.deepEqual(["Work/x.zip", "Work/Makefile", "Work/a.pdf", "Work/a.mp3", "Work/a.md"].filter((p) => !other(p)), ["Work/x.zip", "Work/a.pdf", "Work/a.md"], "other types on, no extension off");
+  const cfg = [".obsidian/app.json", ".obsidian/appearance.json", ".obsidian/hotkeys.json", ".obsidian/core-plugins.json", ".obsidian/graph.json",
+    ".obsidian/community-plugins.json", ".obsidian/themes/t/theme.css", ".obsidian/snippets/s.css", ".obsidian/plugins/x/main.js", ".obsidian/plugins/tgsync/main.js", ".obsidian/workspace.json"];
+  const conf = (synced: string[], on: string[]) => { const ig = makeIgnore(deviceIgnore(synced, [], [], on)); return cfg.filter((p) => !ig(p)); };
+  assert.deepEqual(conf(["."], []), [], '"." alone: no Obsidian settings');
+  assert.deepEqual(conf(["Work"], ["hotkeys"]), [".obsidian/hotkeys.json"], "Hotkeys on: only hotkeys.json");
+  assert.deepEqual(conf(["."], ["plugins"]), [".obsidian/plugins/x/main.js"], "installed plugins on: never tgsync itself");
+  assert.deepEqual(conf(["."], ["coreSettings", "themes"]), [".obsidian/graph.json", ".obsidian/themes/t/theme.css", ".obsidian/snippets/s.css"], "core plugin settings: the other json files only");
+  assert.deepEqual(conf([], ["app", "appearance", "corePlugins", "communityPlugins"]), [".obsidian/app.json", ".obsidian/appearance.json", ".obsidian/core-plugins.json", ".obsidian/community-plugins.json"], "switches work with no folder picked");
+  const none = makeIgnore(deviceIgnore([], []));
+  assert.deepEqual(["a.md", "A/b.md", ".obsidian/app.json", ".tgsyncignore"].filter((p) => !none(p)), [".tgsyncignore"], "nothing picked: nothing syncs");
+});
+
+test("an Obsidian settings switch turned on asks, then takes the vault's copy (no conflict copy)", async () => {
+  await both(async (a, b) => {
+    mkdirSync(join(A, ".obsidian"), { recursive: true }); mkdirSync(join(B, ".obsidian"), { recursive: true });
+    a.settings.config = ["hotkeys"];
+    writeFileSync(join(A, ".obsidian", "hotkeys.json"), "alice's\n");
+    await a.saveChoices(); await a.running; await a.sync(false);
+    writeFileSync(join(B, ".obsidian", "hotkeys.json"), "bob's\n");
+    await b.sync(false);
+    const on = b.tab.setControlValue("config:hotkeys", true);
+    await until(() => modals.length > 0);
+    assert.equal(modals.at(-1)!.titleEl.text, "Sync Hotkeys?");
+    assert.equal(modals.at(-1)!.contentEl.kids[0].text, "The vault's hotkeys replace this device's.");
+    button(modals.at(-1)!.contentEl, "Sync").click();
+    await on; await b.running; await a.sync(false);
+    assert.deepEqual([readFileSync(join(B, ".obsidian", "hotkeys.json"), "utf8"), readFileSync(join(A, ".obsidian", "hotkeys.json"), "utf8")], ["alice's\n", "alice's\n"]);
+    assert.deepEqual([...readdirSync(join(A, ".obsidian")), ...readdirSync(join(B, ".obsidian"))].filter((f) => f.includes("conflict")), []);
+    assert.ok(!b.activity.some(([, t]: [number, string]) => t.startsWith("Changed on two devices")), "no conflict copy anywhere");
+    a.settings.config = b.settings.config = [];
+    await a.saveChoices(); await b.saveChoices(); await a.running; await b.running;
+  });
+});
+
+test("0.3.29 with nothing saved (no switch ever changed): still the whole vault and its settings", async () => {
+  writeFileSync(join(A, ".tgsync", "ignore"), ""); // 0.3.29's file: nothing left out
+  const p = await start(A, null as unknown as object);
+  try {
+    assert.deepEqual([p.settings.folders, p.settings.skip.includes("pdf"), p.settings.config.length], [["."], true, 8]);
+    assert.deepEqual((await p.loadData()).folders, ["."], "saved");
+  } finally {
+    p.settings.folders = []; p.settings.config = []; await p.saveChoices(); await p.running; await p.onunload();
+  }
+});
+
+test("0.3.29 settings: the whole vault still syncs, minus the kinds and folders left out; its settings switches on", async () => {
+  const p = await start(A, { account: "alice", skip: ["audio"], skipFolders: "Old" });
+  try {
+    assert.deepEqual([p.settings.folders, p.settings.skipFolders, p.settings.skip], [["."], ["Old"], ["audio"]]);
+    assert.deepEqual([...p.settings.config].sort(), ["app", "appearance", "communityPlugins", "corePlugins", "coreSettings", "hotkeys", "plugins", "themes"]);
+    const ig = makeIgnore(readFileSync(join(A, ".tgsync", "ignore"), "utf8"));
+    assert.deepEqual(["top.md", "Old/x.md", "a.mp3", "a.pdf", ".obsidian/appearance.json"].filter((f) => !ig(f)), ["top.md", "a.pdf", ".obsidian/appearance.json"]);
+    assert.deepEqual((await p.loadData()).folders, ["."], "saved");
+  } finally {
+    p.settings.folders = []; p.settings.config = []; await p.saveChoices(); await p.running; await p.onunload();
+  }
 });

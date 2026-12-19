@@ -244,11 +244,8 @@ export class Vault {
       throw new VaultError(v.removed ? "you were removed from that vault"
         : "you are not a member of that vault (ask a member to approve you)");
     }
-    // Obsidian's settings: the vault's replace this device's own, instead of a conflict copy of each file
+    await v.takeVaultConfig();
     const tree = parse<Tree>(v.engine.tree());
-    for (const [p, n] of Object.entries(tree)) {
-      if (p.startsWith(`${configDir()}/`) && n.sha !== "dir" && !v.ignores(p) && (await files.stat(p))?.type === "file") await files.remove(p);
-    }
     if (aside) await v.setAside(aside, tree);
     await v.initFiles(false); // the vault's own .tgsyncignore comes down with the files
     return v;
@@ -315,6 +312,15 @@ export class Vault {
   }
 
   // ------------------------------------------------------------- local scan
+  /** Obsidian's settings synced here for the first time (joining, or a settings switch turned on): the vault's
+   *  replace this device's own, instead of a conflict copy of each file. Only files this device never synced. */
+  async takeVaultConfig(): Promise<void> {
+    const synced = parse<Synced>(this.engine.synced());
+    for (const [p, n] of Object.entries(parse<Tree>(this.engine.tree()))) {
+      if (p.startsWith(`${configDir()}/`) && n.sha !== "dir" && !(p in synced) && !this.ignores(p) && (await this.files.stat(p))?.type === "file") await this.files.remove(p);
+    }
+  }
+
   ignores(p: string): boolean { return this.ignored(p) || this.ignored(p + "/"); }
 
   /** Non-ignored files and empty folders under the vault. */
@@ -663,6 +669,10 @@ export class Vault {
     }
     return out;
   }
+
+  /** Every path in the vault, as of the last fetch. */
+  /** Every file in the vault (no folders). */
+  paths(): string[] { return Object.entries(parse<Tree>(this.engine.tree())).filter(([, n]) => n.sha !== "dir").map(([p]) => p); }
 
   async status() {
     const rep = newReport();
