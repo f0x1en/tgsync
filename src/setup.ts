@@ -9,10 +9,11 @@ import {
   CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
-  connect, createGroup, hasLogin, interactiveLogin, loadCreds, saveCreds, type LoginPrompts,
+  connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, telegramMe, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
-import { ENGINE_FILE, LOCAL_FILE, type Vault } from "../host/src/vault.ts";
+import { ENGINE_FILE, LOCAL_FILE, type Vault, VaultError } from "../host/src/vault.ts";
+import { OfflineError } from "../host/src/transport.ts";
 import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -70,6 +71,8 @@ export class VaultSetup {
   }
 
   loggedIn(): boolean { return this.sandbox || hasLogin(this.profile()); }
+  /** The Telegram account logged in here, as of its last connect (null: not known yet, or logged out). */
+  telegramAccount() { return this.loggedIn() ? telegramMe(this.profile()) : null; }
 
   /** No Telegram API key yet (none built in, none saved): the person makes their own first. */
   needsApiKey(): boolean { return !SHARED_API && !loadCreds(this.profile()); }
@@ -87,6 +90,15 @@ export class VaultSetup {
     const creds = { api_id: api[0], api_hash: api[1], proxy };
     saveCreds(profile, creds);
     return interactiveLogin(profile, creds, ask);
+  }
+
+  /** Log this device out of Telegram, to log in again (maybe as another account). The vault stays set up and the
+   *  files stay; it syncs again after a log in. -> false if Telegram could not be told (offline). */
+  logout(): Promise<boolean> {
+    return this.host.exclusive(async () => {
+      await this.host.close(); // the open connection uses the session that ends
+      return this.sandbox || logOut(this.profile());
+    });
   }
 
   /** Run `fn` with a Telegram connection (null in the sandbox), under the folder's lock. */
@@ -276,14 +288,16 @@ export class VaultSetup {
   /** Give a member (by member id) a role; yourself included (a lower one). */
   setRole(id: string, role: Role): Promise<void> { return this.host.use((v) => v.setRole(id, role)); }
 
-  /** Uploaded versions of a file, newest first (rev, when, who). */
-  versions(path: string) {
-    return this.host.use(async (v) => { await v.fetchChanges(); return v.versions(path); });
+  /** Uploaded versions of a file, newest first (rev, when, who). `fresh`: ask Telegram for news first; else what
+   *  this device knows, at once. */
+  versions(path: string, fresh = true) {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.versions(path); }) : this.host.peek((v) => v.versions(path));
   }
 
-  /** Files deleted from the vault (newest first) that can come back with restore(). */
-  deleted() {
-    return this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(); });
+  /** Files deleted from the vault (newest first) that can come back with restore(). `fresh`: as in versions(). */
+  deleted(fresh = true, prefix = "", by = "") {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(200, prefix.trim(), by); })
+      : this.host.peek((v) => v.deleted(200, prefix.trim(), by));
   }
 
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
@@ -301,9 +315,23 @@ export class VaultSetup {
     });
   }
 
-  /** Who changed what in `prefix` ("" = everywhere), newest first. */
-  history(prefix: string) {
-    return this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200); });
+  /** History entry `rev` of `path` (an upload or a delete): the version uploaded before it (`prev`, null: none) and,
+   *  as text (null: not a text file, or not kept), that one (`before`, "" if none) and this upload (`after`). */
+  change(path: string, rev: string): Promise<{ prev: string | null; before: string | null; after: string | null }> {
+    return this.host.peek(async (v) => { // read only: not after a running sync
+      const n = (r: string) => r.split(".").map(Number), [m, i] = n(rev);
+      const vs = await v.versions(path, Infinity);
+      const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
+      // not kept here, or Telegram not connected yet: shown as "cannot be shown", the buttons still work
+      const text = (r: string) => v.versionText(path, r).catch((e) => { if (e instanceof VaultError || e instanceof OfflineError) return null; throw e; });
+      return { prev, before: prev ? await text(prev) : "", after: vs.some((x) => x.rev === rev) ? await text(rev) : null };
+    });
+  }
+
+  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`, `by`: as in Vault.log. */
+  history(prefix: string, fresh = true, skip: string[] = [], by = "") {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip, by); })
+      : this.host.peek((v) => v.log(prefix.trim(), 200, skip, by));
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.

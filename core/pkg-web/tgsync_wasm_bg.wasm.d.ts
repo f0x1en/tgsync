@@ -25,6 +25,7 @@ export const engine_needsUpdate: (a: number) => number;
 export const engine_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const engine_openChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
 export const engine_openRecord: (a: number, b: number, c: number, d: number) => void;
+export const engine_pastNames: (a: number, b: number) => void;
 export const engine_planMaterialize: (a: number, b: number, c: number, d: number) => void;
 export const engine_planPush: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const engine_pushed: (a: number, b: number) => void;

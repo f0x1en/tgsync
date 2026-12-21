@@ -3,7 +3,7 @@
 // Obsidian Sync. The sync engine runs inside the plugin (no separate program). It uploads your
 // changes a few seconds after you stop typing, and downloads others' changes every 30 seconds (slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
-import { FileSystemAdapter, MarkdownView, Notice, Platform, Plugin, TFile } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Menu, Notice, Platform, Plugin, TFile } from "obsidian";
 import { Stopped, VaultHost } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
@@ -13,7 +13,7 @@ import { DEFAULT_SKIP, KINDS, deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
-import { AcceptModal, LogModal, PutBackModal, STATUS_TEXT, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, HistoryModal, LogModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
 import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
@@ -80,7 +80,7 @@ export default class TgsyncPlugin extends Plugin {
     if (typeof this.settings.skipFolders === "string") this.settings.skipFolders = (this.settings.skipFolders as string).split(/[\n,]/).map((f) => f.trim()).filter(Boolean); // before 0.3.30: text
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
-    this.bar.onClickEvent(() => this.clickBar());
+    this.bar.onClickEvent((e) => this.clickBar(e));
     this.registerView(SYNC_VIEW, (leaf) => new SyncView(leaf, this));
     this.addCommand({ id: "activity", name: "Sync activity (files, progress, pause, speed)", callback: () => void this.openActivity() });
     this.addRibbonIcon("refresh-cw", "Sync now (tgsync)", () => this.sync(true));
@@ -90,15 +90,15 @@ export default class TgsyncPlugin extends Plugin {
       checkCallback: (checking) => {
         const f = this.app.workspace.getActiveFile();
         if (!f || !this.host?.cfg()) return false;
-        if (!checking) new VersionsModal(this.app, this, f.path).open();
+        if (!checking) new HistoryModal(this.app, this, f.path).open();
         return true;
       },
     });
     this.addCommand({
-      id: "put-back", name: "Put things back (undo someone's changes, go back in time, deleted files)",
+      id: "put-back", name: "Version history of the vault (undo someone's changes, go back in time, deleted files)",
       checkCallback: (checking) => {
         if (!this.host?.cfg()) return false;
-        if (!checking) new PutBackModal(this.app, this).open();
+        if (!checking) new HistoryModal(this.app, this).open();
         return true;
       },
     });
@@ -110,7 +110,7 @@ export default class TgsyncPlugin extends Plugin {
     // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
-      menu.addItem((i) => i.setTitle("Open version history (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
+      menu.addItem((i) => i.setTitle("Open version history (tgsync)").setIcon("history").onClick(() => new HistoryModal(this.app, this, file.path).open()));
     }));
     usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
@@ -193,11 +193,20 @@ export default class TgsyncPlugin extends Plugin {
     if (!this.paused) void this.sync(false);
   }
 
-  private clickBar(): void {
+  /** Obsidian Sync's status menu (pause, version history, sync log, deleted files, settings), plus the activity pane. */
+  private clickBar(e: MouseEvent): void {
     if (this.pending.length) { this.askAccept(this.pending[0]); return; }
     if (this.state === "not set up" || this.state === "waiting") { this.openSettings(); return; }
     if (this.state === "error" || this.state === "offline") new Notice(`tgsync: ${this.lastError}`, 10_000);
-    void this.openActivity();
+    const m = new Menu(), file = this.app.workspace.getActiveFile();
+    const item = (title: string, icon: string, f: () => unknown) => m.addItem((i) => i.setTitle(title).setIcon(icon).onClick(() => void f()));
+    if (this.paused) item("Resume", "circle-play", () => this.resume());
+    else item("Pause", "pause", () => this.pause());
+    item("Version history", "history", () => new HistoryModal(this.app, this, file?.path).open()); // no open file: the whole vault
+    item("Sync log", "align-left", () => new LogModal(this.app, this).open());
+    item("Sync activity", "activity", () => this.openActivity());
+    item("Sync settings", "settings", () => this.openSettings());
+    m.showAtMouseEvent(e);
   }
 
   /** Open the Sync activity pane in the right sidebar (or show it if open). */
@@ -362,7 +371,8 @@ export default class TgsyncPlugin extends Plugin {
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
-    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
+    for (const s of [...pushed.skipped, ...pulled.skipped]) this.note(`Skipped: ${s}`);
+    for (const s of [...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
   }
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */

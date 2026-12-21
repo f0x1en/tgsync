@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { seqStore } from "../src/node/home.ts";
+import { hasLogin, loadCreds, logOut, saveCreds, telegramMe } from "../src/node/telegram.ts";
 import { usePlatform, type Store } from "../src/platform.ts";
 
 const data = new Map<string, string>();
@@ -25,6 +26,18 @@ test("record numbers: one entry per vault, never go down, older seqs.json still 
   store.set("p/seqs/bb22", "garbage");
   assert.throws(() => s.get("bb22"), /damaged/);
   assert.throws(() => s.get("../x"), /unexpected vault id/);
+});
+
+test("log out: the login is gone, the API key stays; offline it still ends here", async () => {
+  saveCreds("lo", { api_id: 1, api_hash: "h", proxy: null });
+  store.set("lo/mtcute.session", "session");
+  store.set("lo/telegram-me.json", JSON.stringify({ id: 42, name: "Sam", username: null }));
+  assert.ok(hasLogin("lo"));
+  assert.deepEqual(telegramMe("lo"), { id: 42, name: "Sam", username: null });
+  assert.equal(await logOut("lo"), false, "Telegram not reachable here: not told");
+  assert.ok(!hasLogin("lo"));
+  assert.equal(telegramMe("lo"), null, "the account is forgotten too");
+  assert.equal(loadCreds("lo")?.api_id, 1);
 });
 
 test("reading a small file in chunks does not allocate a whole chunk (hashing 20 000 notes stays fast)", async () => {

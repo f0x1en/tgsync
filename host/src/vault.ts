@@ -110,6 +110,10 @@ class LocalState {
   }
 }
 
+/** Join requests read so far, per vault and device, for this program's life: each look reads only newer messages,
+ *  not the whole group again. */
+const requestsRead = new Map<string, { to: number; found: Map<string, JoinRequest> }>();
+
 export class Vault {
   members: Member[] = [];
   /** Join requests seen by pull() so far (new ones: someone may be waiting to be let in). */
@@ -691,21 +695,24 @@ export class Vault {
     };
   }
 
-  /** Who changed what, newest first (local copy of the log; works offline). */
-  async log(path?: string, limit = 50) {
+  /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops;
+   *  `by`: only this member's (id). Both before `limit`. */
+  async log(path?: string, limit = 50, skip: string[] = [], by = "") {
     const names = this.memberNames();
-    let rows = this.state.d.log;
+    let rows = skip.length || by ? this.state.d.log.filter((r) => !skip.includes(r[4]) && (!by || r[3] === by)) : this.state.d.log;
     if (path) {
       const dir = path.replace(/\/+$/, "") + "/";
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
     }
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
+      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other }));
   }
 
   /** Files deleted and not back since, newest first, each with its last uploaded version
-   *  (`rev`, for restoreVersion()). A renamed file shows here under its old name. */
-  async deleted(limit = 200) {
+   *  (`rev`, for restoreVersion()) and the log entry of the delete (`del`, see log()). A renamed file shows here
+   *  under its old name. `prefix` (a folder or file) and `by` (a member id): only those, before `limit`. */
+  async deleted(limit = 200, prefix = "", by = "") {
+    const dir = prefix.replace(/\/+$/, ""), under = (p: string) => !dir || p === dir || p.startsWith(dir + "/");
     const names = this.memberNames();
     const tree = parse<Tree>(this.engine.tree());
     const del = new Map<string, LogRow>(), put = new Map<string, LogRow>();
@@ -713,9 +720,9 @@ export class Vault {
       if (r[4] === "delete") del.set(r[5], r);
       else if (r[4] === "put") put.set(r[5], r);
     }
-    return [...del].filter(([p]) => !tree[p] && put.has(p))
+    return [...del].filter(([p, r]) => !tree[p] && put.has(p) && under(p) && (!by || r[3] === by))
       .sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([p, [, , ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), rev: `${v[0]}.${v[1]}` }; });
+      .map(([p, [msg, i, ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), by: a, rev: `${v[0]}.${v[1]}`, del: `${msg}.${i}` }; });
   }
 
   /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */
@@ -891,8 +898,10 @@ export class Vault {
     });
   }
 
+  /** Names by member id: members now, and people who were members (their last name in the vault). */
   private memberNames(): Map<string, string> {
-    return new Map(this.members.map((m) => [m.id!, m.name || m.recipient.slice(0, 12)]));
+    const past = Object.entries(parse<Record<string, string>>(this.engine.pastNames())).filter(([, n]) => n);
+    return new Map([...past, ...this.members.map((m): [string, string] => [m.id!, m.name || m.recipient.slice(0, 12)])]);
   }
 
   // ------------------------------------------------------------------ members (admins only)
@@ -926,23 +935,26 @@ export class Vault {
   private async pendingRequestsNow(): Promise<JoinRequest[]> {
     await this.pull();
     const have = new Set(this.members.map((m) => m.recipient));
-    const found = new Map<string, JoinRequest>();
-    for await (const m of this.transport.iterAfter(0)) {
-      if (m.kind !== KIND.join) continue;
-      let r: Joining | null = null;
-      try { r = parse<Joining>(w.decodeJoinRequest(await this.transport.fetch(m.id))); } catch (e) {
-        if (e instanceof OfflineError) throw e; // not "no requests"
-        continue;
+    const open = (r: JoinRequest) => !have.has(r.recipient) && r.msgId > this.engine.lastListed(r.recipient);
+    const key = `${this.vaultId}/${this.me.recipient}`, seen = requestsRead.get(key) ?? { to: 0, found: new Map<string, JoinRequest>() };
+    requestsRead.set(key, seen);
+    for await (const m of this.transport.iterAfter(seen.to)) {
+      if (m.kind === KIND.join) {
+        let r: Joining | null = null;
+        try { r = parse<Joining>(w.decodeJoinRequest(await this.transport.fetch(m.id))); } catch (e) {
+          if (e instanceof OfflineError) throw e; // not "no requests"; read again from here next time
+        }
+        if (r && r.vault_id === this.vaultId) {
+          // Requests are not authenticated: anyone could post one with someone else's key and their own
+          // signing key. Two requests for one key with different signing keys: accept neither.
+          const prev = seen.found.get(r.recipient), live = prev && open(prev) ? prev : null;
+          const conflict = !!live && (live.conflict || (live.signer ?? null) !== (r.signer ?? null));
+          seen.found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine });
+        }
       }
-      if (r && r.vault_id === this.vaultId && !have.has(r.recipient) && m.id > this.engine.lastListed(r.recipient)) {
-        // Requests are not authenticated: anyone could post one with someone else's key and their own
-        // signing key. Two requests for one key with different signing keys: accept neither.
-        const prev = found.get(r.recipient);
-        const conflict = !!prev && (prev.conflict || (prev.signer ?? null) !== (r.signer ?? null));
-        found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine });
-      }
+      seen.to = m.id;
     }
-    return [...found.values()].sort((a, b) => a.msgId - b.msgId);
+    return [...seen.found.values()].filter(open).sort((a, b) => a.msgId - b.msgId);
   }
 
   /** Let in someone who asked to join, with a role (typing their code is the confirmation). */

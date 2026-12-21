@@ -19,6 +19,7 @@ export class VaultHost {
   private tr: Transport | null = null;
   private conf: Cfg | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private recent: Vault | null = null; // as the last finished job left it: no job touches it again
   private news: (() => void) | null = null;
   /** Passed on to every vault opened here (Vault.progress, Vault.gate). */
   progress: Vault["progress"] = () => {};
@@ -79,6 +80,25 @@ export class VaultHost {
     return this.exclusive(() => this.useNow(fn));
   }
 
+  /** Run a read-only `fn` at once, not after a running sync: on the vault as the last finished job left
+   *  it (no lock, nothing may be written); before any job finished, as its files say now. */
+  async peek<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+    return fn(this.recent ?? await this.fromDisk());
+  }
+
+  /** The vault read from its files, while the first sync still connects (Obsidian just started). No lock:
+   *  files are replaced whole, never written in place (shortcut: a sync between writing its two state files
+   *  can be read half-done; shown until the next job ends, never written back). Telegram only if already connected. */
+  private async fromDisk(): Promise<Vault> {
+    const cfg = this.cfg();
+    if (!cfg) throw new TransportError("this folder is not a tgsync vault");
+    const later = () => Promise.reject(new OfflineError("not connected to Telegram yet; try again in a moment"));
+    const now = this.tr, tr: Transport = now ?? { send: later, fetch: later, close: async () => {}, iterAfter: () => { throw new OfflineError("not connected to Telegram yet"); } };
+    const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
+    if (!this.recent && this.tr === now) this.recent = v; // not over a job finished meanwhile, nor after close()
+    return this.recent ?? v;
+  }
+
   private async useNow<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
     const cfg = this.cfg();
     if (!cfg) throw new TransportError("this folder is not a tgsync vault");
@@ -91,7 +111,9 @@ export class VaultHost {
         if (!this.halted) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
         if (this.halted) throw new Stopped("Stopped.");
       };
-      return await fn(v);
+      const out = await fn(v);
+      this.recent = v;
+      return out;
     } catch (e) {
       if (e instanceof OfflineError || e instanceof TransportError) await this.close();
       throw e;
@@ -116,6 +138,7 @@ export class VaultHost {
     const tg = this.tg;
     this.tg = null;
     this.tr = null;
+    this.recent = null;
     await tg?.destroy().catch(() => {});
   }
 }

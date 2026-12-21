@@ -7,10 +7,10 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, Setting, modals, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Setting, menus, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
-import { PutBackModal, VersionsModal } from "../src/ui.ts";
+import { HistoryModal, LogModal } from "../src/ui.ts";
 import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
@@ -233,33 +233,72 @@ async function until<T>(f: () => T): Promise<T> {
   throw new Error("timed out");
 }
 
+test("the status icon opens Obsidian Sync's menu: pause, version history, sync log, activity, settings", async () => {
+  await both(async (a) => {
+    const titles = () => { a.bars[0].clicked({}); return menus.at(-1)!.items.map((i) => i.title); };
+    assert.deepEqual(titles(), ["Pause", "Version history", "Sync log", "Sync activity", "Sync settings"]);
+    menus.at(-1)!.items[0].f();
+    assert.ok(a.paused, "Pause pauses");
+    assert.equal(titles()[0], "Resume");
+    menus.at(-1)!.items[0].f();
+    assert.ok(!a.paused, "Resume resumes");
+    await a.running; // Resume started a sync: done before the next test uses the folder
+    a.app.workspace.getActiveFile = () => null;
+  });
+});
+
+test("the sync log filters like Obsidian Sync's: all, errors, skipped, conflicts, and a search box", () => {
+  const p: any = { activity: [[1, "Uploaded a.md"], [2, "Problem: no network"], [3, "Skipped: big.mov is over 2 GB"], [4, "Changed on two devices at once: b.png; the other version is b (conflict).png"], [5, "Downloaded notes/c.md"]] };
+  const m = new LogModal({} as any, p);
+  m.onOpen();
+  const [bar, search, list] = m.contentEl.kids;
+  const shown = () => list.kids.map((k: any) => k.text.split("  ")[1]);
+  assert.deepEqual(bar.kids.map((k: any) => k.text), ["All", "Errors", "Skipped", "Conflicts"]);
+  assert.equal(shown().length, 5);
+  bar.kids[1].clicked!({}); assert.deepEqual(shown(), ["Problem: no network"]);
+  bar.kids[2].clicked!({}); assert.deepEqual(shown(), ["Skipped: big.mov is over 2 GB"]);
+  bar.kids[3].clicked!({}); assert.match(shown().join(), /^Changed on two devices/);
+  bar.kids[0].clicked!({}); search.value = "notes/"; search.listeners.input();
+  assert.deepEqual(shown(), ["Downloaded notes/c.md"]);
+});
+
 test("recovery: every put-back first says what changes and that it syncs to everyone; Cancel changes nothing", async () => {
   await both(async (a, b) => {
-    // Older versions: Restore asks first
+    // Version history of one file: changes by day on the left, the chosen one's difference from the one before on the right
     writeFileSync(join(A, "rec.md"), "one\n");
     await a.sync(false);
     writeFileSync(join(A, "rec.md"), "two\n");
     await a.sync(false);
-    const v = new VersionsModal(a.app, a, "rec.md");
+    const v = new HistoryModal(a.app, a, "rec.md");
     v.onOpen();
-    assert.equal(v.titleEl.text, "Older versions of rec.md");
-    const restores = () => v.contentEl.kids.flatMap((k: any) => k.kids).filter((k: any) => k.text === "Restore");
-    await until(() => restores().length >= 2);
+    assert.equal(v.titleEl.text, "Version history");
+    const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
+    const items = (h: any) => (panes(h)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
+    await until(() => items(v).length >= 2);
+    const [left, right] = panes(v);
+    assert.match(left.kids[0].text, /· 2 changes$/, "one group: today, 2 changes");
+    await until(() => right.kids[1]?.kids[0]?.text === "What this change did:"); // the newest, chosen at once
+    assert.deepEqual(right.kids[1].kids.slice(1).map((k: any) => k.classes[0]), ["tgsync-removed", "tgsync-added"]);
+    const more = right.kids[0].kids.find((k: any) => k.classes.includes("extra"));
+    more.click(); // "…": Go back to here
+    assert.deepEqual(menus.at(-1)!.items.map((i) => i.title), ["Go back to here"]);
+    items(v).at(-1).clicked({}); // the oldest
+    await until(() => right.kids[1]?.kids[0]?.text === "The first version: all of it is new.");
     const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
-    let go = restores().at(-1).click(); // the oldest
+    let go = button(right, "Restore").click();
     const q = modals.at(-1)!;
     assert.equal(q.titleEl.text, "Restore this version?");
     assert.match(q.contentEl.kids[0].text, /^rec\.md becomes the version .* syncs to every member's devices\. What is there now stays in the history/);
     answer(null);
     await go;
     assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "two\n", "Cancel: unchanged");
-    go = restores().at(-1).click();
+    go = button(right, "Restore").click();
     answer("Restore");
     await go;
     assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "one\n", "Restore: the old version is back");
     await a.sync(false);
 
-    // By person: Undo asks first, naming the files
+    // One person picked: Undo all asks first, naming the files
     writeFileSync(join(A, "rec2.md"), "alice\n");
     await a.sync(false);
     await b.sync(false);
@@ -267,16 +306,60 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await b.sync(false);
     await a.sync(false);
     const bob = (await a.setup.members()).members.find((m: any) => !m.you);
-    const put = new PutBackModal(a.app, a), list = put.contentEl;
-    await (put as any).undo(list, { id: bob.id, name: "Bob" });
-    const undo = await until(() => list.kids.flatMap((k: any) => k.kids).find((k: any) => /^Undo \d+ files?$/.test(k.text)));
-    go = undo.click();
-    assert.equal(modals.at(-1)!.titleEl.text, "Undo Bob's changes?");
-    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before Bob changed (it|them): .*rec2\.md.* syncs to every member's devices/);
+    const h = new HistoryModal(a.app, a);
+    h.onOpen();
+    const who = h.contentEl.kids[0].kids.find((k: any) => k.classes.includes("dropdown"));
+    await until(() => who.options.some(([id]: string[]) => id === bob.id));
+    const [bobName, bobCode] = who.options.find(([id]: string[]) => id === bob.id)[1].split(" · ");
+    assert.equal(bobCode, `${bob.id.slice(0, 4)}-${bob.id.slice(4, 8)}`, "name and the short code (PROTOCOL.md section 3)");
+    await who.change(bob.id);
+    await until(() => items(h).length && items(h).every((k: any) => k.text.includes(` ${bobName} `)));
+    go = (await until(() => button(h.contentEl.kids[1], "Undo all"))).click();
+    await until(() => modals.length);
+    assert.equal(modals.at(-1)!.titleEl.text, `Undo ${bobName}'s changes?`);
+    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before .* changed (it|them): .*rec2\.md.* syncs to every member's devices/);
     answer(null);
     await go;
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "Cancel: nothing undone");
     assert.equal(modals.length, 0);
+
+    // Deleted files: the same window, its menu on Deleted files; the chosen file's last text and one Bring back on the right
+    unlinkSync(join(A, "rec2.md"));
+    await a.sync(false);
+    const del: any = new HistoryModal(a.app, a);
+    del.onOpen();
+    const what = del.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1];
+    await what.change("changes"); // only changes: rec2.md's delete is not listed, its edits are
+    await until(() => items(del).some((k: any) => / changed rec2\.md$/.test(k.text)));
+    assert.ok(!items(del).some((k: any) => / deleted /.test(k.text)));
+    await what.change("deleted");
+    await until(() => items(del).some((k: any) => / deleted rec2\.md$/.test(k.text)));
+    const [dl, dr] = panes(del);
+    assert.ok(!button(dl, "Bring back"), "no button in the list");
+    await until(() => dr.kids[1]?.kids.some((k: any) => k.text === "bob\n"));
+    go = button(dr, "Bring back").click();
+    answer("Bring back");
+    await go;
+    assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "back as it was deleted");
+    await until(() => del.gen > 1); // the list again, once shared
+  });
+});
+
+test("history shows at once while a sync runs (what this device knows), not after it; also before the first sync ends", async () => {
+  await both(async (a) => {
+    writeFileSync(join(A, "w.md"), "x\n");
+    await a.sync(false);
+    let done: (() => void) | null = null;
+    const running = a.host.use(() => new Promise<void>((r) => { done = r; })); // a sync that does not end yet
+    await until(() => done);
+    const rows = await a.setup.history("", false);
+    assert.ok(rows.some((r: any) => r.path === "w.md"));
+    const c = await a.setup.change("w.md", rows.find((r: any) => r.path === "w.md").rev);
+    assert.equal(c.after, "x\n");
+    a.host.recent = null; // as just after Obsidian started: no job finished yet, the first sync still connecting
+    assert.ok((await a.setup.history("", false)).some((r: any) => r.path === "w.md"), "read from the vault's files");
+    done!();
+    await running;
   });
 });
 
@@ -296,7 +379,7 @@ test("another program holding the folder: skipped quietly, no error", async () =
 test("the status bar, settings and Sync activity pane agree, and show Synced only after a sync works", async () => {
   await both(async (_a, b) => {
     const pane = paneOf(b);
-    const line = () => b.tab.getSettingDefinitions()[0].items[0].name;
+    const line = () => b.tab.getSettingDefinitions()[0].items[1].name;
     const surfaces = () => [b.bars[0].text, line(), ...paneText(pane)]; // the pane redraws by itself: no draw() here
     assert.deepEqual(surfaces(), ["↻ Checking…", "↻ Checking…", "↻ Checking…"], "startup: not known yet");
 
@@ -409,21 +492,22 @@ test("settings: status and its action first, then grouped; every setting kept an
     b.host.use = realUse;
     const defs = () => b.tab.getSettingDefinitions();
     assert.deepEqual(defs().map((g: any) => g.heading ?? g.name), [undefined, "Waiting to be let in", "Selective sync", "Vault configuration sync",
-      "Members", "History", "Telegram", "Advanced", "Disconnect"], "in Obsidian Sync's order and names");
+      "Members", "History", "Telegram", "Advanced"], "in Obsidian Sync's order and names");
+    assert.equal(defs()[0].items[0].name, "Remote vault", "first, as in Obsidian Sync: the remote vault, with Disconnect");
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
-    for (const n of ["Synced folders", "Excluded folders", "Deleted files", "Version history", "Sync log", "Telegram account",
-      "Back up this device's keys", "Proxy", "Disconnect this vault"]) assert.ok(names.includes(n), `${n} is still there`);
+    for (const n of ["Synced folders", "Excluded folders", "Version history", "Sync log", "Telegram account",
+      "Back up this device's keys", "Proxy", "Remote vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
     assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
       "kind:audio", "kind:images", "kind:noext", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
-      const d = defs()[0].items[0], s = new Setting();
+      const d = defs()[0].items[1], s = new Setting();
       d.render(s);
       return [s.nameEl.text, d.desc, s.controlEl.kids.map((k: any) => k.text)];
     };
-    assert.deepEqual(top(), ["✓ Synced · last synced just now", "", ["Sync now", "Invite…"]], "status, last success, Sync now and Invite");
+    assert.deepEqual(top(), ["✓ Synced · last synced just now", "", ["Pause", "Sync now", "Invite…"]], "status, last success, Pause, Sync now and Invite");
     b.pause();
     assert.deepEqual(top()[2], ["Resume", "Invite…"], "paused: Resume");
     b.resume();
@@ -432,7 +516,7 @@ test("settings: status and its action first, then grouped; every setting kept an
     b.host.use = async () => { throw new Error("boom"); };
     await b.sync(false);
     b.host.use = use;
-    assert.deepEqual(top().slice(0, 1).concat([top()[2]]), ["⚠ Sync problem: boom · last synced just now", ["Try again", "Invite…"]], "a problem: Try again");
+    assert.deepEqual(top().slice(0, 1).concat([top()[2]]), ["⚠ Sync problem: boom · last synced just now", ["Pause", "Try again", "Invite…"]], "a problem: Try again");
     b.readOnly = true;
     assert.match(top()[1], /viewer/, "a viewer is told first");
     b.readOnly = false;
@@ -446,7 +530,7 @@ test("settings: status and its action first, then grouped; every setting kept an
   });
 });
 
-test("settings: Resume resumes, as in the pane: one sync", async () => {
+test("settings: Pause pauses; Resume resumes, as in the pane: one sync", async () => {
   await both(async (_a, b) => {
     await b.sync(false);
     let passes = 0;
@@ -454,12 +538,13 @@ test("settings: Resume resumes, as in the pane: one sync", async () => {
     b.syncOnce = (loud: boolean) => { passes++; return once(loud); };
     const press = (text: string) => {
       const s = new Setting();
-      b.tab.getSettingDefinitions()[0].items[0].render(s);
+      b.tab.getSettingDefinitions()[0].items[1].render(s); // the sync status row, after Remote vault
       const button = s.controlEl.kids.find((k: any) => k.text === text);
       assert.ok(button, `${text} is shown`);
       (button as any).click();
     };
-    b.pause();
+    press("Pause");
+    assert.ok(b.paused, "paused");
     press("Resume");
     await b.running;
     assert.ok(!b.paused, "resumed");
@@ -474,7 +559,7 @@ test("settings: a viewer is told at once, from the members list (before any sync
     await a.setup.setRole(bob.id, "viewer");
     try {
       assert.equal(b.readOnly, false, "no sync yet: not known");
-      const desc = () => b.tab.getSettingDefinitions()[0].items[0].desc;
+      const desc = () => b.tab.getSettingDefinitions()[0].items[1].desc;
       await b.tab.loadTeam();
       assert.ok(b.readOnly, "the members list says viewer");
       assert.match(desc(), /viewer/);
@@ -619,7 +704,7 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       a.decided(asked[0]);
       await b.sync(false);
       assert.equal(b.state, "synced", "the first sync, once let in");
-      assert.match(b.tab.getSettingDefinitions()[0].items[0].desc, /No folders sync yet/);
+      assert.match(b.tab.getSettingDefinitions()[0].items[1].desc, /No folders sync yet/);
       await a.sync(false);
       assert.ok(!existsSync(join(A, "Notes", "mine.md")) && !existsSync(join(A, "top.md")), "no folder picked: nothing shared");
       assert.ok(!existsSync(join(E, "Shared", "s.md")), "nor downloaded");

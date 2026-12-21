@@ -211,7 +211,10 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   const { a, b, ch, cleanup } = await pair();
   await a.write("old.md", "before");
   await sync(a); await sync(b);
+  await b.write("bob.md", "mine");
+  await sync(b); await sync(a);
   await a.vault.removeMember("bob");
+  assert.equal((await a.vault.log("bob.md"))[0].who, "bob", "a removed member's changes keep their name");
   await a.write("secret.md", "after");
   await sync(a);
   await assert.rejects(b.vault.pullChanges(), /removed/);
@@ -222,7 +225,27 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
   c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport(), a.vault.vaultId!);
   await c.vault.pullChanges();
-  assert.deepEqual(await c.files(), ["old.md", "secret.md"]);
+  assert.deepEqual(await c.files(), ["bob.md", "old.md", "secret.md"]);
+  assert.equal((await c.vault.log("bob.md"))[0].who, "bob", "also for someone who joined after");
+  await cleanup();
+});
+
+test("history filters (person, folder) apply before the limit, so older rows still show", async () => {
+  const { a, b, cleanup } = await pair();
+  await b.write("d/old.md", "bob");
+  await sync(b);
+  await unlink(join(b.root, "d/old.md"));
+  await sync(b); await sync(a);
+  await a.write("new.md", "alice");
+  await a.write("d/gone.md", "x");
+  await sync(a);
+  await unlink(join(a.root, "d/gone.md"));
+  await sync(a);
+  const bob = a.vault.members.find((m) => m.name === "bob")!.id!;
+  assert.deepEqual((await a.vault.log("", 1, [], bob)).map((r) => r.path), ["d/old.md"], "bob's, though alice's are newer");
+  assert.deepEqual((await a.vault.deleted(1, "d")).map((r) => r.path), ["d/gone.md"], "the newest delete in d");
+  assert.deepEqual((await a.vault.deleted(1, "d", bob)).map((r) => r.path), ["d/old.md"], "bob's, though alice's is newer");
+  assert.deepEqual(await a.vault.deleted(1, "nope"), []);
   await cleanup();
 });
 
@@ -389,6 +412,19 @@ test("a join request posted again with someone else's signing key is refused", a
   assert.equal(reqs.length, 1);
   assert.ok(reqs[0].conflict);
   await assert.rejects(a.vault.acceptRequest(reqs[0]), /different signing keys/);
+  await cleanup();
+});
+
+test("join requests: a second look reads only newer messages, and still checks new ones against the old", async () => {
+  const { a, ch, cleanup } = await pair();
+  const carol = await newIdentity(), mallory = await newIdentity();
+  await Vault.postJoinRequest(ch.transport(), carol, a.vault.vaultId!, "carol");
+  assert.deepEqual((await a.vault.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", false]]);
+  const tr: any = a.vault.transport, from: number[] = [], it = tr.iterAfter.bind(tr);
+  tr.iterAfter = (id: number) => { from.push(id); return it(id); };
+  await Vault.postJoinRequest(ch.transport(), { ...carol, signing: mallory.signing }, a.vault.vaultId!, "carol");
+  assert.deepEqual((await a.vault.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", true]]);
+  assert.ok(from.length && from.every((id) => id > 0), "never from the group's start again");
   await cleanup();
 });
 
