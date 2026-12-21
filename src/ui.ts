@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
-import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
+import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Menu, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
 import { QR_HOW, qrCanvas } from "./qr.ts";
@@ -145,46 +145,183 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const hour = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-/** Older versions of one file, as Obsidian Sync shows them: versions by day and person on the left; the chosen
- *  one on the right, with "Show changes" (to the file now) and Restore. */
-export class VersionsModal extends Modal {
-  constructor(app: App, private plugin: TgsyncPlugin, private path: string) { super(app); }
+type Row = { rev: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null };
+const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
+/** `prefix` (a folder or file; "" = the whole vault) holds `p`. */
+const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
+const STALE = new Error("stale");
 
-  onOpen(): void {
-    this.titleEl.setText(`Older versions of ${this.path}`);
-    this.modalEl.addClass("tgsync-versions");
-    const el = this.contentEl;
-    panes(el, (fresh) => this.plugin.setup.versions(this.path, fresh), {
-      key: (r) => r.rev, group: (r) => `${day(r.ts)} · ${r.who}`, unit: "version", label: (r, i) => hour(r.ts) + (i === 0 ? " · latest" : ""),
-      empty: "No versions yet: the file's history starts at its first upload.", load: (r) => this.show(r),
-    }).catch((e) => { el.empty(); el.createEl("p", { text: `Could not load the history: ${(e as Error).message}` }); });
+/** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, or
+ *  only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
+ *  picked: undo all they changed. "…": the folder back to that point. Same words as on the web. */
+export class HistoryModal extends Modal {
+  private prefix: string;
+  private only: boolean; // only deleted files
+  private by = ""; // one person's changes (member id); "": everyone's
+  private people = new Map<string, string>(); // id -> name, of everyone seen in a list
+  private who!: DropdownComponent;
+  private undoEl!: HTMLElement;
+  private list!: HTMLElement;
+  private gen = 0;
+
+  constructor(app: App, private plugin: TgsyncPlugin, o: { path?: string; deleted?: boolean } = {}) {
+    super(app);
+    this.prefix = o.path ?? "";
+    this.only = !!o.deleted;
   }
 
-  /** The right pane: one version, its text or its changes to the file now, and Restore. */
-  private async show(r: { rev: string; ts: number; who: string }): Promise<(view: HTMLElement) => void> {
+  onOpen(): void {
+    this.titleEl.setText("Version history");
+    this.modalEl.addClass("tgsync-history");
+    const el = this.contentEl;
+    new Setting(el).setName("Show")
+      .addText((t) => {
+        t.setPlaceholder("File or folder (empty: the whole vault)").setValue(this.prefix).onChange((v) => { this.prefix = v; });
+        t.inputEl.setAttr("aria-label", "File or folder");
+        t.inputEl.addEventListener("change", () => void this.draw()); // Enter, or leaving the box
+      })
+      .addDropdown((d) => {
+        this.who = d;
+        d.selectEl.setAttr("aria-label", "Whose changes");
+        d.addOption("", "Everyone").onChange((v) => { this.by = v; void this.draw(); });
+      })
+      .addDropdown((d) => {
+        d.selectEl.setAttr("aria-label", "What");
+        d.addOption("all", "All changes").addOption("deleted", "Deleted files").setValue(this.only ? "deleted" : "all")
+          .onChange((v) => { this.only = v === "deleted"; void this.draw(); });
+      });
+    this.undoEl = el.createDiv();
+    this.list = el.createDiv({ cls: "tgsync-panes" });
+    void this.draw();
+  }
+
+  /** The list again, as the filters say now; a list still loading for older filters is dropped. */
+  private draw(): Promise<void> {
+    const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, only = this.only, under = inside(prefix);
+    void this.undoBar(by, prefix);
+    return panes(this.list, async (fresh) => {
+      const rows: Row[] = only
+        ? (await this.plugin.setup.deleted(fresh)).filter((d) => under(d.path))
+          .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
+        : await this.plugin.setup.history(prefix, fresh);
+      if (gen !== this.gen) throw STALE;
+      this.seen(rows);
+      return rows.filter((r) => !by || r.by === by);
+    }, {
+      key: (r) => r.rev, group: (r) => day(r.ts), unit: only ? "file" : "change",
+      label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
+      empty: only ? "No deleted files here." : by ? `No changes by ${this.people.get(by) ?? "them"} here.` : "No changes here yet.",
+      load: (r) => this.show(r, prefix),
+    }).catch((e) => {
+      if (gen !== this.gen) return;
+      this.list.empty();
+      this.list.createEl("p", { text: `Could not load the history: ${(e as Error).message}` });
+    });
+  }
+
+  /** Everyone in `rows` into the person menu. */
+  private seen(rows: Row[]): void {
+    const n = this.people.size;
+    for (const r of rows) if (!this.people.has(r.by)) this.people.set(r.by, r.who);
+    if (this.people.size === n) return;
+    this.who.selectEl.empty();
+    this.who.addOption("", "Everyone");
+    for (const [id, name] of this.people) this.who.addOption(id, name);
+    this.who.setValue(this.by);
+  }
+
+  /** One person picked, and you may undo their changes (owners: anyone; admins: editors and viewers): Undo all. */
+  private async undoBar(by: string, prefix: string): Promise<void> {
+    this.undoEl.empty();
+    if (!by) return;
+    const m = await this.plugin.setup.members().catch(() => null);
+    if (by !== this.by || prefix !== this.prefix.trim() || !m) return;
+    const me = m.members.find((x) => x.you), x = m.members.find((x) => x.id === by), name = this.people.get(by) ?? x?.name ?? "them";
+    if (x?.you) return;
+    if (!(me?.role === "owner" || (me?.role === "admin" && (!x || x.role === "editor" || x.role === "viewer")))) {
+      this.undoEl.createEl("p", { text: "Only owners and admins can undo someone's changes; admins those of editors and viewers." });
+      return;
+    }
+    new Setting(this.undoEl).setName(`Undo all of ${name}'s changes${prefix ? ` in ${prefix}` : ""}`)
+      .setDesc("Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. Nothing leaves the history.")
+      .addButton((b) => b.setButtonText("Undo all").onClick(() => busy(b, () => this.undo(by, name, prefix))));
+  }
+
+  private async undo(by: string, name: string, prefix: string): Promise<void> {
+    const under = inside(prefix), plan = await this.plugin.setup.undoMember(by, 0, true);
+    const paths = plan.files.map((f) => f.path).filter(under), kept = plan.kept.filter(under);
+    const failed = plan.failed.filter((f) => under(f.slice(0, f.indexOf(": "))));
+    if (!paths.length) { new Notice(`tgsync: nothing of ${name}'s to undo${prefix ? ` in ${prefix}` : ""}.`); return; }
+    const desc = [`${paths.length === 1 ? "1 file goes" : `${paths.length} files go`} back to before ${name} changed ${paths.length === 1 ? "it" : "them"}: ${few(paths)}.`,
+      kept.length && `Left as they are (others changed them after): ${few(kept)}.`,
+      failed.length && `Cannot be undone: ${few(failed)}.`, EVERYONE].filter(Boolean).join(" ");
+    if (!(await confirm(this.app, `Undo ${name}'s changes?`, desc, "Undo"))) return;
+    const done = await this.plugin.setup.undoMember(by, 0, false, paths);
+    for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
+    const n = done.restored.length + done.removed.length;
+    new Notice(`tgsync: ${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
+    this.close();
+    void this.plugin.sync(false);
+  }
+
+  /** The right pane: what the change did, its button to put it back, and "…" (Go back to here). */
+  private async show(r: Row, prefix: string): Promise<(view: HTMLElement) => void> {
     const when = new Date(r.ts * 1000).toLocaleString();
-    const { old, now } = await this.plugin.setup.compare(this.path, r.rev);
+    const c = r.op === "put" || r.op === "delete" ? await this.plugin.setup.change(r.path, r.rev) : null;
     return (view) => {
-      let changes = false;
-      const head = new Setting(view).setName(`${when} · ${r.who}`)
-        .addToggle((t) => t.setValue(false).setTooltip("Show changes").onChange((v) => { changes = v; body(); }))
-        .addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
-          if (!(await confirm(this.app, "Restore this version?", `${this.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
-          await this.plugin.setup.restore(this.path, r.rev);
-          new Notice(`tgsync: ${this.path} is back as of ${when}.`);
-          this.close();
-          void this.plugin.sync(false);
-        })));
-      const out = view.createDiv({ cls: "tgsync-diff" });
-      const body = () => {
-        out.empty();
-        if (old === null) out.createEl("p", { text: "Not a text file: it cannot be shown here. Restore still brings it back." });
-        else if (!changes) out.createDiv({ cls: "tgsync-versions-text", text: old });
-        else if (!drawDiff(out, old, now ?? "")) out.createEl("p", { text: "Same as the file now." });
-      };
-      head.setDesc(old === null ? "" : "Show changes: what is different in the file now.");
-      body();
+      const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
+      if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
+        if (!(await confirm(this.app, "Restore this version?", `${r.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
+        await this.plugin.setup.restore(r.path, r.rev);
+        new Notice(`tgsync: ${r.path} is back as of ${when}.`);
+        this.close();
+        void this.plugin.sync(false);
+      })));
+      const prev = c?.prev;
+      if (r.op === "delete" && prev) head.addButton((b) => b.setButtonText("Bring back").setCta().onClick(() => busy(b, async () => {
+        if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
+        await this.plugin.setup.restore(r.path, prev);
+        new Notice(`tgsync: ${r.path} is back.`);
+        view.empty();
+        view.createEl("p", { text: `${r.path} is back.` });
+        const gen = this.gen;
+        void this.plugin.sync(false).finally(() => { if (gen === this.gen) void this.draw(); }); // the list without it, once shared
+      })));
+      head.addExtraButton((b) => b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
+        const box = b.extraSettingsEl.getBoundingClientRect();
+        new Menu().addItem((i) => i.setTitle("Go back to here").setIcon("history").onClick(() => {
+          this.back(prefix, r.rev, when).catch((e) => { if ((e as Error).message !== "Cancelled.") new Notice(`tgsync: ${(e as Error).message}`, 15_000); });
+        })).showAtPosition({ x: box.left, y: box.bottom });
+      }));
+      const out = view.createDiv({ cls: "tgsync-diff" }), say = (text: string) => out.createEl("p", { text });
+      if (!c) say(`… → Go back to here: ${prefix || "the whole vault"} becomes as it was right after this.`);
+      else if (r.op === "delete") {
+        if (!prev) say("It was never uploaded, so there is nothing to bring back.");
+        else if (c.before === null) say("Not a text file: it cannot be shown here. Bring back still brings it back.");
+        else out.createDiv({ cls: "tgsync-versions-text", text: c.before });
+      } else if (c.after === null) say("Not a text file: it cannot be shown here. Restore still brings it back.");
+      else if (c.before === null) { say("The version before is not kept here. This version:"); out.createDiv({ cls: "tgsync-versions-text", text: c.after }); }
+      else {
+        const said = say(prev ? "What this change did:" : "The first version: all of it is new.");
+        if (!drawDiff(out, c.before, c.after)) said.setText("Same as the version before.");
+      }
     };
+  }
+
+  /** `prefix` back as it was right after `rev`, once the person saw what changes. */
+  private async back(prefix: string, rev: string, when: string): Promise<void> {
+    const where = prefix || "the whole vault";
+    const plan = await this.plugin.setup.restoreTo(prefix, rev, true);
+    if (!plan.restored.length && !plan.removed.length) { new Notice(`tgsync: ${where} is already as it was then.`); return; }
+    const desc = [`${where} goes back to ${when}.`,
+      plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
+      plan.removed.length && `Removed (made later) ${plan.removed.length}: ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
+    if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
+    const done = await this.plugin.setup.restoreTo(prefix, rev, false);
+    for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
+    new Notice(`tgsync: ${where} is back as of ${when}.`);
+    this.close();
+    void this.plugin.sync(false);
   }
 }
 
@@ -231,182 +368,6 @@ export class LogModal extends Modal {
     for (const name of Object.keys(LOG_FILTERS)) bar.createEl("button", { text: name }).onClickEvent(() => { filter = name; draw(); });
     search.addEventListener("input", draw);
     draw();
-  }
-}
-
-type Tab = "person" | "time" | "deleted";
-
-/** One place to put things back: By person (undo what one member changed), By time (the vault's history, go back
- *  to a point), Deleted files. Versions of one file stay on the file menu. Same words as on the web. */
-export class PutBackModal extends Modal {
-  private panel!: HTMLElement;
-  private bar!: HTMLElement;
-  constructor(app: App, private plugin: TgsyncPlugin, private tab: Tab = "person") { super(app); }
-
-  onOpen(): void {
-    this.titleEl.setText("Put things back");
-    this.modalEl.addClass("tgsync-putback");
-    this.bar = this.contentEl.createDiv({ cls: "tgsync-tabs" });
-    for (const [t, text] of [["person", "By person"], ["time", "By time"], ["deleted", "Deleted files"]] as [Tab, string][]) {
-      const b = this.bar.createEl("button", { text, attr: { "data-tab": t } });
-      b.onclick = () => this.show(t);
-    }
-    this.panel = this.contentEl.createDiv();
-    this.show(this.tab);
-  }
-
-  private show(t: Tab): void {
-    for (const b of Array.from(this.bar.querySelectorAll("button"))) {
-      b.toggleClass("mod-cta", b.dataset.tab === t);
-      b.setAttr("aria-pressed", String(b.dataset.tab === t)); // also underlined: not by color alone
-    }
-    // a fresh panel: a tab still loading then writes into the old one, out of sight
-    const old = this.panel; this.panel = createDiv(); old.replaceWith(this.panel);
-    const el = this.panel, fail = (what: string) => (e: unknown) => { el.empty(); el.createEl("p", { text: `Could not load ${what}: ${(e as Error).message}` }); };
-    if (t === "person") void this.person().catch(fail("the members"));
-    else if (t === "time") this.time();
-    else void this.deleted().catch(fail("deleted files"));
-  }
-
-  // ---- By person: pick a member, see their files, untick what to keep, then undo
-  private async person(): Promise<void> {
-    const el = this.panel;
-    el.createEl("p", { text: "Loading…" });
-    const m = await this.plugin.setup.members();
-    el.empty();
-    // as in Members: owners undo anyone, admins undo editors and viewers
-    const me: Role = m.members.find((x) => x.you)?.role ?? "editor";
-    const them = m.members.filter((x) => !x.you && (me === "owner" || (me === "admin" && (x.role === "editor" || x.role === "viewer"))));
-    if (!them.length) {
-      el.createEl("p", { text: me === "owner" || me === "admin" ? "No one else here yet whose changes you can undo." : "Only owners and admins can undo someone's changes." });
-      return;
-    }
-    el.createEl("p", { text: "Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. " +
-      "Nothing leaves the history: By time can bring it all back." });
-    const list = createDiv();
-    label(new Setting(el).setName("Whose changes").addDropdown((d) => {
-      for (const [i, x] of them.entries()) d.addOption(String(i), x.name);
-      d.onChange((v) => void this.undo(list, them[Number(v)]));
-    }));
-    el.append(list);
-    void this.undo(list, them[0]);
-  }
-
-  private async undo(el: HTMLElement, who: { id: string; name: string }): Promise<void> {
-    el.empty();
-    el.createEl("p", { text: "Loading…" });
-    try {
-      const plan = await this.plugin.setup.undoMember(who.id, 0, true);
-      el.empty();
-      const keep = new Set<string>();
-      if (plan.files.length) el.createEl("p", { text: "Untick what to keep." });
-      else el.createEl("p", { text: `Nothing of ${who.name}'s to undo.` });
-      let go: ButtonComponent | null = null;
-      const count = () => { const n = plan.files.length - keep.size; go?.setButtonText(n === 1 ? "Undo 1 file" : `Undo ${n} files`).setDisabled(!n); };
-      for (const f of plan.files) {
-        label(new Setting(el).setName(f.path).setDesc(`${f.did} ${ago(f.ts * 1000)}`)
-          .addToggle((t) => t.setValue(true).onChange((v) => { if (v) keep.delete(f.path); else keep.add(f.path); count(); })));
-      }
-      const part = (title: string, ps: string[]) => { if (ps.length) el.createEl("p", { text: `${title} (${ps.length}): ${ps.join(", ")}` }); };
-      part("Left as they are: others changed these after them", plan.kept);
-      part("Cannot be undone", plan.failed);
-      if (!plan.files.length) return;
-      new Setting(el).addButton((b) => { go = b; b.setCta().onClick(() => busy(b, async () => {
-        const paths = plan.files.map((f) => f.path).filter((p) => !keep.has(p));
-        if (!(await confirm(this.app, `Undo ${who.name}'s changes?`, `${paths.length === 1 ? "1 file goes" : `${paths.length} files go`} back to before ` +
-          `${who.name} changed ${paths.length === 1 ? "it" : "them"}: ${few(paths)}. ${EVERYONE}`, "Undo"))) return;
-        const done = await this.plugin.setup.undoMember(who.id, 0, false, paths);
-        for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
-        const n = done.restored.length + done.removed.length;
-        new Notice(`tgsync: ${who.name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
-        this.close();
-        void this.plugin.sync(false);
-      })); });
-      count();
-    } catch (e) {
-      el.empty();
-      el.createEl("p", { text: `Could not look at the history: ${(e as Error).message}` });
-    }
-  }
-
-  // ---- By time: the vault's history, optionally of one folder; any entry is a point to go back to
-  private prefix = "";
-  private time(): void {
-    const el = this.panel;
-    el.createEl("p", { text: "Every change anyone made, newest first. Going back is a new change too: nothing is lost." });
-    const list = el.createDiv({ cls: "tgsync-panes" });
-    const show = () => this.history(list).catch((e) => { list.empty(); list.createEl("p", { text: `Could not load the history: ${(e as Error).message}` }); });
-    label(new Setting(el).setName("Folder").setDesc("Only this folder (or file). Empty: the whole vault.")
-      .addText((t) => { t.setPlaceholder("for example Projects/2026").setValue(this.prefix).onChange((v) => { this.prefix = v; });
-        t.inputEl.addEventListener("keydown", (e: KeyboardEvent) => { if (e.key === "Enter") void show(); }); })
-      .addButton((b) => b.setButtonText("Show").onClick(() => busy(b, show))));
-    el.append(list);
-    void show();
-  }
-
-  private history(list: HTMLElement): Promise<void> {
-    const verb: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
-    const prefix = this.prefix;
-    return panes(list, (fresh) => this.plugin.setup.history(prefix, fresh), {
-      key: (r) => r.rev, group: (r) => day(r.ts), unit: "change", label: (r) => `${hour(r.ts)} · ${r.who} ${verb[r.op] ?? r.op} ${r.path}`,
-      empty: "No changes here yet.",
-      load: async (r) => {
-        const when = new Date(r.ts * 1000).toLocaleString();
-        const v = r.op === "put" ? await this.plugin.setup.compare(r.path, r.rev) : null;
-        return (view) => {
-          new Setting(view).setName(`${r.who} ${verb[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`)
-            .addButton((b) => b.setButtonText("Go back to here").onClick(() => busy(b, () => this.back(r.rev, when))));
-          const out = view.createDiv({ cls: "tgsync-diff" });
-          if (!v) out.createEl("p", { text: `Go back to here: ${prefix.trim() || "the whole vault"} becomes as it was right after this.` });
-          else if (v.old === null) out.createEl("p", { text: "Not a text file: it cannot be shown here." });
-          else {
-            const said = out.createEl("p", { text: "From this version to the file now:" });
-            if (!drawDiff(out, v.old, v.now ?? "")) said.setText("This version is the same as the file now.");
-          }
-        };
-      },
-    });
-  }
-
-  private async back(rev: string, when: string): Promise<void> {
-    const where = this.prefix.trim() || "the whole vault";
-    const plan = await this.plugin.setup.restoreTo(this.prefix, rev, true);
-    if (!plan.restored.length && !plan.removed.length) { new Notice(`tgsync: ${where} is already as it was then.`); return; }
-    const desc = [`${where} goes back to ${when}.`,
-      plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
-      plan.removed.length && `Removed (made later) ${plan.removed.length}: ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
-    if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
-    const done = await this.plugin.setup.restoreTo(this.prefix, rev, false);
-    for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
-    new Notice(`tgsync: ${where} is back as of ${when}.`);
-    this.close();
-    void this.plugin.sync(false);
-  }
-
-  // ---- Deleted files: bring one back as it was last uploaded
-  private deleted(): Promise<void> {
-    const el = this.panel;
-    el.addClass("tgsync-panes");
-    return panes(el, (fresh) => this.plugin.setup.deleted(fresh), {
-      key: (r) => r.path, group: (r) => day(r.ts), unit: "file", label: (r) => r.path, empty: "No deleted files.",
-      load: async (r) => {
-        const when = new Date(r.ts * 1000).toLocaleString();
-        const { old } = await this.plugin.setup.compare(r.path, r.rev);
-        return (view) => {
-          new Setting(view).setName(r.path).setDesc(`Deleted ${when} · ${r.who}`)
-            .addButton((b) => b.setButtonText("Bring back").setCta().onClick(() => busy(b, async () => {
-              if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
-              await this.plugin.setup.restore(r.path, r.rev);
-              new Notice(`tgsync: ${r.path} is back.`);
-              view.empty();
-              view.createEl("p", { text: `${r.path} is back.` });
-              void this.plugin.sync(false).finally(() => { if (this.panel === el) this.show("deleted"); }); // the list without it, once shared
-            })));
-          if (old === null) view.createEl("p", { text: "Not a text file: it cannot be shown here. Bring back still brings it back." });
-          else view.createDiv({ cls: "tgsync-versions-text", text: old });
-        };
-      },
-    });
   }
 }
 
@@ -758,9 +719,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }, {
       type: "group", heading: "History", items: [
         row("Deleted files", "Bring back files deleted on any device.", (r) => r
-          .addButton((b) => b.setButtonText("View").onClick(() => new PutBackModal(this.app, p, "deleted").open())), ["deleted files", "restore", "trash"]),
-        row("Version history", "Undo a member's changes, or go back in time. One file: its menu → Open version history.", (r) => r
-          .addButton((b) => b.setButtonText("View").onClick(() => new PutBackModal(this.app, p).open())),
+          .addButton((b) => b.setButtonText("View").onClick(() => new HistoryModal(this.app, p, { deleted: true }).open())), ["deleted files", "restore", "trash"]),
+        row("Version history", "Every change, of a file, a folder or a person: restore it, undo someone's changes, or go back in time.", (r) => r
+          .addButton((b) => b.setButtonText("View").onClick(() => new HistoryModal(this.app, p).open())),
         ["put things back", "undo changes", "vault history", "versions", "restore"]),
         row("Sync log", "What synced since Obsidian started.", (r) => r
           .addButton((b) => b.setButtonText("View").onClick(() => new LogModal(this.app, p).open())), ["sync log", "activity"]),
@@ -895,7 +856,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         }
         if (!m.you && (me === "owner" || (me === "admin" && plain(m.role)))) {
           act(r, "Remove…", `${m.name} was removed.`, () => p.setup.remove(m.id),
-            [`Remove ${m.name}?`, "They keep what they have but get nothing new. To undo their changes, use Put things back first.", "Remove"]);
+            [`Remove ${m.name}?`, "They keep what they have but get nothing new. To undo their changes, pick them in Version history first.", "Remove"]);
         }
       }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]))];
     if (!admin) out.push(note("Only owners and admins can let people in."));

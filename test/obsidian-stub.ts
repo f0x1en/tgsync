@@ -53,7 +53,7 @@ export class Plugin {
   async saveData(d: unknown) { this.data = d; }
 }
 export class PluginSettingTab { containerEl = new El(); constructor(public app: any, public plugin: any) {} update() {} hide() {} }
-export class TextComponent { value = ""; inputEl = { type: "", addEventListener() {} }; change = (_v: string) => {};
+export class TextComponent { value = ""; inputEl: any = { type: "", listeners: {}, setAttr() {}, addEventListener(ev: string, f: () => void) { this.listeners[ev] = f; } }; change = (_v: string) => {};
   setPlaceholder() { return this; } setValue(v: string) { this.value = v; return this; } onChange(f: (v: string) => unknown) { this.change = (v) => { this.value = v; f(v); }; return this; } }
 export class Setting {
   nameEl = new El(); controlEl = new El(); settingEl = new El(); texts: TextComponent[] = [];
@@ -62,12 +62,13 @@ export class Setting {
   addToggle(f?: (t: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "toggle" }); const t: any = { setTooltip: () => t, setValue: (v: boolean) => { e.value = v; return t; }, onChange: (g: (v: boolean) => unknown) => { e.change = (v: boolean) => { e.value = v; return g(v); }; return t; } }; f?.(t); return this; }
   addText(f?: (t: TextComponent) => unknown) { const t = new TextComponent(); this.texts.push(t); f?.(t); return this; }
   addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
-  addExtraButton() { return this; }
+  addDropdown(f?: (d: any) => unknown) { const e: any = this.controlEl.createEl("select", { cls: "dropdown" }); e.options = []; const d: any = { selectEl: { setAttr() {}, empty: () => { e.options = []; } }, addOption: (v: string, t: string) => { e.options.push([v, t]); return d; }, setValue: (v: string) => { e.value = v; return d; }, onChange: (g: (v: string) => unknown) => { e.change = (v: string) => { e.value = v; return g(v); }; return d; } }; f?.(d); return this; }
+  addExtraButton(f?: (b: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "extra" }); const b: any = { extraSettingsEl: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) }, setIcon: () => b, setTooltip: () => b, onClick: (g: () => unknown) => { e.click = g; return b; } }; f?.(b); return this; }
 }
 /** Open windows, newest last; close() takes one off. */
 export const menus: Menu[] = [];
 export class MenuItem { title = ""; f = () => {}; setTitle(t: string) { this.title = t; return this; } setIcon() { return this; } onClick(f: () => void) { this.f = f; return this; } }
-export class Menu { items: MenuItem[] = []; addItem(f: (i: MenuItem) => void) { const i = new MenuItem(); f(i); this.items.push(i); return this; } showAtMouseEvent() { menus.push(this); } }
+export class Menu { items: MenuItem[] = []; addItem(f: (i: MenuItem) => void) { const i = new MenuItem(); f(i); this.items.push(i); return this; } showAtMouseEvent() { menus.push(this); } showAtPosition() { menus.push(this); } }
 export const modals: Modal[] = [];
 export class Modal { titleEl = new El(); contentEl = new El(); modalEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
 export class FuzzySuggestModal extends Modal { setPlaceholder() {} }

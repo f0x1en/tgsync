@@ -8,16 +8,12 @@
 /* the login QR code, centred */
 .tgsync-qr { display: flex; justify-content: center; margin: var(--size-4-3) 0; }
 .tgsync-qr canvas { max-width: 100%; image-rendering: pixelated; }
-/* Put things back: the three tabs */
-.tgsync-tabs { display: flex; gap: var(--size-4-2); margin-bottom: var(--size-4-3); flex-wrap: wrap; }
-.tgsync-tabs button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
 /* a field to paste into (invite, backup, folders): its own full-width line under the name, also on phones */
 .tgsync-wide { flex-wrap: wrap; }
 .tgsync-wide .setting-item-control { flex-basis: 100%; flex-wrap: wrap; }
 .tgsync-wide .setting-item-control > :is(input, textarea) { flex: 1 1 100%; min-width: 0; }
 /* phones: Back and the Put things back tabs big enough to tap (44px) */
 .is-mobile .tgsync-back { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; }
-.is-mobile .tgsync-tabs button { min-height: 44px; }
 /* a text to take elsewhere (invite, key backup): select and copy it */
 .tgsync-text { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); resize: vertical; word-break: break-all; }
 /* Sync activity pane */
@@ -34,12 +30,12 @@
 .tgsync-log-search { width: 100%; margin-bottom: var(--size-4-2); }
 
 /* Version history: two panes, as in Obsidian Sync (versions left, the chosen one right); stacked on phones */
-.tgsync-versions, .tgsync-putback { width: min(1000px, 95vw); }
-.tgsync-versions .modal-content, .tgsync-panes { display: grid; grid-template-columns: minmax(180px, 1fr) 2fr; gap: var(--size-4-4); max-height: 70vh; }
+.tgsync-history { width: min(1000px, 95vw); }
+.tgsync-panes { display: grid; grid-template-columns: minmax(180px, 1fr) 2fr; gap: var(--size-4-4); max-height: 70vh; }
 .tgsync-versions-list, .tgsync-versions-view { overflow-y: auto; min-width: 0; }
 .tgsync-versions-group { font-weight: var(--font-semibold); margin-top: var(--size-4-3); }
 .tgsync-versions-item { padding: var(--size-4-1) var(--size-4-3); border-radius: var(--radius-s); cursor: pointer; }
 .tgsync-versions-item:hover { background-color: var(--background-modifier-hover); }
 .tgsync-versions-item.is-active { background-color: var(--interactive-accent); color: var(--text-on-accent); }
-.is-mobile :is(.tgsync-versions .modal-content, .tgsync-panes) { grid-template-columns: 1fr; }
+.is-mobile .tgsync-panes { grid-template-columns: 1fr; }
 .is-mobile .tgsync-versions-list { max-height: 30vh; }

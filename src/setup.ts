@@ -12,7 +12,7 @@ import {
   connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
-import { ENGINE_FILE, LOCAL_FILE, type Vault } from "../host/src/vault.ts";
+import { ENGINE_FILE, LOCAL_FILE, type Vault, VaultError } from "../host/src/vault.ts";
 import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -308,6 +308,18 @@ export class VaultSetup {
       let now: string | null = null;
       if (st?.type === "file") try { now = new TextDecoder("utf-8", { fatal: true }).decode(await this.host.files.read(path)); } catch { /* binary */ }
       return { old: await v.versionText(path, rev), now };
+    });
+  }
+
+  /** History entry `rev` of `path` (an upload or a delete): the version uploaded before it (`prev`, null: none) and,
+   *  as text (null: not a text file, or not kept), that one (`before`, "" if none) and this upload (`after`). */
+  change(path: string, rev: string): Promise<{ prev: string | null; before: string | null; after: string | null }> {
+    return this.host.use(async (v) => {
+      const n = (r: string) => r.split(".").map(Number), [m, i] = n(rev);
+      const vs = await v.versions(path, Infinity);
+      const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
+      const before = prev ? await v.versionText(path, prev).catch((e) => { if (e instanceof VaultError) return null; throw e; }) : "";
+      return { prev, before, after: vs.some((x) => x.rev === rev) ? await v.versionText(path, rev) : null };
     });
   }
 

@@ -704,11 +704,12 @@ export class Vault {
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
     }
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), op, path: p, copy: other }));
+      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other }));
   }
 
   /** Files deleted and not back since, newest first, each with its last uploaded version
-   *  (`rev`, for restoreVersion()). A renamed file shows here under its old name. */
+   *  (`rev`, for restoreVersion()) and the log entry of the delete (`del`, see log()). A renamed file shows here
+   *  under its old name. */
   async deleted(limit = 200) {
     const names = this.memberNames();
     const tree = parse<Tree>(this.engine.tree());
@@ -719,7 +720,7 @@ export class Vault {
     }
     return [...del].filter(([p]) => !tree[p] && put.has(p))
       .sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([p, [, , ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), rev: `${v[0]}.${v[1]}` }; });
+      .map(([p, [msg, i, ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), by: a, rev: `${v[0]}.${v[1]}`, del: `${msg}.${i}` }; });
   }
 
   /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */

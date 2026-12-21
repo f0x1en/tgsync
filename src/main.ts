@@ -13,7 +13,7 @@ import { DEFAULT_SKIP, KINDS, deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
 import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
-import { AcceptModal, LogModal, PutBackModal, STATUS_TEXT, TgsyncSettingTab, VersionsModal } from "./ui.ts";
+import { AcceptModal, HistoryModal, LogModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
 import { setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
@@ -90,15 +90,15 @@ export default class TgsyncPlugin extends Plugin {
       checkCallback: (checking) => {
         const f = this.app.workspace.getActiveFile();
         if (!f || !this.host?.cfg()) return false;
-        if (!checking) new VersionsModal(this.app, this, f.path).open();
+        if (!checking) new HistoryModal(this.app, this, { path: f.path }).open();
         return true;
       },
     });
     this.addCommand({
-      id: "put-back", name: "Put things back (undo someone's changes, go back in time, deleted files)",
+      id: "put-back", name: "Version history of the vault (undo someone's changes, go back in time, deleted files)",
       checkCallback: (checking) => {
         if (!this.host?.cfg()) return false;
-        if (!checking) new PutBackModal(this.app, this).open();
+        if (!checking) new HistoryModal(this.app, this).open();
         return true;
       },
     });
@@ -110,7 +110,7 @@ export default class TgsyncPlugin extends Plugin {
     // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
-      menu.addItem((i) => i.setTitle("Open version history (tgsync)").setIcon("history").onClick(() => new VersionsModal(this.app, this, file.path).open()));
+      menu.addItem((i) => i.setTitle("Open version history (tgsync)").setIcon("history").onClick(() => new HistoryModal(this.app, this, { path: file.path }).open()));
     }));
     usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
@@ -202,9 +202,9 @@ export default class TgsyncPlugin extends Plugin {
     const item = (title: string, icon: string, f: () => unknown) => m.addItem((i) => i.setTitle(title).setIcon(icon).onClick(() => void f()));
     if (this.paused) item("Resume", "circle-play", () => this.resume());
     else item("Pause", "pause", () => this.pause());
-    if (file) item("Version history", "history", () => new VersionsModal(this.app, this, file.path).open());
+    if (file) item("Version history", "history", () => new HistoryModal(this.app, this, { path: file.path }).open());
     item("Sync log", "align-left", () => new LogModal(this.app, this).open());
-    item("Deleted files", "trash-2", () => new PutBackModal(this.app, this, "deleted").open());
+    item("Deleted files", "trash-2", () => new HistoryModal(this.app, this, { deleted: true }).open());
     item("Sync activity", "activity", () => this.openActivity());
     item("Sync settings", "settings", () => this.openSettings());
     m.showAtMouseEvent(e);

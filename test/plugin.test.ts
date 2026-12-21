@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { FileSystemAdapter, MarkdownView, Setting, menus, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
-import { LogModal, PutBackModal, VersionsModal } from "../src/ui.ts";
+import { HistoryModal, LogModal } from "../src/ui.ts";
 import { w } from "../host/src/core.ts";
 import { newIdentity } from "../host/src/crypto.ts";
 import { NodeFiles } from "../host/src/node/files.ts";
@@ -265,40 +265,41 @@ test("the sync log filters like Obsidian Sync's: all, errors, skipped, conflicts
 
 test("recovery: every put-back first says what changes and that it syncs to everyone; Cancel changes nothing", async () => {
   await both(async (a, b) => {
-    // Older versions: Restore asks first
+    // Version history of one file: changes by day on the left, the chosen one's difference from the one before on the right
     writeFileSync(join(A, "rec.md"), "one\n");
     await a.sync(false);
     writeFileSync(join(A, "rec.md"), "two\n");
     await a.sync(false);
-    const v = new VersionsModal(a.app, a, "rec.md");
+    const v = new HistoryModal(a.app, a, { path: "rec.md" });
     v.onOpen();
-    assert.equal(v.titleEl.text, "Older versions of rec.md");
-    // two panes, as in Obsidian Sync: versions by day and person on the left, the chosen one on the right
-    const items = () => (v.contentEl.kids[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
-    await until(() => items().length >= 2);
-    const [left, right] = v.contentEl.kids;
-    assert.match(left.kids[0].text, /· 2 versions$/, "one group: today, alice, 2 versions");
-    items().at(-1).clicked({}); // the oldest
-    await until(() => right.kids[1]?.kids.some((k: any) => k.text === "one\n"));
-    const toggle = right.kids[0].kids.find((k: any) => k.classes.includes("toggle"));
-    await toggle.change(true); // Show changes: from that version to the file now
-    assert.deepEqual(right.kids[1].kids.map((k: any) => k.classes[0]), ["tgsync-removed", "tgsync-added"]);
-    const restores = () => [button(right, "Restore")];
+    assert.equal(v.titleEl.text, "Version history");
+    const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
+    const items = (h: any) => (panes(h)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
+    await until(() => items(v).length >= 2);
+    const [left, right] = panes(v);
+    assert.match(left.kids[0].text, /· 2 changes$/, "one group: today, 2 changes");
+    await until(() => right.kids[1]?.kids[0]?.text === "What this change did:"); // the newest, chosen at once
+    assert.deepEqual(right.kids[1].kids.slice(1).map((k: any) => k.classes[0]), ["tgsync-removed", "tgsync-added"]);
+    const more = right.kids[0].kids.find((k: any) => k.classes.includes("extra"));
+    more.click(); // "…": Go back to here
+    assert.deepEqual(menus.at(-1)!.items.map((i) => i.title), ["Go back to here"]);
+    items(v).at(-1).clicked({}); // the oldest
+    await until(() => right.kids[1]?.kids[0]?.text === "The first version: all of it is new.");
     const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
-    let go = restores().at(-1).click();
+    let go = button(right, "Restore").click();
     const q = modals.at(-1)!;
     assert.equal(q.titleEl.text, "Restore this version?");
     assert.match(q.contentEl.kids[0].text, /^rec\.md becomes the version .* syncs to every member's devices\. What is there now stays in the history/);
     answer(null);
     await go;
     assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "two\n", "Cancel: unchanged");
-    go = restores().at(-1).click();
+    go = button(right, "Restore").click();
     answer("Restore");
     await go;
     assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "one\n", "Restore: the old version is back");
     await a.sync(false);
 
-    // By person: Undo asks first, naming the files
+    // One person picked: Undo all asks first, naming the files
     writeFileSync(join(A, "rec2.md"), "alice\n");
     await a.sync(false);
     await b.sync(false);
@@ -306,33 +307,36 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await b.sync(false);
     await a.sync(false);
     const bob = (await a.setup.members()).members.find((m: any) => !m.you);
-    const put = new PutBackModal(a.app, a), list = put.contentEl;
-    await (put as any).undo(list, { id: bob.id, name: "Bob" });
-    const undo = await until(() => list.kids.flatMap((k: any) => k.kids).find((k: any) => /^Undo \d+ files?$/.test(k.text)));
-    go = undo.click();
-    assert.equal(modals.at(-1)!.titleEl.text, "Undo Bob's changes?");
-    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before Bob changed (it|them): .*rec2\.md.* syncs to every member's devices/);
+    const h = new HistoryModal(a.app, a);
+    h.onOpen();
+    const who = h.contentEl.kids[0].kids.find((k: any) => k.classes.includes("dropdown"));
+    await until(() => who.options.some(([id]: string[]) => id === bob.id));
+    const bobName = who.options.find(([id]: string[]) => id === bob.id)[1];
+    await who.change(bob.id);
+    await until(() => items(h).length && items(h).every((k: any) => k.text.includes(` ${bobName} `)));
+    go = (await until(() => button(h.contentEl.kids[1], "Undo all"))).click();
+    await until(() => modals.length);
+    assert.equal(modals.at(-1)!.titleEl.text, `Undo ${bobName}'s changes?`);
+    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before .* changed (it|them): .*rec2\.md.* syncs to every member's devices/);
     answer(null);
     await go;
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "Cancel: nothing undone");
     assert.equal(modals.length, 0);
 
-    // Deleted files: two panes, no button per row; the chosen file's last text and one Bring back on the right
+    // Deleted files: the same window, deleted only; the chosen file's last text and one Bring back on the right
     unlinkSync(join(A, "rec2.md"));
     await a.sync(false);
-    const del: any = new PutBackModal(a.app, a);
-    del.panel = del.contentEl;
-    del.show = (t: string) => { del.reshown = t; }; // no tab bar here
-    await del.deleted();
-    const [dl, dr] = del.contentEl.kids;
-    assert.ok(dl.kids.some((k: any) => k.text === "rec2.md" && k.classes.includes("tgsync-versions-item")));
+    const del: any = new HistoryModal(a.app, a, { deleted: true });
+    del.onOpen();
+    await until(() => items(del).some((k: any) => / deleted rec2\.md$/.test(k.text)));
+    const [dl, dr] = panes(del);
     assert.ok(!button(dl, "Bring back"), "no button in the list");
-    await until(() => dr.kids.some((k: any) => k.text === "bob\n"));
+    await until(() => dr.kids[1]?.kids.some((k: any) => k.text === "bob\n"));
     go = button(dr, "Bring back").click();
     answer("Bring back");
     await go;
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "back as it was deleted");
-    await until(() => del.reshown === "deleted"); // the list again, once shared
+    await until(() => del.gen > 1); // the list again, once shared
   });
 });
 
