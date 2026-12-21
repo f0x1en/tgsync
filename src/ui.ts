@@ -225,7 +225,8 @@ export class HistoryModal extends Modal {
     if (this.people.size === n) return;
     this.who.selectEl.empty();
     this.who.addOption("", "Everyone");
-    for (const [id, name] of this.people) this.who.addOption(id, name);
+    // with the short code Members shows: one person on two devices, or joined again, has two keys
+    for (const [id, name] of this.people) this.who.addOption(id, `${name} · ${id.slice(0, 4)}-${id.slice(4, 8)}`);
     this.who.setValue(this.by);
   }
 

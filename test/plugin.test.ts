@@ -309,7 +309,8 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     h.onOpen();
     const who = h.contentEl.kids[0].kids.find((k: any) => k.classes.includes("dropdown"));
     await until(() => who.options.some(([id]: string[]) => id === bob.id));
-    const bobName = who.options.find(([id]: string[]) => id === bob.id)[1];
+    const [bobName, bobCode] = who.options.find(([id]: string[]) => id === bob.id)[1].split(" · ");
+    assert.equal(bobCode, `${bob.id.slice(0, 4)}-${bob.id.slice(4, 8)}`, "name and the short code (PROTOCOL.md section 3)");
     await who.change(bob.id);
     await until(() => items(h).length && items(h).every((k: any) => k.text.includes(` ${bobName} `)));
     go = (await until(() => button(h.contentEl.kids[1], "Undo all"))).click();
