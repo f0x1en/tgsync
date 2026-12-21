@@ -262,6 +262,7 @@ export default class TgsyncPlugin extends Plugin {
     this.state = state;
     const n = this.pending.length;
     this.bar.setText(STATUS_TEXT[state] + (this.readOnly && state === "synced" ? " · read-only" : "") + (n ? ` · ${n} waiting to join` : ""));
+    this.bar.toggleClass("tgsync-working", state === "syncing" || state === "checking"); // pulses (styles.css)
     this.tab?.refreshStatus();
     this.drawActivity();
     this.bar.setAttr?.("aria-label", state === "error" || state === "offline" ? this.lastError
@@ -313,6 +314,7 @@ export default class TgsyncPlugin extends Plugin {
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
   sync(loud: boolean): Promise<void> {
     if (this.paused && loud) this.resume(); // "Sync now" by hand ends a pause
+    if (loud && !this.running && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") this.show("syncing"); // on the click, not after the first step
     if (this.running) { this.again = true; return this.running; }
     this.running = (async () => {
       do {

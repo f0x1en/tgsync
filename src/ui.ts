@@ -52,19 +52,33 @@ export const loginPrompts = (app: App): LoginPrompts => ({
 });
 
 /** Show a text to take elsewhere (an invite, a key backup): selected in a box, to copy with Ctrl+C or a long press.
- *  tgsync itself copies nothing. `qr`: also as a QR code, for a phone's camera. */
-export function showText(app: App, title: string, desc: string, text: string, qr = false): void {
+ *  tgsync itself copies nothing. `qr`: also as a QR code, for a phone's camera. A promise: the window opens at once
+ *  and the text fills in when ready; if it fails, the window closes and a notice says why. */
+export function showText(app: App, title: string, desc: string, text: string | Promise<string>, qr = false): void {
   const m = new Modal(app);
   m.titleEl.setText(title);
   m.contentEl.createEl("p", { text: desc });
-  const box = m.contentEl.createEl("textarea", { cls: "tgsync-text", attr: { readonly: "", rows: "4", spellcheck: "false" } });
-  box.value = text;
+  const box = m.contentEl.createEl("textarea", { cls: "tgsync-text tgsync-loading", attr: { readonly: "", rows: "4", spellcheck: "false", placeholder: "Making it…" } });
   box.setAttr("aria-label", title);
   box.addEventListener("focus", () => box.select());
-  window.setTimeout(() => { box.focus(); box.select(); }, 0);
-  if (qr) m.contentEl.createDiv({ cls: "tgsync-qr" }).appendChild(qrCanvas(createEl("canvas"), text, 4, "QR code of the invite link"));
+  const code = qr ? m.contentEl.createDiv({ cls: "tgsync-qr" }) : null;
   new Setting(m.contentEl).addButton((b) => b.setButtonText("Done").setCta().onClick(() => m.close()));
   m.open();
+  Promise.resolve(text).then((t) => {
+    box.value = t;
+    box.removeClass("tgsync-loading");
+    window.setTimeout(() => { box.focus(); box.select(); }, 0);
+    code?.appendChild(qrCanvas(createEl("canvas"), t, 4, "QR code of the invite link"));
+  }, (e) => {
+    m.close();
+    new Notice(`tgsync: ${(e as Error).message || String(e)}`, 15_000);
+  });
+}
+
+/** A notice that says what runs now, until it ends (the window that asked is closed already). */
+async function working<T>(text: string, fn: () => Promise<T>): Promise<T> {
+  const n = new Notice(`tgsync: ${text}`, 0);
+  try { return await fn(); } finally { n.hide(); }
 }
 
 /** Run a button's action: the button waits while it runs; a problem is shown, not thrown. */
@@ -72,11 +86,13 @@ async function busy(b: ButtonComponent, fn: () => Promise<void>): Promise<void> 
   if (b.disabled) return; // a second tap while it runs
   const doc = b.buttonEl.doc, had = doc.activeElement === b.buttonEl; // settings can be a window of its own
   b.setDisabled(true);
+  b.buttonEl.addClass("tgsync-busy"); // a spinner (styles.css)
   try { await fn(); } catch (e) {
     const msg = (e as Error).message || String(e);
     if (msg !== "Cancelled.") new Notice(`tgsync: ${msg}`, 15_000);
   } finally {
     b.setDisabled(false);
+    b.buttonEl.removeClass("tgsync-busy");
     if (had && b.buttonEl.isConnected && doc.activeElement === doc.body) b.buttonEl.focus(); // disabling it dropped focus
   }
 }
@@ -103,13 +119,13 @@ const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` a
 
 /** Two panes, as Obsidian Sync's version history: rows by group on the left, the chosen one on the right (`el` is
  *  the grid). Drawn at once from what this device knows, then again only if Telegram has news (the choice stays).
- *  `load(r)` fetches what the right pane needs; a slower answer for an earlier click is dropped. */
+ *  `open(r, view, live)` draws the right pane at once; what it loads later goes in only while `live()` (no later click). */
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
   key: (r: R) => string; group: (r: R) => string; unit: string; label: (r: R, i: number) => string; empty: string;
-  load: (r: R) => Promise<(view: HTMLElement) => void>;
+  open: (r: R, view: HTMLElement, live: () => boolean) => void;
 }): Promise<void> {
   el.empty();
-  el.createEl("p", { text: "Loading…" });
+  el.createEl("p", { text: "Loading…", cls: "tgsync-loading" });
   let drawn: string | null = null, chosen = "", asked = 0;
   const draw = (list: R[]) => {
     const keys = list.map(o.key).join("\n");
@@ -130,8 +146,8 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       item.onClickEvent(() => {
         active?.removeClass("is-active"); item.addClass("is-active"); active = item; chosen = o.key(r);
         const ask = ++asked;
-        o.load(r).then((paint) => { if (ask === asked) { right.empty(); paint(right); } },
-          (e) => { if (ask === asked) { right.empty(); right.createEl("p", { text: `Could not load it: ${(e as Error).message}` }); } });
+        right.empty();
+        o.open(r, right, () => ask === asked);
       });
       item.addEventListener("keydown", (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); item.click(); } });
       if (o.key(r) === chosen) first = item; else first ??= item;
@@ -164,6 +180,8 @@ export class HistoryModal extends Modal {
   private list!: HTMLElement;
   private gen = 0;
   private undoAsked = 0;
+  /** What each change did (this device's copy, read once): a click shows it at once when read ahead. */
+  private changes = new Map<string, ReturnType<TgsyncPlugin["setup"]["change"]>>();
 
   constructor(app: App, private plugin: TgsyncPlugin, path = "") {
     super(app);
@@ -198,6 +216,7 @@ export class HistoryModal extends Modal {
   /** The list again, as the filters say now; a list still loading for older filters is dropped. */
   private draw(): Promise<void> {
     const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, what = this.what, only = what === "deleted";
+    this.changes.clear(); // a new list may know more (a version now on this device)
     void this.undoBar(by, prefix);
     return panes(this.list, async (fresh) => {
       const rows: Row[] = only // the filters apply before the newest 200 are taken
@@ -205,13 +224,14 @@ export class HistoryModal extends Modal {
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
         : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by);
       if (gen !== this.gen) throw STALE;
+      for (const r of rows.slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
       this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
       return rows;
     }, {
       key: (r) => r.rev, group: (r) => day(r.ts), unit: only ? "file" : "change",
       label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
       empty: only ? "No deleted files here." : by ? `No changes by ${this.people.get(by) ?? "them"} here.` : "No changes here yet.",
-      load: (r) => this.show(r, prefix),
+      open: (r, view, live) => this.show(r, prefix, view, live),
     }).catch((e) => {
       if (gen !== this.gen) return;
       this.list.empty();
@@ -259,46 +279,64 @@ export class HistoryModal extends Modal {
       kept.length && `Left as they are (others changed them after): ${few(kept)}.`,
       failed.length && `Cannot be undone: ${few(failed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, `Undo ${name}'s changes?`, desc, "Undo"))) return;
-    const done = await this.plugin.setup.undoMember(by, 0, false, paths);
+    this.close();
+    const done = await working(`undoing ${name}'s changes…`, () => this.plugin.setup.undoMember(by, 0, false, paths));
     for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
     const n = done.restored.length + done.removed.length;
     new Notice(`tgsync: ${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
-    this.close();
     void this.plugin.sync(false);
   }
 
-  /** The right pane: what the change did, its button to put it back, and "…" (Go back to here). */
-  private async show(r: Row, prefix: string): Promise<(view: HTMLElement) => void> {
+  /** What change `r` did, read once (see `changes`); a failed read is tried again at the next click. */
+  private change(r: Row): ReturnType<TgsyncPlugin["setup"]["change"]> {
+    const k = `${r.path}\n${r.rev}`, had = this.changes.get(k);
+    if (had) return had;
+    const c = this.plugin.setup.change(r.path, r.rev);
+    this.changes.set(k, c);
+    c.catch(() => { if (this.changes.get(k) === c) this.changes.delete(k); });
+    return c;
+  }
+
+  /** The right pane, at once: what the change was, its buttons and "…" (Go back to here); what it did fills in. */
+  private show(r: Row, prefix: string, view: HTMLElement, live: () => boolean): void {
     const when = new Date(r.ts * 1000).toLocaleString();
-    const c = r.op === "put" || r.op === "delete" ? await this.plugin.setup.change(r.path, r.rev) : null;
-    return (view) => {
-      const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
-      if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
-        if (!(await confirm(this.app, "Restore this version?", `${r.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
-        await this.plugin.setup.restore(r.path, r.rev);
-        new Notice(`tgsync: ${r.path} is back as of ${when}.`);
-        this.close();
-        void this.plugin.sync(false);
-      })));
-      const prev = c?.prev;
-      if (r.op === "delete" && prev) head.addButton((b) => b.setButtonText("Bring back").setCta().onClick(() => busy(b, async () => {
-        if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
-        await this.plugin.setup.restore(r.path, prev);
-        new Notice(`tgsync: ${r.path} is back.`);
-        view.empty();
-        view.createEl("p", { text: `${r.path} is back.` });
-        const gen = this.gen;
-        void this.plugin.sync(false).finally(() => { if (gen === this.gen) void this.draw(); }); // the list without it, once shared
-      })));
-      head.addExtraButton((b) => b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
-        const box = b.extraSettingsEl.getBoundingClientRect();
-        new Menu().addItem((i) => i.setTitle("Go back to here").setIcon("history").onClick(() => {
-          this.back(prefix, r.rev, when).catch((e) => { if ((e as Error).message !== "Cancelled.") new Notice(`tgsync: ${(e as Error).message}`, 15_000); });
-        })).showAtPosition({ x: box.left, y: box.bottom });
-      }));
-      const out = view.createDiv({ cls: "tgsync-diff" }), say = (text: string) => out.createEl("p", { text });
-      if (!c) say(`… → Go back to here: ${prefix || "the whole vault"} becomes as it was right after this.`);
-      else if (r.op === "delete") {
+    const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
+    if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
+      if (!(await confirm(this.app, "Restore this version?", `${r.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
+      this.close();
+      await working(`restoring ${r.path}…`, () => this.plugin.setup.restore(r.path, r.rev));
+      new Notice(`tgsync: ${r.path} is back as of ${when}.`);
+      void this.plugin.sync(false);
+    })));
+    let more = null as HTMLElement | null;
+    head.addExtraButton((b) => { more = b.extraSettingsEl; b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
+      const box = b.extraSettingsEl.getBoundingClientRect();
+      new Menu().addItem((i) => i.setTitle("Go back to here").setIcon("history").onClick(() => {
+        this.back(prefix, r.rev, when).catch((e) => { if ((e as Error).message !== "Cancelled.") new Notice(`tgsync: ${(e as Error).message}`, 15_000); });
+      })).showAtPosition({ x: box.left, y: box.bottom });
+    }); });
+    const out = view.createDiv({ cls: "tgsync-diff" }), say = (text: string) => out.createEl("p", { text });
+    if (r.op !== "put" && r.op !== "delete") { say(`… → Go back to here: ${prefix || "the whole vault"} becomes as it was right after this.`); return; }
+    say("Loading…").addClass("tgsync-loading");
+    this.change(r).then((c) => {
+      if (!live()) return;
+      out.empty();
+      const prev = c.prev;
+      if (r.op === "delete" && prev) head.addButton((b) => {
+        b.setButtonText("Bring back").setCta().onClick(() => busy(b, async () => {
+          if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
+          view.empty();
+          view.createEl("p", { text: `${r.path} is coming back…`, cls: "tgsync-loading" });
+          try { await this.plugin.setup.restore(r.path, prev); } catch (e) { if (live()) void this.draw(); throw e; } // the list as it is, with its button again
+          new Notice(`tgsync: ${r.path} is back.`);
+          view.empty();
+          view.createEl("p", { text: `${r.path} is back.` });
+          const gen = this.gen;
+          void this.plugin.sync(false).finally(() => { if (gen === this.gen) void this.draw(); }); // the list without it, once shared
+        }));
+        if (more) head.controlEl.insertBefore?.(b.buttonEl, more); // before "…", as when drawn together
+      });
+      if (r.op === "delete") {
         if (!prev) say("It was never uploaded, so there is nothing to bring back.");
         else if (c.before === null) say("It cannot be shown here (not a text file, or not on this device yet). Bring back still brings it back.");
         else out.createDiv({ cls: "tgsync-versions-text", text: c.before });
@@ -308,22 +346,26 @@ export class HistoryModal extends Modal {
         const said = say(prev ? "What this change did:" : "The first version: all of it is new.");
         if (!drawDiff(out, c.before, c.after)) said.setText("Same as the version before.");
       }
-    };
+    }, (e) => {
+      if (!live()) return;
+      out.empty();
+      say(`Could not load it: ${(e as Error).message}`);
+    });
   }
 
   /** `prefix` back as it was right after `rev`, once the person saw what changes. */
   private async back(prefix: string, rev: string, when: string): Promise<void> {
     const where = prefix || "the whole vault";
-    const plan = await this.plugin.setup.restoreTo(prefix, rev, true);
+    const plan = await working("checking what changes…", () => this.plugin.setup.restoreTo(prefix, rev, true));
     if (!plan.restored.length && !plan.removed.length) { new Notice(`tgsync: ${where} is already as it was then.`); return; }
     const desc = [`${where} goes back to ${when}.`,
       plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
       plan.removed.length && `Removed (made later) ${plan.removed.length}: ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
-    const done = await this.plugin.setup.restoreTo(prefix, rev, false);
+    this.close();
+    const done = await working(`${where} goes back…`, () => this.plugin.setup.restoreTo(prefix, rev, false));
     for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
     new Notice(`tgsync: ${where} is back as of ${when}.`);
-    this.close();
     void this.plugin.sync(false);
   }
 }
@@ -407,10 +449,10 @@ export class AcceptModal extends Modal {
     }));
     new Setting(this.contentEl)
       .addButton((b) => b.setButtonText("Let in").setCta().onClick(() => busy(b, async () => {
-        await this.plugin.setup.accept(r, role);
+        this.close(); // if it fails, the request still waits in the status bar
+        await working(`letting ${who} in…`, () => this.plugin.setup.accept(r, role));
         this.plugin.decided(r);
         new Notice(`tgsync: ${who} is in, as ${ROLE_TEXT[role][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
-        this.close();
       })))
       .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }))
       .addButton((b) => b.setButtonText("Not now").onClick(() => this.close()));
@@ -690,9 +732,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
           if (s.loggedIn()) {
             if (p.paused) r.addButton((b) => b.setButtonText("Resume").onClick(() => { p.resume(); this.update(); })); // as in the pane: no extra sync
             else r.addButton((b) => b.setButtonText("Pause").onClick(() => { p.pause(); this.update(); })).addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
-            r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => busy(b, async () => {
-                showText(this.app, "Invite", "Send this link to one person or device, or scan the code.", await s.inviteLink(), true);
-              })));
+            r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => {
+              showText(this.app, "Invite", "Send this link to one person or device, or scan the code.", s.inviteLink(), true);
+            }));
           } else {
             r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
               new Notice(`tgsync: logged in as ${await s.login(p.settings, loginPrompts(this.app))}`);
@@ -742,7 +784,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
             const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
             if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
-            showText(this.app, "Key backup", "Keep this and the password somewhere safe, off this device.", await s.keyBackup(pw));
+            showText(this.app, "Key backup", "Keep this and the password somewhere safe, off this device.", s.keyBackup(pw));
           }))), ["backup", "keys", "lost device", "export"]),
       ],
     }, this.advanced()];
@@ -826,16 +868,18 @@ export class TgsyncSettingTab extends PluginSettingTab {
       r.addButton((b) => {
         b.setButtonText(text).onClick(() => busy(b, async () => {
           if (ask && !await confirm(this.app, ask[0], ask[1], ask[2])) return;
-          await fn();
+          r.settingEl.addClass("tgsync-going"); // fades at once; back if it fails
+          try { await fn(); } catch (e) { r.settingEl.removeClass("tgsync-going"); throw e; }
           if (done) new Notice(`tgsync: ${done}`);
           this.reloadTeam();
         }));
         if (ask) b.setDestructive();
       });
     const plain = (x: Role) => x === "editor" || x === "viewer";
-    const setRole = async (m: (typeof members)[number], role: Role, d: DropdownComponent) => {
+    const setRole = async (m: (typeof members)[number], role: Role, d: DropdownComponent, r: Setting) => {
       const name = ROLE_TEXT[role][0];
       d.setDisabled(true);
+      r.setDesc(name); // at once; the old one again if it fails
       try {
         await p.setup.setRole(m.id, role);
         new Notice(`tgsync: ${m.name}'s role is now ${name}.`);
@@ -843,6 +887,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
       } catch (e) {
         new Notice(`tgsync: ${(e as Error).message}`, 10_000);
         d.setValue(m.role).setDisabled(false);
+        r.setDesc(ROLE_TEXT[m.role][0]);
       }
     };
     const out: SettingDefinition[] = [row(`${members.length} ${members.length === 1 ? "member" : "members"}`, this.teamLoad ? "Checking for changes…" : "", () => {}, ["members"]), ...members.map((m) => row(m.name + (m.you ? " (you)" : ""),
@@ -852,7 +897,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         if (can.length) {
           r.addDropdown((d) => {
             for (const x of can) d.addOption(x, ROLE_TEXT[x][0]);
-            d.setValue(m.role).onChange((x) => void setRole(m, x as Role, d));
+            d.setValue(m.role).onChange((x) => void setRole(m, x as Role, d, r));
           });
         }
         if (!m.you && (me === "owner" || (me === "admin" && plain(m.role)))) {
