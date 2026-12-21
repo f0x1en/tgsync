@@ -211,7 +211,10 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   const { a, b, ch, cleanup } = await pair();
   await a.write("old.md", "before");
   await sync(a); await sync(b);
+  await b.write("bob.md", "mine");
+  await sync(b); await sync(a);
   await a.vault.removeMember("bob");
+  assert.equal((await a.vault.log("bob.md"))[0].who, "bob", "a removed member's changes keep their name");
   await a.write("secret.md", "after");
   await sync(a);
   await assert.rejects(b.vault.pullChanges(), /removed/);
@@ -222,7 +225,8 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
   c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport(), a.vault.vaultId!);
   await c.vault.pullChanges();
-  assert.deepEqual(await c.files(), ["old.md", "secret.md"]);
+  assert.deepEqual(await c.files(), ["bob.md", "old.md", "secret.md"]);
+  assert.equal((await c.vault.log("bob.md"))[0].who, "bob", "also for someone who joined after");
   await cleanup();
 });
 

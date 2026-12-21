@@ -896,8 +896,10 @@ export class Vault {
     });
   }
 
+  /** Names by member id: members now, and people who were members (their last name in the vault). */
   private memberNames(): Map<string, string> {
-    return new Map(this.members.map((m) => [m.id!, m.name || m.recipient.slice(0, 12)]));
+    const past = Object.entries(parse<Record<string, string>>(this.engine.pastNames())).filter(([, n]) => n);
+    return new Map([...past, ...this.members.map((m): [string, string] => [m.id!, m.name || m.recipient.slice(0, 12)])]);
   }
 
   // ------------------------------------------------------------------ members (admins only)

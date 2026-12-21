@@ -179,6 +179,18 @@ impl Engine {
         let e = if k.has(1) { 1 } else { k.epochs().next()? };
         Some(fingerprint(k.key(e).ok()?))
     }
+    /// JSON `{"<member id>": "<name>"}` of everyone in the membership history (the latest name), so
+    /// changes by people who are no longer members still show a name.
+    #[wasm_bindgen(js_name = pastNames)]
+    pub fn past_names(&self) -> String {
+        let mut out = serde_json::Map::new();
+        for (_, s) in &self.vault.replica.history {
+            for m in &s.members {
+                out.insert(m.id(), json!(m.name));
+            }
+        }
+        Value::Object(out).to_string()
+    }
     /// JSON `{"members": [{id, name, recipient, signer, admin, owner, role}], "admins": [...] | null, "owners": [...] | null}`.
     /// `role`: owner, admin, editor or viewer.
     pub fn members(&self) -> String {

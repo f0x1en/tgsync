@@ -447,6 +447,27 @@ export class Engine {
         }
     }
     /**
+     * JSON `{"<member id>": "<name>"}` of everyone in the membership history (the latest name), so
+     * changes by people who are no longer members still show a name.
+     * @returns {string}
+     */
+    pastNames() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_pastNames(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export3(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * `disk_json`: `{path: sha}` of the folder now. Returns JSON ops:
      * `[{"op": "write", "path", "sha", "mtime", "text"?, "blob"}, {"op": "delete" | "mkdir" | "rmdir", "path"}]`.
      * @param {string} disk_json
