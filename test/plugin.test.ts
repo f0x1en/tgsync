@@ -343,6 +343,22 @@ test("recovery: every put-back first says what changes and that it syncs to ever
   });
 });
 
+test("history shows at once while a sync runs (what this device knows), not after it", async () => {
+  await both(async (a) => {
+    writeFileSync(join(A, "w.md"), "x\n");
+    await a.sync(false);
+    let done: (() => void) | null = null;
+    const running = a.host.use(() => new Promise<void>((r) => { done = r; })); // a sync that does not end yet
+    await until(() => done);
+    const rows = await a.setup.history("", false);
+    assert.ok(rows.some((r: any) => r.path === "w.md"));
+    const c = await a.setup.change("w.md", rows.find((r: any) => r.path === "w.md").rev);
+    assert.equal(c.after, "x\n");
+    done!();
+    await running;
+  });
+});
+
 test("another program holding the folder: skipped quietly, no error", async () => {
   await both(async (_a, b) => {
     writeFileSync(join(B, ".tgsync", "lock"), String(process.pid)); // held by "someone" alive

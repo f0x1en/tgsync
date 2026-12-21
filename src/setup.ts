@@ -290,12 +290,12 @@ export class VaultSetup {
   /** Uploaded versions of a file, newest first (rev, when, who). `fresh`: ask Telegram for news first; else what
    *  this device knows, at once. */
   versions(path: string, fresh = true) {
-    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.versions(path); });
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.versions(path); }) : this.host.peek((v) => v.versions(path));
   }
 
   /** Files deleted from the vault (newest first) that can come back with restore(). `fresh`: as in versions(). */
   deleted(fresh = true) {
-    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.deleted(); });
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(); }) : this.host.peek((v) => v.deleted());
   }
 
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
@@ -316,7 +316,7 @@ export class VaultSetup {
   /** History entry `rev` of `path` (an upload or a delete): the version uploaded before it (`prev`, null: none) and,
    *  as text (null: not a text file, or not kept), that one (`before`, "" if none) and this upload (`after`). */
   change(path: string, rev: string): Promise<{ prev: string | null; before: string | null; after: string | null }> {
-    return this.host.use(async (v) => {
+    return this.host.peek(async (v) => { // read only: not after a running sync
       const n = (r: string) => r.split(".").map(Number), [m, i] = n(rev);
       const vs = await v.versions(path, Infinity);
       const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
@@ -327,7 +327,8 @@ export class VaultSetup {
 
   /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`: as in Vault.log. */
   history(prefix: string, fresh = true, skip: string[] = []) {
-    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.log(prefix.trim(), 200, skip); });
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip); })
+      : this.host.peek((v) => v.log(prefix.trim(), 200, skip));
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.

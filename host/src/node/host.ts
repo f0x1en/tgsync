@@ -19,6 +19,7 @@ export class VaultHost {
   private tr: Transport | null = null;
   private conf: Cfg | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private recent: Vault | null = null; // as the last finished job left it: no job touches it again
   private news: (() => void) | null = null;
   /** Passed on to every vault opened here (Vault.progress, Vault.gate). */
   progress: Vault["progress"] = () => {};
@@ -79,6 +80,12 @@ export class VaultHost {
     return this.exclusive(() => this.useNow(fn));
   }
 
+  /** Run a read-only `fn` at once, not after a running sync: on the vault as the last finished job left
+   *  it (no lock, nothing may be written). Before any job finished: as use(). */
+  peek<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+    return this.recent ? fn(this.recent) : this.use(fn);
+  }
+
   private async useNow<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
     const cfg = this.cfg();
     if (!cfg) throw new TransportError("this folder is not a tgsync vault");
@@ -91,7 +98,9 @@ export class VaultHost {
         if (!this.halted) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
         if (this.halted) throw new Stopped("Stopped.");
       };
-      return await fn(v);
+      const out = await fn(v);
+      this.recent = v;
+      return out;
     } catch (e) {
       if (e instanceof OfflineError || e instanceof TransportError) await this.close();
       throw e;
@@ -116,6 +125,7 @@ export class VaultHost {
     const tg = this.tg;
     this.tg = null;
     this.tr = null;
+    this.recent = null;
     await tg?.destroy().catch(() => {});
   }
 }
