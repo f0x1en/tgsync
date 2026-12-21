@@ -327,7 +327,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     const del: any = new HistoryModal(a.app, a);
     del.onOpen();
     const what = del.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1];
-    await what.change("changes"); // no deletes: rec2.md's delete is not listed, its edits are
+    await what.change("changes"); // only changes: rec2.md's delete is not listed, its edits are
     await until(() => items(del).some((k: any) => / changed rec2\.md$/.test(k.text)));
     assert.ok(!items(del).some((k: any) => / deleted /.test(k.text)));
     await what.change("deleted");

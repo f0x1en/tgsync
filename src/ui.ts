@@ -151,12 +151,12 @@ const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir:
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
 const STALE = new Error("stale");
 
-/** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, with
- *  or without deletes, or only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
+/** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, all or
+ *  only changes (no deletes, no new folders), or only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
  *  picked: undo all they changed. "…": the folder back to that point. Same words as on the web. */
 export class HistoryModal extends Modal {
   private prefix: string;
-  private what = "all"; // all, changes (no deletes) or deleted (only files deleted and not back)
+  private what = "all"; // all, changes (no deletes, no new folders) or deleted (only files deleted and not back)
   private by = ""; // one person's changes (member id); "": everyone's
   private people = new Map<string, string>(); // id -> name, of everyone seen in a list
   private who!: DropdownComponent;
@@ -186,7 +186,7 @@ export class HistoryModal extends Modal {
       })
       .addDropdown((d) => {
         d.selectEl.setAttr("aria-label", "What");
-        d.addOption("all", "All changes").addOption("changes", "Changes, no deletes").addOption("deleted", "Deleted files")
+        d.addOption("all", "All changes").addOption("changes", "Only changes").addOption("deleted", "Deleted files")
           .onChange((v) => { this.what = v; void this.draw(); });
       });
     this.undoEl = el.createDiv();
@@ -202,7 +202,7 @@ export class HistoryModal extends Modal {
       const rows: Row[] = only
         ? (await this.plugin.setup.deleted(fresh)).filter((d) => under(d.path))
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
-        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir"] : []);
+        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : []);
       if (gen !== this.gen) throw STALE;
       this.seen(rows);
       return rows.filter((r) => !by || r.by === by);
