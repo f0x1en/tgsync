@@ -9,7 +9,7 @@ import {
   CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
-  connect, createGroup, hasLogin, interactiveLogin, loadCreds, saveCreds, type LoginPrompts,
+  connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE, type Vault } from "../host/src/vault.ts";
@@ -87,6 +87,15 @@ export class VaultSetup {
     const creds = { api_id: api[0], api_hash: api[1], proxy };
     saveCreds(profile, creds);
     return interactiveLogin(profile, creds, ask);
+  }
+
+  /** Log this device out of Telegram, to log in again (maybe as another account). The vault stays set up and the
+   *  files stay; it syncs again after a log in. -> false if Telegram could not be told (offline). */
+  logout(): Promise<boolean> {
+    return this.host.exclusive(async () => {
+      await this.host.close(); // the open connection uses the session that ends
+      return this.sandbox || logOut(this.profile());
+    });
   }
 
   /** Run `fn` with a Telegram connection (null in the sandbox), under the folder's lock. */
@@ -276,14 +285,15 @@ export class VaultSetup {
   /** Give a member (by member id) a role; yourself included (a lower one). */
   setRole(id: string, role: Role): Promise<void> { return this.host.use((v) => v.setRole(id, role)); }
 
-  /** Uploaded versions of a file, newest first (rev, when, who). */
-  versions(path: string) {
-    return this.host.use(async (v) => { await v.fetchChanges(); return v.versions(path); });
+  /** Uploaded versions of a file, newest first (rev, when, who). `fresh`: ask Telegram for news first; else what
+   *  this device knows, at once. */
+  versions(path: string, fresh = true) {
+    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.versions(path); });
   }
 
-  /** Files deleted from the vault (newest first) that can come back with restore(). */
-  deleted() {
-    return this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(); });
+  /** Files deleted from the vault (newest first) that can come back with restore(). `fresh`: as in versions(). */
+  deleted(fresh = true) {
+    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.deleted(); });
   }
 
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
@@ -301,9 +311,9 @@ export class VaultSetup {
     });
   }
 
-  /** Who changed what in `prefix` ("" = everywhere), newest first. */
-  history(prefix: string) {
-    return this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200); });
+  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). */
+  history(prefix: string, fresh = true) {
+    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.log(prefix.trim(), 200); });
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.

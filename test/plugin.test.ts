@@ -316,6 +316,23 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await go;
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "Cancel: nothing undone");
     assert.equal(modals.length, 0);
+
+    // Deleted files: two panes, no button per row; the chosen file's last text and one Bring back on the right
+    unlinkSync(join(A, "rec2.md"));
+    await a.sync(false);
+    const del: any = new PutBackModal(a.app, a);
+    del.panel = del.contentEl;
+    del.show = (t: string) => { del.reshown = t; }; // no tab bar here
+    await del.deleted();
+    const [dl, dr] = del.contentEl.kids;
+    assert.ok(dl.kids.some((k: any) => k.text === "rec2.md" && k.classes.includes("tgsync-versions-item")));
+    assert.ok(!button(dl, "Bring back"), "no button in the list");
+    await until(() => dr.kids.some((k: any) => k.text === "bob\n"));
+    go = button(dr, "Bring back").click();
+    answer("Bring back");
+    await go;
+    assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "back as it was deleted");
+    await until(() => del.reshown === "deleted"); // the list again, once shared
   });
 });
 
