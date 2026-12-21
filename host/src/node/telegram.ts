@@ -44,7 +44,7 @@ export function saveCreds(profile: string, c: Creds): void {
 const sessionKey = (profile: string) => `${checkProfileName(profile)}/mtcute.session`;
 
 /** Has this profile an API key and a saved Telegram login? (The login may still have been revoked.) */
-export const hasLogin = (profile: string) => platform().store.get(sessionKey(profile)) !== null && loadCreds(profile) !== null;
+export const hasLogin = (profile: string) => !!platform().store.get(sessionKey(profile)) && loadCreds(profile) !== null; // "": logged out
 
 function makeClient(creds: Creds, profile: string): TelegramClient {
   const pace = Pace.of(profile), m = platform().mtcute(creds.proxy);
@@ -148,7 +148,7 @@ export async function connect(profile: string): Promise<TelegramClient> {
   const creds = loadCreds(profile);
   if (!creds) throw new NotLoggedIn("not logged in to Telegram yet; log in from tgsync's settings");
   const session = platform().store.get(sessionKey(profile));
-  if (session === null) throw new NotLoggedIn("not logged in to Telegram yet; log in from tgsync's settings");
+  if (!session) throw new NotLoggedIn("not logged in to Telegram yet; log in from tgsync's settings");
   const tg = makeClient(creds, profile);
   try {
     await tg.importSession(session.trim());
@@ -161,6 +161,18 @@ export async function connect(profile: string): Promise<TelegramClient> {
     throw wrapConnect(profile, creds, e);
   }
   return tg;
+}
+
+/** End this device's Telegram session and forget it here; the API key stays, so logging in again needs no key.
+ *  -> false if Telegram could not be told (offline): then it ends only here. */
+export async function logOut(profile: string): Promise<boolean> {
+  let told = false;
+  try {
+    const tg = await connect(profile);
+    try { await tg.logOut(); told = true; } finally { await tg.destroy().catch(() => {}); }
+  } catch { /* offline, or already logged out by Telegram */ }
+  platform().store.set(sessionKey(profile), "");
+  return told;
 }
 
 // ------------------------------------------------------------------ groups
