@@ -370,6 +370,10 @@ test("another program holding the folder: skipped quietly, no error", async () =
     await b.sync(false);
     assert.equal(b.state, "checking", "nothing synced yet: not shown as synced");
     assert.deepEqual(notices, []);
+    b.state = "offline"; b.lastError = "can't reach Telegram";
+    await b.sync(true); // Sync now shows "syncing" on the click; the busy folder brings the problem back
+    assert.equal(b.state, "offline", "a busy folder proves nothing: still offline, with Try again");
+    notices.length = 0;
     writeFileSync(join(B, ".tgsync", "lock"), "999999999"); // gone: taken over
     await b.sync(false);
     assert.ok(!existsSync(join(B, ".tgsync", "lock")), "lock released after the sync");

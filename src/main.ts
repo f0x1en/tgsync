@@ -311,10 +311,13 @@ export default class TgsyncPlugin extends Plugin {
     else this.progressNotice.setMessage(`tgsync: ${text}`);
   }
 
+  /** The state before Sync now showed "syncing" on the click (a busy folder shows it again). */
+  private clicked: State | null = null;
+
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
   sync(loud: boolean): Promise<void> {
     if (this.paused && loud) this.resume(); // "Sync now" by hand ends a pause
-    if (loud && !this.running && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") this.show("syncing"); // on the click, not after the first step
+    if (loud && !this.running && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") { this.clicked = this.state; this.show("syncing"); } // on the click, not after the first step
     if (this.running) { this.again = true; return this.running; }
     this.running = (async () => {
       do {
@@ -335,7 +338,8 @@ export default class TgsyncPlugin extends Plugin {
     if (this.host && !(await this.host.files.stat(DEVICE_IGNORE_FILE))) await this.writeChoices(); // before the first upload or download
     if ((!this.host?.cfg() || this.setup.isWaiting()) && !(await this.finishJoin(loud))) return;
     // a run that does not finish proves nothing new: "synced" (an edit may wait) and "syncing" (just let in) become "checking"
-    const before = this.state === "synced" || this.state === "syncing" ? "checking" : this.state;
+    const was = this.clicked ?? this.state, before = was === "synced" || was === "syncing" ? "checking" : was;
+    this.clicked = null;
     this.show(this.paused ? "paused" : "syncing");
     try {
       await this.saveEditors();

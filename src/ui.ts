@@ -224,7 +224,7 @@ export class HistoryModal extends Modal {
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
         : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by);
       if (gen !== this.gen) throw STALE;
-      for (const r of rows.slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
+      for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
       this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
       return rows;
     }, {
