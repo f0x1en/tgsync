@@ -725,8 +725,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
       ],
     }, {
       type: "group", heading: "Telegram", items: [
-        row("Telegram account", `${s.loggedIn() ? "Logged in" : "Logged out"} on this device.`, (r) => {
-          void s.known().then((k) => { if (k.me) r.setDesc(`${k.me}, ${s.loggedIn() ? "logged in" : "logged out"} on this device.`); }, () => {});
+        row("Telegram account", ((t) => t ? `${t.name}${t.username ? ` (@${t.username})` : ""} · ID ${t.id}, logged in on this device.`
+          : `${s.loggedIn() ? "Logged in" : "Logged out"} on this device.`)(s.telegramAccount()), (r) => {
           if (s.loggedIn()) r.addButton((b) => b.setButtonText("Log out…").onClick(() => busy(b, async () => {
             if (!await confirm(this.app, "Log out of Telegram?", "Syncing stops on this device until you log in again, with this account or another one. " +
               "The vault stays set up and your files stay here.", "Log out")) return;

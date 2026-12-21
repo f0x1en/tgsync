@@ -42,6 +42,16 @@ export function saveCreds(profile: string, c: Creds): void {
 
 // ------------------------------------------------------------------ client and login
 const sessionKey = (profile: string) => `${checkProfileName(profile)}/mtcute.session`;
+const meKey = (profile: string) => `${checkProfileName(profile)}/telegram-me.json`;
+
+/** The Telegram account this profile logged in with, as of its last connect (no network). */
+type TelegramMe = { id: number; name: string; username: string | null };
+export function telegramMe(profile: string): TelegramMe | null {
+  const t = platform().store.get(meKey(profile));
+  return t ? JSON.parse(t) as TelegramMe : null;
+}
+const keepMe = (profile: string, me: { id: number; displayName: string; username: string | null }) =>
+  platform().store.set(meKey(profile), JSON.stringify({ id: me.id, name: me.displayName, username: me.username }));
 
 /** Has this profile an API key and a saved Telegram login? (The login may still have been revoked.) */
 export const hasLogin = (profile: string) => !!platform().store.get(sessionKey(profile)) && loadCreds(profile) !== null; // "": logged out
@@ -124,6 +134,7 @@ export async function interactiveLogin(profile: string, creds: Creds, ask: Login
       },
     }), LOGIN_OFFLINE_MS, "Then log in again.").catch((e) => { throw wrapConnect(profile, creds, e); });
     platform().store.set(sessionKey(profile), await tg.exportSession());
+    keepMe(profile, me);
     return `${me.firstName ?? ""} (@${me.username ?? me.id})`;
   } finally {
     await tg.destroy();
@@ -152,7 +163,7 @@ export async function connect(profile: string): Promise<TelegramClient> {
   const tg = makeClient(creds, profile);
   try {
     await tg.importSession(session.trim());
-    await whileReachable(tg, (async () => { await tg.connect(); await tg.getMe(); })());
+    await whileReachable(tg, (async () => { await tg.connect(); keepMe(profile, await tg.getMe()); })());
   } catch (e) {
     await tg.destroy();
     if (tl.RpcError.is(e) && (e.code === 401 || /AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e.text))) {
@@ -172,6 +183,7 @@ export async function logOut(profile: string): Promise<boolean> {
     try { await tg.logOut(); told = true; } finally { await tg.destroy().catch(() => {}); }
   } catch { /* offline, or already logged out by Telegram */ }
   platform().store.set(sessionKey(profile), "");
+  platform().store.set(meKey(profile), "");
   return told;
 }
 

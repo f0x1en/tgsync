@@ -9,7 +9,7 @@ import {
   CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
-  connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, type LoginPrompts,
+  connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, telegramMe, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE, type Vault, VaultError } from "../host/src/vault.ts";
@@ -70,6 +70,8 @@ export class VaultSetup {
   }
 
   loggedIn(): boolean { return this.sandbox || hasLogin(this.profile()); }
+  /** The Telegram account logged in here, as of its last connect (null: not known yet, or logged out). */
+  telegramAccount() { return this.loggedIn() ? telegramMe(this.profile()) : null; }
 
   /** No Telegram API key yet (none built in, none saved): the person makes their own first. */
   needsApiKey(): boolean { return !SHARED_API && !loadCreds(this.profile()); }
