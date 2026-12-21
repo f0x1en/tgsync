@@ -33,9 +33,9 @@ export function ask(app: App, title: string, desc: string, secret = false): Prom
 }
 
 export const loginPrompts = (app: App): LoginPrompts => ({
-  phone: () => ask(app, "Log in to Telegram", "Your phone number, with the country code (for example +491701234567)."),
-  code: (where) => ask(app, "Log in to Telegram", `Type the login code. ${where}.`),
-  password: () => ask(app, "Log in to Telegram", "Your account has two-step verification. Type its password.", true),
+  phone: () => ask(app, "Log in to Telegram", "Phone number with country code, like +491701234567."),
+  code: (where) => ask(app, "Log in to Telegram", `Login code. ${where}.`),
+  password: () => ask(app, "Log in to Telegram", "Two-step verification password.", true),
   // a phone cannot scan its own screen: phones log in with the number
   ...(Platform.isMobile ? {} : { qr: () => {
     const m = new Modal(app);
@@ -43,7 +43,7 @@ export const loginPrompts = (app: App): LoginPrompts => ({
     const phone = new Promise<void>((ok, no) => { pick = ok; cancel = no; });
     m.titleEl.setText("Log in to Telegram");
     m.contentEl.createEl("p", { text: QR_HOW });
-    const box = m.contentEl.createDiv({ cls: "tgsync-qr", text: "Getting a code from Telegram…" });
+    const box = m.contentEl.createDiv({ cls: "tgsync-qr", text: "Loading…" });
     new Setting(m.contentEl).addButton((b) => b.setButtonText("Use phone number instead").onClick(() => { done = true; pick(); m.close(); }));
     m.onClose = () => { if (!done) cancel(new Error("Cancelled.")); };
     m.open();
@@ -58,7 +58,7 @@ export function showText(app: App, title: string, desc: string, text: string | P
   const m = new Modal(app);
   m.titleEl.setText(title);
   m.contentEl.createEl("p", { text: desc });
-  const box = m.contentEl.createEl("textarea", { cls: "tgsync-text tgsync-loading", attr: { readonly: "", rows: "4", spellcheck: "false", placeholder: "Making it…" } });
+  const box = m.contentEl.createEl("textarea", { cls: "tgsync-text tgsync-loading", attr: { readonly: "", rows: "4", spellcheck: "false", placeholder: "Loading…" } });
   box.setAttr("aria-label", title);
   box.addEventListener("focus", () => box.select());
   const code = qr ? m.contentEl.createDiv({ cls: "tgsync-qr" }) : null;
@@ -113,7 +113,7 @@ export function confirm(app: App, title: string, desc: string, yes: string): Pro
 }
 
 /** What every recovery confirmation says it does to others. */
-const EVERYONE = "This syncs to every member's devices. What is there now stays in the history, so this can be put back too.";
+const EVERYONE = "Syncs to everyone. Can be undone from history.";
 /** Up to 10 paths, then "and N more". */
 const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` and ${ps.length - 10} more` : "");
 
@@ -194,7 +194,7 @@ export class HistoryModal extends Modal {
     const el = this.contentEl;
     new Setting(el).setName("Show")
       .addText((t) => {
-        t.setPlaceholder("File or folder (empty: the whole vault)").setValue(this.prefix).onChange((v) => { this.prefix = v; });
+        t.setPlaceholder("File or folder").setValue(this.prefix).onChange((v) => { this.prefix = v; });
         t.inputEl.setAttr("aria-label", "File or folder");
         t.inputEl.addEventListener("change", () => void this.draw()); // Enter, or leaving the box
       })
@@ -262,11 +262,10 @@ export class HistoryModal extends Modal {
     const me = m.members.find((x) => x.you), x = m.members.find((x) => x.id === by), name = this.people.get(by) ?? x?.name ?? "them";
     if (x?.you) return;
     if (!(me?.role === "owner" || (me?.role === "admin" && (!x || x.role === "editor" || x.role === "viewer")))) {
-      this.undoEl.createEl("p", { text: "Only owners and admins can undo someone's changes; admins those of editors and viewers." });
+      this.undoEl.createEl("p", { text: "Only owners and admins can undo others' changes." });
       return;
     }
     new Setting(this.undoEl).setName(`Undo all of ${name}'s changes${prefix ? ` in ${prefix}` : ""}`)
-      .setDesc("Their edits are taken back and what others wrote stays. Notes they deleted come back; files they made go. Nothing leaves the history.")
       .addButton((b) => b.setButtonText("Undo all").onClick(() => busy(b, () => this.undo(by, name, prefix))));
   }
 
@@ -276,7 +275,7 @@ export class HistoryModal extends Modal {
     const failed = plan.failed.filter((f) => under(f.slice(0, f.indexOf(": "))));
     if (!paths.length) { new Notice(`tgsync: nothing of ${name}'s to undo${prefix ? ` in ${prefix}` : ""}.`); return; }
     const desc = [`${paths.length === 1 ? "1 file goes" : `${paths.length} files go`} back to before ${name} changed ${paths.length === 1 ? "it" : "them"}: ${few(paths)}.`,
-      kept.length && `Left as they are (others changed them after): ${few(kept)}.`,
+      kept.length && `Kept (others changed them later): ${few(kept)}.`,
       failed.length && `Cannot be undone: ${few(failed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, `Undo ${name}'s changes?`, desc, "Undo"))) return;
     const done = await this.plugin.setup.undoMember(by, 0, false, paths);
@@ -302,7 +301,7 @@ export class HistoryModal extends Modal {
     const when = new Date(r.ts * 1000).toLocaleString();
     const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
     if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
-      if (!(await confirm(this.app, "Restore this version?", `${r.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
+      if (!(await confirm(this.app, "Restore this version?", EVERYONE, "Restore"))) return;
       await this.plugin.setup.restore(r.path, r.rev);
       new Notice(`tgsync: ${r.path} is back as of ${when}.`);
       this.close();
@@ -316,7 +315,7 @@ export class HistoryModal extends Modal {
       })).showAtPosition({ x: box.left, y: box.bottom });
     }); });
     const out = view.createDiv({ cls: "tgsync-diff" }), say = (text: string) => out.createEl("p", { text });
-    if (r.op !== "put" && r.op !== "delete") { say(`… → Go back to here: ${prefix || "the whole vault"} becomes as it was right after this.`); return; }
+    if (r.op !== "put" && r.op !== "delete") return;
     say("Loading…").addClass("tgsync-loading");
     this.change(r).then((c) => {
       if (!live()) return;
@@ -324,7 +323,7 @@ export class HistoryModal extends Modal {
       const prev = c.prev;
       if (r.op === "delete" && prev) head.addButton((b) => {
         b.setButtonText("Bring back").setCta().onClick(() => busy(b, async () => {
-          if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
+          if (!(await confirm(this.app, `Bring back ${r.path}?`, EVERYONE, "Bring back"))) return;
           await this.plugin.setup.restore(r.path, prev);
           new Notice(`tgsync: ${r.path} is back.`);
           view.empty();
@@ -335,15 +334,13 @@ export class HistoryModal extends Modal {
         if (more) head.controlEl.insertBefore?.(b.buttonEl, more); // before "…", as when drawn together
       });
       if (r.op === "delete") {
-        if (!prev) say("It was never uploaded, so there is nothing to bring back.");
-        else if (c.before === null) say("It cannot be shown here (not a text file, or not on this device yet). Bring back still brings it back.");
+        if (!prev) say("Never uploaded: nothing to bring back.");
+        else if (c.before === null) say("No preview.");
         else out.createDiv({ cls: "tgsync-versions-text", text: c.before });
-      } else if (c.after === null) say("It cannot be shown here (not a text file, or not on this device yet). Restore still brings it back.");
-      else if (c.before === null) { say("The version before is not kept here. This version:"); out.createDiv({ cls: "tgsync-versions-text", text: c.after }); }
-      else {
-        const said = say(prev ? "What this change did:" : "The first version: all of it is new.");
-        if (!drawDiff(out, c.before, c.after)) said.setText("Same as the version before.");
-      }
+      } else if (c.after === null) say("No preview.");
+      else if (c.before === null) out.createDiv({ cls: "tgsync-versions-text", text: c.after });
+      else if (!prev) { say("First version."); out.createDiv({ cls: "tgsync-versions-text", text: c.after }); }
+      else if (!drawDiff(out, c.before, c.after)) say("No change.");
     }, (e) => {
       if (!live()) return;
       out.empty();
@@ -357,8 +354,8 @@ export class HistoryModal extends Modal {
     const plan = await working("checking what changes…", () => this.plugin.setup.restoreTo(prefix, rev, true));
     if (!plan.restored.length && !plan.removed.length) { new Notice(`tgsync: ${where} is already as it was then.`); return; }
     const desc = [`${where} goes back to ${when}.`,
-      plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
-      plan.removed.length && `Removed (made later) ${plan.removed.length}: ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
+      plan.restored.length && `Older version: ${few(plan.restored)}.`,
+      plan.removed.length && `Removed (made later): ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
     const done = await working(`${where} goes back…`, () => this.plugin.setup.restoreTo(prefix, rev, false)); // from a menu: no button to spin
     for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
@@ -394,9 +391,9 @@ export class LogModal extends Modal {
   onOpen(): void {
     this.titleEl.setText("Sync log");
     const rows = [...this.plugin.activity].reverse();
-    if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet since Obsidian started." }); return; }
+    if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet." }); return; }
     const bar = this.contentEl.createDiv({ cls: "tgsync-log-filters" });
-    const search = this.contentEl.createEl("input", { type: "search", placeholder: "Search the log", cls: "tgsync-log-search" });
+    const search = this.contentEl.createEl("input", { type: "search", placeholder: "Search", cls: "tgsync-log-search" });
     const list = this.contentEl.createDiv({ cls: "tgsync-log" });
     let filter = "All";
     const draw = () => {
@@ -439,7 +436,7 @@ export class AcceptModal extends Modal {
   onOpen(): void {
     const r = this.req, who = named(r.name, r.code);
     this.titleEl.setText(r.fromMe ? "Your device asks to join this vault" : `${who} asks to join this vault`);
-    this.contentEl.createEl("p", { text: `Check that ${r.fromMe ? "it" : "they"} see${r.fromMe ? "s" : ""} the code ${r.code}.` });
+    this.contentEl.createEl("p", { text: `Check ${r.fromMe ? "it shows" : "they see"} the code ${r.code}.` });
     let role = firstRole(r);
     label(new Setting(this.contentEl).setName("Role").addDropdown((d) => {
       for (const x of letInRoles(r.myRole)) d.addOption(x, ROLE_TEXT[x][0]);
@@ -511,12 +508,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (this.path === "restore") return [this.restoreSteps(), this.advanced()];
     return [{
       type: "group", heading: "Set up syncing", items: [
-        note("Syncs this vault through a private, encrypted Telegram group."),
         row("I have an invite", "",
           (r) => r.addButton((b) => b.setButtonText("Join a vault").setCta().onClick(() => this.go("join"))), ["join", "invite"]),
         row("Start a new vault", "",
           (r) => r.addButton((b) => b.setButtonText("Start a vault").onClick(() => this.go("start"))), ["start", "telegram"]),
-        row("I have a key backup", "For a lost device.",
+        row("I have a key backup", "",
           (r) => r.addButton((b) => b.setButtonText("Restore keys").onClick(() => this.go("restore"))), ["backup", "restore", "lost", "keys"]),
       ],
     }, this.advanced()];
@@ -563,7 +559,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const s = this.plugin.setup;
     return {
       type: "group", heading: "Waiting to be let in", items: [
-        row("Your code: …", "The owner sees this code when letting you in.", (r) => {
+        row("Your code: …", "The owner checks this code.", (r) => {
           void s.waiting().then((w) => { if (w) r.setName(`Your code: ${w.code}`); });
           r.addButton((b) => b.setButtonText("Cancel").onClick(() => {
             s.cancelJoin();
@@ -580,7 +576,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const s = this.plugin.setup;
     return {
       type: "group", heading: "You were removed from this vault", items: [
-        note("Your files stay here but no longer sync."),
         row("Ask to join again", "", (r) => r
           .addButton((b) => b.setButtonText("Ask to join again").setCta().onClick(() => busy(b, async () => {
             await s.rejoin();
@@ -601,8 +596,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, s = p.setup;
     return {
       type: "group", heading: "Join a vault", extraButtons: [this.back()], items: [
-        row("Paste the invite link", "", (r) => { r
-          .addText((t) => t.setPlaceholder("https://f0x1en.github.io/tgsync-web/#invite=…").setValue(this.invite).onChange((v) => { this.invite = v; }))
+        row("Invite link", "", (r) => { r
+          .addText((t) => t.setValue(this.invite).onChange((v) => { this.invite = v; }))
           .addButton((b) => b.setButtonText("Join").setCta().onClick(() => busy(b, async () => {
             const invite = this.invite; // the one confirmed, even if an invite link opens meanwhile
             s.checkInvite(invite); // a typo is told now, before logging in
@@ -624,19 +619,19 @@ export class TgsyncSettingTab extends PluginSettingTab {
     let text = "", password = "";
     return {
       type: "group", heading: "Restore keys from a backup", extraButtons: [this.back()], items: [
-        row("Paste the backup", "", (r) => r.addTextArea((t) => {
-          t.setPlaceholder("-----BEGIN AGE ENCRYPTED FILE-----").onChange((v) => { text = v; });
+        row("Key backup", "", (r) => r.addTextArea((t) => {
+          t.onChange((v) => { text = v; });
         }).settingEl.addClass("tgsync-wide")),
-        row("Its password", "", (r) => r
+        row("Password", "", (r) => r
           .addText((t) => { t.inputEl.type = "password"; t.onChange((v) => { password = v.trim(); }); })
           .addButton((b) => b.setButtonText("Restore").setCta().onClick(() => busy(b, async () => {
             const vaults = await s.restoreKeys(text, password);
             if (vaults.length) {
               this.invite = vaults[0].code;
-              new Notice(`tgsync: keys restored. Press Join to reconnect ${vaults[0].name}: you are in at once, with your old rights.`, 15_000);
+              new Notice(`tgsync: keys restored. Press Join to reconnect ${vaults[0].name}.`, 15_000);
               this.go("join");
             } else {
-              new Notice("tgsync: keys restored. Join your vault with its invite: you are in at once, with your old rights.", 15_000);
+              new Notice("tgsync: keys restored. Join your vault with its invite.", 15_000);
               this.go(null);
             }
           }))).settingEl.addClass("tgsync-wide"), ["backup", "restore"]),
@@ -676,8 +671,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
 
   private keyFields(): SettingDefinition[] {
     return [
-      { name: "Telegram API id", control: { type: "text", key: "apiId", placeholder: "1234567" } },
-      { name: "Telegram API hash", control: { type: "text", key: "apiHash", placeholder: "0123456789abcdef…" } },
+      { name: "Telegram API id", control: { type: "text", key: "apiId" } },
+      { name: "Telegram API hash", control: { type: "text", key: "apiHash" } },
     ];
   }
 
@@ -692,7 +687,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }
     return {
       type: "page", name: "Advanced",
-      desc: set ? "Proxy." : `Your own API key${Platform.isMobile ? "" : ", proxy"}.`,
       visible: items.length > 0,
       items: [{ type: "group", items }],
     };
@@ -715,23 +709,23 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, s = p.setup;
     return [{
       type: "group", items: [
-        row("Remote vault", "A Telegram group. Disconnect stops syncing on this device; your files stay here.", (r) => r
+        row("Remote vault", "", (r) => r
           .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
-            if (!await confirm(this.app, "Disconnect this vault?", "It stops syncing on this device. Your files stay here. Others are not affected.", "Disconnect")) return;
+            if (!await confirm(this.app, "Disconnect this vault?", "Your files stay here. Others are not affected.", "Disconnect")) return;
             await s.leave();
             new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
           }))), ["remote vault", "disconnect", "leave", "unlink", "stop syncing"]),
-        row(this.statusLine(), !s.loggedIn() ? "Logged out on this device: log in again to sync."
-          : p.readOnly ? "You are a viewer: your changes are not uploaded."
-          : !p.settings.folders.length ? "No folders sync yet: add them under Synced folders." : "", (r) => {
+        row(this.statusLine(), !s.loggedIn() ? "Logged out on this device."
+          : p.readOnly ? "Viewer: your changes are not uploaded."
+          : !p.settings.folders.length ? "Nothing syncs yet: add Synced folders." : "", (r) => {
           this.statusEl = r.nameEl;
           r.setName(this.statusLine());
           if (s.loggedIn()) {
             if (p.paused) r.addButton((b) => b.setButtonText("Resume").onClick(() => { p.resume(); this.update(); })); // as in the pane: no extra sync
             else r.addButton((b) => b.setButtonText("Pause").onClick(() => { p.pause(); this.update(); })).addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
             r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => {
-              showText(this.app, "Invite", "Send this link to one person or device, or scan the code.", s.inviteLink(), true);
+              showText(this.app, "Invite", "One link per person or device.", s.inviteLink(), true);
             }));
           } else {
             r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
@@ -750,7 +744,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           ["waiting", "join request", "let in", "asks to join"])),
     }, {
       type: "group", heading: "Selective sync", items: [
-        this.folderRow("Synced folders", "folders", "None yet: nothing leaves this device.", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
+        this.folderRow("Synced folders", "folders", "None yet.", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
         this.folderRow("Excluded folders", "skipFolders", "", ["exclude", "ignore", "folders", "folders not to sync"]),
         ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `kind:${k}` } })),
       ],
@@ -761,10 +755,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
       type: "group", heading: "History", items: [
-        row("Version history", "Every change, of a file, a folder or a person, and deleted files: restore, bring back, undo someone's changes, or go back in time.", (r) => r
+        row("Version history", "", (r) => r
           .addButton((b) => b.setButtonText("View").onClick(() => new HistoryModal(this.app, p).open())),
         ["put things back", "undo changes", "vault history", "versions", "restore", "deleted files", "trash"]),
-        row("Sync log", "What synced since Obsidian started.", (r) => r
+        row("Sync log", "", (r) => r
           .addButton((b) => b.setButtonText("View").onClick(() => new LogModal(this.app, p).open())), ["sync log", "activity"]),
       ],
     }, {
@@ -772,17 +766,16 @@ export class TgsyncSettingTab extends PluginSettingTab {
         row("Telegram account", ((t) => t ? `${t.name}${t.username ? ` (@${t.username})` : ""} · ID ${t.id}, logged in on this device.`
           : `${s.loggedIn() ? "Logged in" : "Logged out"} on this device.`)(s.telegramAccount()), (r) => {
           if (s.loggedIn()) r.addButton((b) => b.setButtonText("Log out…").onClick(() => busy(b, async () => {
-            if (!await confirm(this.app, "Log out of Telegram?", "Syncing stops on this device until you log in again, with this account or another one. " +
-              "The vault stays set up and your files stay here.", "Log out")) return;
+            if (!await confirm(this.app, "Log out of Telegram?", "Syncing stops here until you log in again. Your files stay.", "Log out")) return;
             new Notice(await s.logout() ? "tgsync: logged out of Telegram." : "tgsync: logged out here. Telegram could not be reached: end the session in Telegram → Settings → Devices.", 10_000);
             this.update();
           })));
         }, ["telegram", "account", "profile", "log out", "logout", "sign out", "switch account"]),
-        row("Back up this device's keys", "For when this device is lost. To restore: on the new device, open tgsync's settings before setting up a vault → I have a key backup.", (r) => r
+        row("Back up this device's keys", "Restore on another device: I have a key backup.", (r) => r
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
-            const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
+            const pw = await ask(this.app, "Key backup", "Password, at least 8 characters. It cannot be recovered.", true);
             if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
-            showText(this.app, "Key backup", "Keep this and the password somewhere safe, off this device.", s.keyBackup(pw));
+            showText(this.app, "Key backup", "Keep it and the password off this device.", s.keyBackup(pw));
           }))), ["backup", "keys", "lost device", "export"]),
       ],
     }, this.advanced()];
@@ -807,7 +800,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             const inF = paths.filter((x) => (f === "." || x.startsWith(f + "/")) && !ig(x));
             const n = (await Promise.all(inF.map((x) => a.exists(x)))).filter((here) => !here).length; // only what this device lacks
             if (!await confirm(this.app, `Sync ${f === "." ? "the whole vault" : f}?`, (n ? `${n === 1 ? "1 file" : `${n} files`} in the vault come${n === 1 ? "s" : ""} down. ` : "") +
-              (p.readOnly ? "You are a viewer: your files are not uploaded." : "Your files in it are uploaded, encrypted, for every member: Telegram keeps what was uploaded."), "Sync")) return;
+              (p.readOnly ? "" : "Your files in it are uploaded for every member and stay in Telegram."), "Sync")) return;
           }
           await set(next);
         })()).open();
@@ -888,7 +881,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         r.setDesc(ROLE_TEXT[m.role][0]);
       }
     };
-    const out: SettingDefinition[] = [row(`${members.length} ${members.length === 1 ? "member" : "members"}`, this.teamLoad ? "Checking for changes…" : "", () => {}, ["members"]), ...members.map((m) => row(m.name + (m.you ? " (you)" : ""),
+    const out: SettingDefinition[] = [row(`${members.length} ${members.length === 1 ? "member" : "members"}`, this.teamLoad ? "Checking…" : "", () => {}, ["members"]), ...members.map((m) => row(m.name + (m.you ? " (you)" : ""),
       ROLE_TEXT[m.role][0],
       (r) => {
         const can = rolesFor(me, m);
@@ -900,7 +893,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         }
         if (!m.you && (me === "owner" || (me === "admin" && plain(m.role)))) {
           act(r, "Remove…", `${m.name} was removed.`, () => p.setup.remove(m.id),
-            [`Remove ${m.name}?`, "They keep what they have but get nothing new. To undo their changes, pick them in Version history first.", "Remove"]);
+            [`Remove ${m.name}?`, "They keep what they have, but get nothing new.", "Remove"]);
         }
       }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]))];
     if (!admin) out.push(note("Only owners and admins can let people in."));

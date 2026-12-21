@@ -277,18 +277,18 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await until(() => items(v).length >= 2);
     const [left, right] = panes(v);
     assert.match(left.kids[0].text, /· 2 changes$/, "one group: today, 2 changes");
-    await until(() => right.kids[1]?.kids[0]?.text === "What this change did:"); // the newest, chosen at once
-    assert.deepEqual(right.kids[1].kids.slice(1).map((k: any) => k.classes[0]), ["tgsync-removed", "tgsync-added"]);
+    await until(() => right.kids[1]?.kids.some((k: any) => k.classes[0] === "tgsync-added")); // the newest, chosen at once
+    assert.deepEqual(right.kids[1].kids.map((k: any) => k.classes[0]), ["tgsync-removed", "tgsync-added"]);
     const more = right.kids[0].kids.find((k: any) => k.classes.includes("extra"));
     more.click(); // "…": Go back to here
     assert.deepEqual(menus.at(-1)!.items.map((i) => i.title), ["Go back to here"]);
     items(v).at(-1).clicked({}); // the oldest
-    await until(() => right.kids[1]?.kids[0]?.text === "The first version: all of it is new.");
+    await until(() => right.kids[1]?.kids[0]?.text === "First version.");
     const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
     let go = button(right, "Restore").click();
     const q = modals.at(-1)!;
     assert.equal(q.titleEl.text, "Restore this version?");
-    assert.match(q.contentEl.kids[0].text, /^rec\.md becomes the version .* syncs to every member's devices\. What is there now stays in the history/);
+    assert.match(q.contentEl.kids[0].text, /^Syncs to everyone\. Can be undone from history\.$/);
     answer(null);
     await go;
     assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "two\n", "Cancel: unchanged");
@@ -317,7 +317,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     go = (await until(() => button(h.contentEl.kids[1], "Undo all"))).click();
     await until(() => modals.length);
     assert.equal(modals.at(-1)!.titleEl.text, `Undo ${bobName}'s changes?`);
-    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before .* changed (it|them): .*rec2\.md.* syncs to every member's devices/);
+    assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before .* changed (it|them): .*rec2\.md.* Syncs to everyone/);
     answer(null);
     await go;
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "Cancel: nothing undone");
@@ -445,7 +445,7 @@ test("Sync activity pane: buttons stay put while files move (focus kept); Speed 
     b.showProgress("Uploading", 3, 40, long);
     const before = e.buttons.kids.slice();
     assert.deepEqual(buttons(pane), ["Pause", "Speed up", "Sync log"]);
-    assert.match(e.why.text, /^Speed up: .*wait longer\.$/, "its cost, shown before it is pressed (no tooltip needed)");
+    assert.match(e.why.text, /^If Telegram is still strict, .*wait longer\.$/, "its cost, shown before it is pressed (no tooltip needed)");
     assert.equal(e.why.hidden, false);
     const said = e.said.text;
     b.showProgress("Uploading", 4, 40, long);
@@ -522,12 +522,12 @@ test("settings: status and its action first, then grouped; every setting kept an
     b.host.use = use;
     assert.deepEqual(top().slice(0, 1).concat([top()[2]]), ["⚠ Sync problem: boom · last synced just now", ["Pause", "Try again", "Invite…"]], "a problem: Try again");
     b.readOnly = true;
-    assert.match(top()[1], /viewer/, "a viewer is told first");
+    assert.match(top()[1], /Viewer/, "a viewer is told first");
     b.readOnly = false;
     const loggedIn = b.setup.loggedIn;
     b.setup.loggedIn = () => false;
     try {
-      assert.deepEqual([top()[1], top()[2]], ["Logged out on this device: log in again to sync.", ["Log in"]], "logged out: Log in, no Invite");
+      assert.deepEqual([top()[1], top()[2]], ["Logged out on this device.", ["Log in"]], "logged out: Log in, no Invite");
       assert.equal(defs().find((g: any) => g.heading === "Members").visible, false, "members need a login");
       assert.match(all(defs()).find((d: any) => d.name === "Telegram account").desc, /Logged out/);
     } finally { b.setup.loggedIn = loggedIn; }
@@ -566,7 +566,7 @@ test("settings: a viewer is told at once, from the members list (before any sync
       const desc = () => b.tab.getSettingDefinitions()[0].items[1].desc;
       await b.tab.loadTeam();
       assert.ok(b.readOnly, "the members list says viewer");
-      assert.match(desc(), /viewer/);
+      assert.match(desc(), /Viewer/);
       await a.setup.setRole(bob.id, "editor");
       b.tab.reloadTeam();
       await b.tab.loadTeam();
@@ -708,7 +708,7 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       a.decided(asked[0]);
       await b.sync(false);
       assert.equal(b.state, "synced", "the first sync, once let in");
-      assert.match(b.tab.getSettingDefinitions()[0].items[1].desc, /No folders sync yet/);
+      assert.match(b.tab.getSettingDefinitions()[0].items[1].desc, /Nothing syncs yet/);
       await a.sync(false);
       assert.ok(!existsSync(join(A, "Notes", "mine.md")) && !existsSync(join(A, "top.md")), "no folder picked: nothing shared");
       assert.ok(!existsSync(join(E, "Shared", "s.md")), "nor downloaded");

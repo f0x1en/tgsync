@@ -9,7 +9,7 @@ export const KINDS = {
   audio: { name: "Audio", desc: "mp3, wav, m4a, ogg, flac…", rules: ["*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac", "*.3gp"] },
   video: { name: "Videos", desc: "mp4, mov, mkv, webm…", rules: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.ogv"] },
   pdf: { name: "PDFs", desc: "", rules: ["*.pdf"] },
-  other: { name: "Other types", desc: "zip, docx, exe… anything with an extension not a note, canvas, base or kind above", rules: [] },
+  other: { name: "Other types", desc: "zip, docx, exe…", rules: [] },
   noext: { name: "Files with no extension", desc: "Makefile, LICENSE, Dockerfile…", rules: [] },
 } as const;
 
