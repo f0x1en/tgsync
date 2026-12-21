@@ -326,7 +326,11 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await a.sync(false);
     const del: any = new HistoryModal(a.app, a);
     del.onOpen();
-    await del.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1].change("deleted");
+    const what = del.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1];
+    await what.change("changes"); // no deletes: rec2.md's delete is not listed, its edits are
+    await until(() => items(del).some((k: any) => / changed rec2\.md$/.test(k.text)));
+    assert.ok(!items(del).some((k: any) => / deleted /.test(k.text)));
+    await what.change("deleted");
     await until(() => items(del).some((k: any) => / deleted rec2\.md$/.test(k.text)));
     const [dl, dr] = panes(del);
     assert.ok(!button(dl, "Bring back"), "no button in the list");

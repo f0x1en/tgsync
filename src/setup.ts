@@ -325,9 +325,9 @@ export class VaultSetup {
     });
   }
 
-  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). */
-  history(prefix: string, fresh = true) {
-    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.log(prefix.trim(), 200); });
+  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`: as in Vault.log. */
+  history(prefix: string, fresh = true, skip: string[] = []) {
+    return this.host.use(async (v) => { if (fresh) await v.fetchChanges(); return v.log(prefix.trim(), 200, skip); });
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.

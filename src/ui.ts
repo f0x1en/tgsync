@@ -151,12 +151,12 @@ const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir:
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
 const STALE = new Error("stale");
 
-/** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, or
- *  only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
+/** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, with
+ *  or without deletes, or only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
  *  picked: undo all they changed. "…": the folder back to that point. Same words as on the web. */
 export class HistoryModal extends Modal {
   private prefix: string;
-  private only = false; // only deleted files
+  private what = "all"; // all, changes (no deletes) or deleted (only files deleted and not back)
   private by = ""; // one person's changes (member id); "": everyone's
   private people = new Map<string, string>(); // id -> name, of everyone seen in a list
   private who!: DropdownComponent;
@@ -186,8 +186,8 @@ export class HistoryModal extends Modal {
       })
       .addDropdown((d) => {
         d.selectEl.setAttr("aria-label", "What");
-        d.addOption("all", "All changes").addOption("deleted", "Deleted files")
-          .onChange((v) => { this.only = v === "deleted"; void this.draw(); });
+        d.addOption("all", "All changes").addOption("changes", "Changes, no deletes").addOption("deleted", "Deleted files")
+          .onChange((v) => { this.what = v; void this.draw(); });
       });
     this.undoEl = el.createDiv();
     this.list = el.createDiv({ cls: "tgsync-panes" });
@@ -196,13 +196,13 @@ export class HistoryModal extends Modal {
 
   /** The list again, as the filters say now; a list still loading for older filters is dropped. */
   private draw(): Promise<void> {
-    const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, only = this.only, under = inside(prefix);
+    const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, what = this.what, only = what === "deleted", under = inside(prefix);
     void this.undoBar(by, prefix);
     return panes(this.list, async (fresh) => {
       const rows: Row[] = only
         ? (await this.plugin.setup.deleted(fresh)).filter((d) => under(d.path))
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
-        : await this.plugin.setup.history(prefix, fresh);
+        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir"] : []);
       if (gen !== this.gen) throw STALE;
       this.seen(rows);
       return rows.filter((r) => !by || r.by === by);

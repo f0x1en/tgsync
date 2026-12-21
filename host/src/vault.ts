@@ -695,10 +695,10 @@ export class Vault {
     };
   }
 
-  /** Who changed what, newest first (local copy of the log; works offline). */
-  async log(path?: string, limit = 50) {
+  /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops. */
+  async log(path?: string, limit = 50, skip: string[] = []) {
     const names = this.memberNames();
-    let rows = this.state.d.log;
+    let rows = skip.length ? this.state.d.log.filter((r) => !skip.includes(r[4])) : this.state.d.log;
     if (path) {
       const dir = path.replace(/\/+$/, "") + "/";
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
