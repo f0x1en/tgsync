@@ -242,6 +242,7 @@ test("the status icon opens Obsidian Sync's menu: pause, version history, sync l
     assert.equal(titles()[0], "Resume");
     menus.at(-1)!.items[0].f();
     assert.ok(!a.paused, "Resume resumes");
+    await a.running; // Resume started a sync: done before the next test uses the folder
     a.app.workspace.getActiveFile = () => null;
   });
 });
