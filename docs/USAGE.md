@@ -93,7 +93,12 @@ reads each file whole while uploading it, so very big files need the memory.
 **Keys:** each device keeps its keys and Telegram login in that vault's Keychain (Obsidian's secret storage),
 never in the vault: each vault logs in once per device, and reinstalling Obsidian means joining again. Settings →
 tgsync → **Telegram** → **Make a backup…** makes a backup locked with a password; with it, a new device takes the old one's place
-(**I have a key backup**). On Linux without a keyring (Sway, i3, Hyprland) Obsidian shows *"Secrets are stored
+(**I have a key backup**), with the same role, no one has to let it in; it can log in with another Telegram
+account. The backup holds the keys, the Telegram API key and this vault's invite, not the Telegram login, the files
+(they download again) or this device's settings. Restore works only on a device with no vault set up yet, and needs
+the password: a lost password cannot be recovered. **A lost or stolen device keeps working with the same keys** after
+you restore them elsewhere: end its session in Telegram → Settings → Devices, and ask the vault's owner for a new
+invite (the old one lets anyone with the keys join again). This does not help if someone copied the keys off it. On Linux without a keyring (Sway, i3, Hyprland) Obsidian shows *"Secrets are stored
 without encryption"*; tgsync still works, and keeps its keys if you add a keyring later.
 
 <img src="synced.png" alt="The plugin once synced: status, history, what syncs on this device" width="560">
