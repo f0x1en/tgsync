@@ -156,7 +156,7 @@ const STALE = new Error("stale");
  *  picked: undo all they changed. "…": the folder back to that point. Same words as on the web. */
 export class HistoryModal extends Modal {
   private prefix: string;
-  private only: boolean; // only deleted files
+  private only = false; // only deleted files
   private by = ""; // one person's changes (member id); "": everyone's
   private people = new Map<string, string>(); // id -> name, of everyone seen in a list
   private who!: DropdownComponent;
@@ -164,10 +164,9 @@ export class HistoryModal extends Modal {
   private list!: HTMLElement;
   private gen = 0;
 
-  constructor(app: App, private plugin: TgsyncPlugin, o: { path?: string; deleted?: boolean } = {}) {
+  constructor(app: App, private plugin: TgsyncPlugin, path = "") {
     super(app);
-    this.prefix = o.path ?? "";
-    this.only = !!o.deleted;
+    this.prefix = path;
   }
 
   onOpen(): void {
@@ -187,7 +186,7 @@ export class HistoryModal extends Modal {
       })
       .addDropdown((d) => {
         d.selectEl.setAttr("aria-label", "What");
-        d.addOption("all", "All changes").addOption("deleted", "Deleted files").setValue(this.only ? "deleted" : "all")
+        d.addOption("all", "All changes").addOption("deleted", "Deleted files")
           .onChange((v) => { this.only = v === "deleted"; void this.draw(); });
       });
     this.undoEl = el.createDiv();
@@ -718,11 +717,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
       type: "group", heading: "History", items: [
-        row("Deleted files", "Bring back files deleted on any device.", (r) => r
-          .addButton((b) => b.setButtonText("View").onClick(() => new HistoryModal(this.app, p, { deleted: true }).open())), ["deleted files", "restore", "trash"]),
-        row("Version history", "Every change, of a file, a folder or a person: restore it, undo someone's changes, or go back in time.", (r) => r
+        row("Version history", "Every change, of a file, a folder or a person, and deleted files: restore, bring back, undo someone's changes, or go back in time.", (r) => r
           .addButton((b) => b.setButtonText("View").onClick(() => new HistoryModal(this.app, p).open())),
-        ["put things back", "undo changes", "vault history", "versions", "restore"]),
+        ["put things back", "undo changes", "vault history", "versions", "restore", "deleted files", "trash"]),
         row("Sync log", "What synced since Obsidian started.", (r) => r
           .addButton((b) => b.setButtonText("View").onClick(() => new LogModal(this.app, p).open())), ["sync log", "activity"]),
       ],

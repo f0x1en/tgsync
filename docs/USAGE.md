@@ -67,19 +67,19 @@ changes notes; **Viewer** only reads (their changes stay on their device; everyo
 The code next to a name tells two Sams apart: ask your friend which code they see.
 
 Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then). Click it for Obsidian
-Sync's menu: **Pause** (or **Resume**), **Version history** (of the open file), **Sync log** (filters: All, Errors,
-Skipped, Conflicts; and a search box), **Deleted files**, **Sync activity** and **Sync settings**.
+Sync's menu: **Pause** (or **Resume**), **Version history** (of the open file; with none open, of the whole vault), **Sync log** (filters: All, Errors,
+Skipped, Conflicts; and a search box), **Sync activity** and **Sync settings**.
 Settings → tgsync starts with **Remote vault** (the Telegram group, with **Disconnect…**: files stay; then join or
 start another vault there), then the status, when it last synced, **Pause**, and the button that helps now (Sync now,
 Resume, Try again or Log in) beside **Invite…**. Below, in Obsidian Sync's order: **Selective sync** (**Synced folders** and
 **Excluded folders**, each picked from the vault's folders, then the file-kind switches), **Vault configuration sync**,
-members, **History** (**Deleted files**, **Version history**, the **Sync log**), **Telegram** (account, key backup)
+members, **History** (**Version history**, the **Sync log**), **Telegram** (account, key backup)
 and **Advanced** (the proxy). **Version history** is one window: at the top a file or folder (empty: the whole vault),
 whose changes (everyone, or one person) and what (all changes, or deleted files); on the left every change by day; on
 the right what the chosen change did (the difference from the version before) with **Restore** (**Bring back** for a
 deleted file), and **…** → **Go back to here** (that file or folder as it was right after this change). One person
 picked: **Undo all** takes back their changes (owners: anyone's; admins: editors' and viewers'). Right-click a file →
-**Open version history (tgsync)** opens it for that file; **Deleted files** opens it on deleted files. Every way of putting things back first says which files change and asks;
+**Open version history (tgsync)** opens it for that file. Every way of putting things back first says which files change and asks;
 **Cancel** changes nothing. What it replaces stays in the history, and the change syncs to every member. Removing a member changes the key: they can't read anything new.
 
 tgsync always syncs: your changes a few seconds after you stop typing, others' changes every 30 seconds

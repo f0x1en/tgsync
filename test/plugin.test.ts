@@ -233,12 +233,10 @@ async function until<T>(f: () => T): Promise<T> {
   throw new Error("timed out");
 }
 
-test("the status icon opens Obsidian Sync's menu: pause, version history, sync log, deleted files, activity, settings", async () => {
+test("the status icon opens Obsidian Sync's menu: pause, version history, sync log, activity, settings", async () => {
   await both(async (a) => {
     const titles = () => { a.bars[0].clicked({}); return menus.at(-1)!.items.map((i) => i.title); };
-    assert.deepEqual(titles(), ["Pause", "Sync log", "Deleted files", "Sync activity", "Sync settings"], "no open file: no version history");
-    a.app.workspace.getActiveFile = () => ({ path: "x.md" });
-    assert.deepEqual(titles(), ["Pause", "Version history", "Sync log", "Deleted files", "Sync activity", "Sync settings"]);
+    assert.deepEqual(titles(), ["Pause", "Version history", "Sync log", "Sync activity", "Sync settings"]);
     menus.at(-1)!.items[0].f();
     assert.ok(a.paused, "Pause pauses");
     assert.equal(titles()[0], "Resume");
@@ -270,7 +268,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await a.sync(false);
     writeFileSync(join(A, "rec.md"), "two\n");
     await a.sync(false);
-    const v = new HistoryModal(a.app, a, { path: "rec.md" });
+    const v = new HistoryModal(a.app, a, "rec.md");
     v.onOpen();
     assert.equal(v.titleEl.text, "Version history");
     const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
@@ -323,11 +321,12 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "Cancel: nothing undone");
     assert.equal(modals.length, 0);
 
-    // Deleted files: the same window, deleted only; the chosen file's last text and one Bring back on the right
+    // Deleted files: the same window, its menu on Deleted files; the chosen file's last text and one Bring back on the right
     unlinkSync(join(A, "rec2.md"));
     await a.sync(false);
-    const del: any = new HistoryModal(a.app, a, { deleted: true });
+    const del: any = new HistoryModal(a.app, a);
     del.onOpen();
+    await del.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1].change("deleted");
     await until(() => items(del).some((k: any) => / deleted rec2\.md$/.test(k.text)));
     const [dl, dr] = panes(del);
     assert.ok(!button(dl, "Bring back"), "no button in the list");
@@ -473,7 +472,7 @@ test("settings: status and its action first, then grouped; every setting kept an
     assert.equal(defs()[0].items[0].name, "Remote vault", "first, as in Obsidian Sync: the remote vault, with Disconnect");
     const all = (items: any[]): any[] => items.flatMap((d: any) => [d, ...all(d.items ?? [])]);
     const names = all(defs()).map((d: any) => d.name).filter(Boolean);
-    for (const n of ["Synced folders", "Excluded folders", "Deleted files", "Version history", "Sync log", "Telegram account",
+    for (const n of ["Synced folders", "Excluded folders", "Version history", "Sync log", "Telegram account",
       "Back up this device's keys", "Proxy", "Remote vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
     assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
