@@ -110,6 +110,10 @@ class LocalState {
   }
 }
 
+/** Join requests read so far, per vault and device, for this program's life: each look reads only newer messages,
+ *  not the whole group again. */
+const requestsRead = new Map<string, { to: number; found: Map<string, JoinRequest> }>();
+
 export class Vault {
   members: Member[] = [];
   /** Join requests seen by pull() so far (new ones: someone may be waiting to be let in). */
@@ -926,23 +930,26 @@ export class Vault {
   private async pendingRequestsNow(): Promise<JoinRequest[]> {
     await this.pull();
     const have = new Set(this.members.map((m) => m.recipient));
-    const found = new Map<string, JoinRequest>();
-    for await (const m of this.transport.iterAfter(0)) {
-      if (m.kind !== KIND.join) continue;
-      let r: Joining | null = null;
-      try { r = parse<Joining>(w.decodeJoinRequest(await this.transport.fetch(m.id))); } catch (e) {
-        if (e instanceof OfflineError) throw e; // not "no requests"
-        continue;
+    const open = (r: JoinRequest) => !have.has(r.recipient) && r.msgId > this.engine.lastListed(r.recipient);
+    const key = `${this.vaultId}/${this.me.recipient}`, seen = requestsRead.get(key) ?? { to: 0, found: new Map<string, JoinRequest>() };
+    requestsRead.set(key, seen);
+    for await (const m of this.transport.iterAfter(seen.to)) {
+      if (m.kind === KIND.join) {
+        let r: Joining | null = null;
+        try { r = parse<Joining>(w.decodeJoinRequest(await this.transport.fetch(m.id))); } catch (e) {
+          if (e instanceof OfflineError) throw e; // not "no requests"; read again from here next time
+        }
+        if (r && r.vault_id === this.vaultId) {
+          // Requests are not authenticated: anyone could post one with someone else's key and their own
+          // signing key. Two requests for one key with different signing keys: accept neither.
+          const prev = seen.found.get(r.recipient), live = prev && open(prev) ? prev : null;
+          const conflict = !!live && (live.conflict || (live.signer ?? null) !== (r.signer ?? null));
+          seen.found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine });
+        }
       }
-      if (r && r.vault_id === this.vaultId && !have.has(r.recipient) && m.id > this.engine.lastListed(r.recipient)) {
-        // Requests are not authenticated: anyone could post one with someone else's key and their own
-        // signing key. Two requests for one key with different signing keys: accept neither.
-        const prev = found.get(r.recipient);
-        const conflict = !!prev && (prev.conflict || (prev.signer ?? null) !== (r.signer ?? null));
-        found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine });
-      }
+      seen.to = m.id;
     }
-    return [...found.values()].sort((a, b) => a.msgId - b.msgId);
+    return [...seen.found.values()].filter(open).sort((a, b) => a.msgId - b.msgId);
   }
 
   /** Let in someone who asked to join, with a role (typing their code is the confirmation). */

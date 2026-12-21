@@ -392,6 +392,19 @@ test("a join request posted again with someone else's signing key is refused", a
   await cleanup();
 });
 
+test("join requests: a second look reads only newer messages, and still checks new ones against the old", async () => {
+  const { a, ch, cleanup } = await pair();
+  const carol = await newIdentity(), mallory = await newIdentity();
+  await Vault.postJoinRequest(ch.transport(), carol, a.vault.vaultId!, "carol");
+  assert.deepEqual((await a.vault.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", false]]);
+  const tr: any = a.vault.transport, from: number[] = [], it = tr.iterAfter.bind(tr);
+  tr.iterAfter = (id: number) => { from.push(id); return it(id); };
+  await Vault.postJoinRequest(ch.transport(), { ...carol, signing: mallory.signing }, a.vault.vaultId!, "carol");
+  assert.deepEqual((await a.vault.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", true]]);
+  assert.ok(from.length && from.every((id) => id > 0), "never from the group's start again");
+  await cleanup();
+});
+
 test("a join request from my own Telegram account is marked; people are let in with a role", async () => {
   const { a, ch, cleanup } = await pair();
   const phone = await newIdentity(), carol = await newIdentity();

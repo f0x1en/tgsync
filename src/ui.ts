@@ -485,9 +485,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
   // Obsidian draws the definitions of the last update(), also when the tab opens again: update() whenever they change.
   hide(): void {
     super.hide();
-    this.team = null; // loaded afresh next time
+    this.teamAsked = false; // the members stay, shown at once next time, and are loaded afresh
     this.update();
   }
+  private teamAsked = false;
 
   /** What decides which rows show; drawn: as of the last update(). */
   private shape(): string {
@@ -846,20 +847,17 @@ export class TgsyncSettingTab extends PluginSettingTab {
 
   /** After a change to the members: load them again. */
   private reloadTeam(): void {
-    this.team = null;
     void this.loadTeam();
     this.update();
   }
 
   private members(): SettingDefinition[] {
     const p = this.plugin, t = this.team;
-    // loaded by hand: it reads the group from Telegram, which is slow
-    const load = (name: string, desc = "") => [row(name, desc, (r) => r.addButton((b) => {
-      b.setButtonText(this.teamLoad ? "Loading…" : "Load members").setDisabled(!!this.teamLoad)
-        .onClick(() => this.reloadTeam());
+    if (!this.teamAsked) { this.teamAsked = true; void this.loadTeam(); } // once per opening; the last ones show meanwhile
+    if (t === null) return [row("Members", "Loading…", () => {}, ["members"])];
+    if (typeof t === "string") return [row("Could not load members", t, (r) => r.addButton((b) => {
+      b.setButtonText(this.teamLoad ? "Loading…" : "Try again").setDisabled(!!this.teamLoad).onClick(() => this.reloadTeam());
     }), ["members", "load members"])];
-    if (t === null) return load("Members");
-    if (typeof t === "string") return load("Could not load members", t);
     const { admin, members } = t;
     const me: Role = members.find((m) => m.you)?.role ?? "editor";
     const act = (r: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
@@ -885,7 +883,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         d.setValue(m.role).setDisabled(false);
       }
     };
-    const out: SettingDefinition[] = [...load(`${members.length} ${members.length === 1 ? "member" : "members"}`), ...members.map((m) => row(m.name + (m.you ? " (you)" : ""),
+    const out: SettingDefinition[] = [row(`${members.length} ${members.length === 1 ? "member" : "members"}`, this.teamLoad ? "Checking for changes…" : "", () => {}, ["members"]), ...members.map((m) => row(m.name + (m.you ? " (you)" : ""),
       ROLE_TEXT[m.role][0],
       (r) => {
         const can = rolesFor(me, m);
