@@ -776,7 +776,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             this.update();
           })));
         }, ["telegram", "account", "profile", "log out", "logout", "sign out", "switch account"]),
-        row("Back up this device's keys", "For when this device is lost.", (r) => r
+        row("Back up this device's keys", "For when this device is lost. To restore: on the new device, open tgsync's settings before setting up a vault → I have a key backup.", (r) => r
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
             const pw = await ask(this.app, "Key backup", "Choose a password of at least 8 characters. Without it the backup cannot be opened.", true);
             if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
