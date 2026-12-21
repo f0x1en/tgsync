@@ -29,9 +29,9 @@ and a notice names the fix. The work goes from the bottom up: first the reason t
 4. Use it on each screen:
    - Role dropdown: new role shows at once; on failure the old role comes back (half of this exists).
    - Remove…: after the confirm, the row fades out at once; on failure it comes back.
-   - Let in: the window closes at once, the request leaves the list, the notice says "Letting X in…" and then "X is in".
-   - Restore / Bring back / Go back / Undo all: after the confirm, the window closes or the row updates at once; a notice
-     shows progress ("Restoring notes/a.md…") and then the result. The confirm stays: these change files for every member.
+   - Let in, Restore, Bring back, Undo all: the window stays open with the button's spinner until Telegram answers
+     (user decision 2026-12-21: a failure must leave you where you were, and quitting early must not drop the action).
+     Go back (from a menu, no button) shows a notice while it checks and while it runs.
    - Invite…: the window opens at once with the QR area busy, and the link fills in when ready (at once with step 2).
    - Sync now: "Syncing…" and the spinner show on the click, before the run starts.
    - Version history: the right pane draws the header and buttons at once; the diff fills in. The first rows' changes are

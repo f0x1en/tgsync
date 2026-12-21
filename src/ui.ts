@@ -75,7 +75,7 @@ export function showText(app: App, title: string, desc: string, text: string | P
   });
 }
 
-/** A notice that says what runs now, until it ends (the window that asked is closed already). */
+/** A notice that says what runs now, until it ends (for an action with no button to show it). */
 async function working<T>(text: string, fn: () => Promise<T>): Promise<T> {
   const n = new Notice(`tgsync: ${text}`, 0);
   try { return await fn(); } finally { n.hide(); }
@@ -279,11 +279,11 @@ export class HistoryModal extends Modal {
       kept.length && `Left as they are (others changed them after): ${few(kept)}.`,
       failed.length && `Cannot be undone: ${few(failed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, `Undo ${name}'s changes?`, desc, "Undo"))) return;
-    this.close();
-    const done = await working(`undoing ${name}'s changes…`, () => this.plugin.setup.undoMember(by, 0, false, paths));
+    const done = await this.plugin.setup.undoMember(by, 0, false, paths);
     for (const f of done.failed) new Notice(`tgsync: not undone: ${f}`, 15_000);
     const n = done.restored.length + done.removed.length;
     new Notice(`tgsync: ${name}'s changes are undone in ${n === 1 ? "1 file" : `${n} files`}.`);
+    this.close();
     void this.plugin.sync(false);
   }
 
@@ -303,9 +303,9 @@ export class HistoryModal extends Modal {
     const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
     if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
       if (!(await confirm(this.app, "Restore this version?", `${r.path} becomes the version ${r.who} uploaded ${when}. ` + EVERYONE, "Restore"))) return;
-      this.close();
-      await working(`restoring ${r.path}…`, () => this.plugin.setup.restore(r.path, r.rev));
+      await this.plugin.setup.restore(r.path, r.rev);
       new Notice(`tgsync: ${r.path} is back as of ${when}.`);
+      this.close();
       void this.plugin.sync(false);
     })));
     let more = null as HTMLElement | null;
@@ -325,9 +325,7 @@ export class HistoryModal extends Modal {
       if (r.op === "delete" && prev) head.addButton((b) => {
         b.setButtonText("Bring back").setCta().onClick(() => busy(b, async () => {
           if (!(await confirm(this.app, "Bring back?", `${r.path} comes back as it was when ${r.who} deleted it, ${when}. ${EVERYONE}`, "Bring back"))) return;
-          view.empty();
-          view.createEl("p", { text: `${r.path} is coming back…`, cls: "tgsync-loading" });
-          try { await this.plugin.setup.restore(r.path, prev); } catch (e) { if (live()) void this.draw(); throw e; } // the list as it is, with its button again
+          await this.plugin.setup.restore(r.path, prev);
           new Notice(`tgsync: ${r.path} is back.`);
           view.empty();
           view.createEl("p", { text: `${r.path} is back.` });
@@ -362,10 +360,10 @@ export class HistoryModal extends Modal {
       plan.restored.length && `Older version for ${plan.restored.length}: ${few(plan.restored)}.`,
       plan.removed.length && `Removed (made later) ${plan.removed.length}: ${few(plan.removed)}.`, EVERYONE].filter(Boolean).join(" ");
     if (!(await confirm(this.app, "Go back?", desc, "Go back"))) return;
-    this.close();
-    const done = await working(`${where} goes back…`, () => this.plugin.setup.restoreTo(prefix, rev, false));
+    const done = await working(`${where} goes back…`, () => this.plugin.setup.restoreTo(prefix, rev, false)); // from a menu: no button to spin
     for (const f of done.failed) new Notice(`tgsync: not restored: ${f}`, 15_000);
     new Notice(`tgsync: ${where} is back as of ${when}.`);
+    this.close();
     void this.plugin.sync(false);
   }
 }
@@ -449,10 +447,10 @@ export class AcceptModal extends Modal {
     }));
     new Setting(this.contentEl)
       .addButton((b) => b.setButtonText("Let in").setCta().onClick(() => busy(b, async () => {
-        this.close(); // if it fails, the request still waits in the status bar
-        await working(`letting ${who} in…`, () => this.plugin.setup.accept(r, role));
+        await this.plugin.setup.accept(r, role);
         this.plugin.decided(r);
         new Notice(`tgsync: ${who} is in, as ${ROLE_TEXT[role][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
+        this.close();
       })))
       .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }))
       .addButton((b) => b.setButtonText("Not now").onClick(() => this.close()));
