@@ -230,6 +230,25 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   await cleanup();
 });
 
+test("history filters (person, folder) apply before the limit, so older rows still show", async () => {
+  const { a, b, cleanup } = await pair();
+  await b.write("d/old.md", "bob");
+  await sync(b);
+  await unlink(join(b.root, "d/old.md"));
+  await sync(b); await sync(a);
+  await a.write("new.md", "alice");
+  await a.write("d/gone.md", "x");
+  await sync(a);
+  await unlink(join(a.root, "d/gone.md"));
+  await sync(a);
+  const bob = a.vault.members.find((m) => m.name === "bob")!.id!;
+  assert.deepEqual((await a.vault.log("", 1, [], bob)).map((r) => r.path), ["d/old.md"], "bob's, though alice's are newer");
+  assert.deepEqual((await a.vault.deleted(1, "d")).map((r) => r.path), ["d/gone.md"], "the newest delete in d");
+  assert.deepEqual((await a.vault.deleted(1, "d", bob)).map((r) => r.path), ["d/old.md"], "bob's, though alice's is newer");
+  assert.deepEqual(await a.vault.deleted(1, "nope"), []);
+  await cleanup();
+});
+
 test("state survives reopening the vault", async () => {
   const { a, ch, cleanup } = await pair();
   await a.write("n.md", "x");

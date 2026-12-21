@@ -87,13 +87,16 @@ export class VaultHost {
   }
 
   /** The vault read from its files, while the first sync still connects (Obsidian just started). No lock:
-   *  files are replaced whole, never written in place. Telegram only if already connected. */
+   *  files are replaced whole, never written in place (shortcut: a sync between writing its two state files
+   *  can be read half-done; shown until the next job ends, never written back). Telegram only if already connected. */
   private async fromDisk(): Promise<Vault> {
     const cfg = this.cfg();
     if (!cfg) throw new TransportError("this folder is not a tgsync vault");
     const later = () => Promise.reject(new OfflineError("not connected to Telegram yet; try again in a moment"));
-    const tr: Transport = this.tr ?? { send: later, fetch: later, close: async () => {}, iterAfter: () => { throw new OfflineError("not connected to Telegram yet"); } };
-    return this.recent = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
+    const now = this.tr, tr: Transport = now ?? { send: later, fetch: later, close: async () => {}, iterAfter: () => { throw new OfflineError("not connected to Telegram yet"); } };
+    const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
+    if (!this.recent && this.tr === now) this.recent = v; // not over a job finished meanwhile, nor after close()
+    return this.recent ?? v;
   }
 
   private async useNow<T>(fn: (v: Vault) => Promise<T>): Promise<T> {

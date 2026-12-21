@@ -695,10 +695,11 @@ export class Vault {
     };
   }
 
-  /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops. */
-  async log(path?: string, limit = 50, skip: string[] = []) {
+  /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops;
+   *  `by`: only this member's (id). Both before `limit`. */
+  async log(path?: string, limit = 50, skip: string[] = [], by = "") {
     const names = this.memberNames();
-    let rows = skip.length ? this.state.d.log.filter((r) => !skip.includes(r[4])) : this.state.d.log;
+    let rows = skip.length || by ? this.state.d.log.filter((r) => !skip.includes(r[4]) && (!by || r[3] === by)) : this.state.d.log;
     if (path) {
       const dir = path.replace(/\/+$/, "") + "/";
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
@@ -709,8 +710,9 @@ export class Vault {
 
   /** Files deleted and not back since, newest first, each with its last uploaded version
    *  (`rev`, for restoreVersion()) and the log entry of the delete (`del`, see log()). A renamed file shows here
-   *  under its old name. */
-  async deleted(limit = 200) {
+   *  under its old name. `prefix` (a folder or file) and `by` (a member id): only those, before `limit`. */
+  async deleted(limit = 200, prefix = "", by = "") {
+    const dir = prefix.replace(/\/+$/, ""), under = (p: string) => !dir || p === dir || p.startsWith(dir + "/");
     const names = this.memberNames();
     const tree = parse<Tree>(this.engine.tree());
     const del = new Map<string, LogRow>(), put = new Map<string, LogRow>();
@@ -718,7 +720,7 @@ export class Vault {
       if (r[4] === "delete") del.set(r[5], r);
       else if (r[4] === "put") put.set(r[5], r);
     }
-    return [...del].filter(([p]) => !tree[p] && put.has(p))
+    return [...del].filter(([p, r]) => !tree[p] && put.has(p) && under(p) && (!by || r[3] === by))
       .sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
       .map(([p, [msg, i, ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), by: a, rev: `${v[0]}.${v[1]}`, del: `${msg}.${i}` }; });
   }

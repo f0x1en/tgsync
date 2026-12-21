@@ -163,6 +163,7 @@ export class HistoryModal extends Modal {
   private undoEl!: HTMLElement;
   private list!: HTMLElement;
   private gen = 0;
+  private undoAsked = 0;
 
   constructor(app: App, private plugin: TgsyncPlugin, path = "") {
     super(app);
@@ -196,16 +197,16 @@ export class HistoryModal extends Modal {
 
   /** The list again, as the filters say now; a list still loading for older filters is dropped. */
   private draw(): Promise<void> {
-    const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, what = this.what, only = what === "deleted", under = inside(prefix);
+    const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, what = this.what, only = what === "deleted";
     void this.undoBar(by, prefix);
     return panes(this.list, async (fresh) => {
-      const rows: Row[] = only
-        ? (await this.plugin.setup.deleted(fresh)).filter((d) => under(d.path))
+      const rows: Row[] = only // the filters apply before the newest 200 are taken
+        ? (await this.plugin.setup.deleted(fresh, prefix, by))
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
-        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : []);
+        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by);
       if (gen !== this.gen) throw STALE;
-      this.seen(rows);
-      return rows.filter((r) => !by || r.by === by);
+      this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
+      return rows;
     }, {
       key: (r) => r.rev, group: (r) => day(r.ts), unit: only ? "file" : "change",
       label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
@@ -232,10 +233,12 @@ export class HistoryModal extends Modal {
 
   /** One person picked, and you may undo their changes (owners: anyone; admins: editors and viewers): Undo all. */
   private async undoBar(by: string, prefix: string): Promise<void> {
+    const ask = ++this.undoAsked;
     this.undoEl.empty();
     if (!by) return;
     const m = await this.plugin.setup.members().catch(() => null);
-    if (by !== this.by || prefix !== this.prefix.trim() || !m) return;
+    if (ask !== this.undoAsked || !m) return; // filters changed meanwhile: a later call draws it
+    this.undoEl.empty();
     const me = m.members.find((x) => x.you), x = m.members.find((x) => x.id === by), name = this.people.get(by) ?? x?.name ?? "them";
     if (x?.you) return;
     if (!(me?.role === "owner" || (me?.role === "admin" && (!x || x.role === "editor" || x.role === "viewer")))) {
@@ -297,9 +300,9 @@ export class HistoryModal extends Modal {
       if (!c) say(`… → Go back to here: ${prefix || "the whole vault"} becomes as it was right after this.`);
       else if (r.op === "delete") {
         if (!prev) say("It was never uploaded, so there is nothing to bring back.");
-        else if (c.before === null) say("Not a text file: it cannot be shown here. Bring back still brings it back.");
+        else if (c.before === null) say("It cannot be shown here (not a text file, or not on this device yet). Bring back still brings it back.");
         else out.createDiv({ cls: "tgsync-versions-text", text: c.before });
-      } else if (c.after === null) say("Not a text file: it cannot be shown here. Restore still brings it back.");
+      } else if (c.after === null) say("It cannot be shown here (not a text file, or not on this device yet). Restore still brings it back.");
       else if (c.before === null) { say("The version before is not kept here. This version:"); out.createDiv({ cls: "tgsync-versions-text", text: c.after }); }
       else {
         const said = say(prev ? "What this change did:" : "The first version: all of it is new.");

@@ -13,6 +13,7 @@ import {
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
 import { ENGINE_FILE, LOCAL_FILE, type Vault, VaultError } from "../host/src/vault.ts";
+import { OfflineError } from "../host/src/transport.ts";
 import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
@@ -294,8 +295,9 @@ export class VaultSetup {
   }
 
   /** Files deleted from the vault (newest first) that can come back with restore(). `fresh`: as in versions(). */
-  deleted(fresh = true) {
-    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(); }) : this.host.peek((v) => v.deleted());
+  deleted(fresh = true, prefix = "", by = "") {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.deleted(200, prefix.trim(), by); })
+      : this.host.peek((v) => v.deleted(200, prefix.trim(), by));
   }
 
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
@@ -320,15 +322,16 @@ export class VaultSetup {
       const n = (r: string) => r.split(".").map(Number), [m, i] = n(rev);
       const vs = await v.versions(path, Infinity);
       const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
-      const before = prev ? await v.versionText(path, prev).catch((e) => { if (e instanceof VaultError) return null; throw e; }) : "";
-      return { prev, before, after: vs.some((x) => x.rev === rev) ? await v.versionText(path, rev) : null };
+      // not kept here, or Telegram not connected yet: shown as "cannot be shown", the buttons still work
+      const text = (r: string) => v.versionText(path, r).catch((e) => { if (e instanceof VaultError || e instanceof OfflineError) return null; throw e; });
+      return { prev, before: prev ? await text(prev) : "", after: vs.some((x) => x.rev === rev) ? await text(rev) : null };
     });
   }
 
-  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`: as in Vault.log. */
-  history(prefix: string, fresh = true, skip: string[] = []) {
-    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip); })
-      : this.host.peek((v) => v.log(prefix.trim(), 200, skip));
+  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`, `by`: as in Vault.log. */
+  history(prefix: string, fresh = true, skip: string[] = [], by = "") {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip, by); })
+      : this.host.peek((v) => v.log(prefix.trim(), 200, skip, by));
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.
