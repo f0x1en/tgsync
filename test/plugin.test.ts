@@ -344,7 +344,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
   });
 });
 
-test("history shows at once while a sync runs (what this device knows), not after it", async () => {
+test("history shows at once while a sync runs (what this device knows), not after it; also before the first sync ends", async () => {
   await both(async (a) => {
     writeFileSync(join(A, "w.md"), "x\n");
     await a.sync(false);
@@ -355,6 +355,8 @@ test("history shows at once while a sync runs (what this device knows), not afte
     assert.ok(rows.some((r: any) => r.path === "w.md"));
     const c = await a.setup.change("w.md", rows.find((r: any) => r.path === "w.md").rev);
     assert.equal(c.after, "x\n");
+    a.host.recent = null; // as just after Obsidian started: no job finished yet, the first sync still connecting
+    assert.ok((await a.setup.history("", false)).some((r: any) => r.path === "w.md"), "read from the vault's files");
     done!();
     await running;
   });

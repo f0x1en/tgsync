@@ -81,9 +81,19 @@ export class VaultHost {
   }
 
   /** Run a read-only `fn` at once, not after a running sync: on the vault as the last finished job left
-   *  it (no lock, nothing may be written). Before any job finished: as use(). */
-  peek<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
-    return this.recent ? fn(this.recent) : this.use(fn);
+   *  it (no lock, nothing may be written); before any job finished, as its files say now. */
+  async peek<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
+    return fn(this.recent ?? await this.fromDisk());
+  }
+
+  /** The vault read from its files, while the first sync still connects (Obsidian just started). No lock:
+   *  files are replaced whole, never written in place. Telegram only if already connected. */
+  private async fromDisk(): Promise<Vault> {
+    const cfg = this.cfg();
+    if (!cfg) throw new TransportError("this folder is not a tgsync vault");
+    const later = () => Promise.reject(new OfflineError("not connected to Telegram yet; try again in a moment"));
+    const tr: Transport = this.tr ?? { send: later, fetch: later, close: async () => {}, iterAfter: () => { throw new OfflineError("not connected to Telegram yet"); } };
+    return this.recent = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
   }
 
   private async useNow<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
