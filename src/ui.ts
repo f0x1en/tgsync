@@ -57,7 +57,7 @@ export const loginPrompts = (app: App): LoginPrompts => ({
 export function showText(app: App, title: string, desc: string, text: string | Promise<string>, qr = false): void {
   const m = new Modal(app);
   m.titleEl.setText(title);
-  m.contentEl.createEl("p", { text: desc });
+  if (desc) m.contentEl.createEl("p", { text: desc });
   const box = m.contentEl.createEl("textarea", { cls: "tgsync-text tgsync-loading", attr: { readonly: "", rows: "4", spellcheck: "false", placeholder: "Loading…" } });
   box.setAttr("aria-label", title);
   box.addEventListener("focus", () => box.select());
@@ -262,7 +262,6 @@ export class HistoryModal extends Modal {
     const me = m.members.find((x) => x.you), x = m.members.find((x) => x.id === by), name = this.people.get(by) ?? x?.name ?? "them";
     if (x?.you) return;
     if (!(me?.role === "owner" || (me?.role === "admin" && (!x || x.role === "editor" || x.role === "viewer")))) {
-      this.undoEl.createEl("p", { text: "Only owners and admins can undo others' changes." });
       return;
     }
     new Setting(this.undoEl).setName(`Undo all of ${name}'s changes${prefix ? ` in ${prefix}` : ""}`)
@@ -464,8 +463,6 @@ function label(s: Setting, name = s.nameEl.textContent ?? ""): Setting {
   for (const e of Array.from(s.controlEl.querySelectorAll("input, textarea, select"))) if (!e.hasAttribute("aria-label")) e.setAttribute("aria-label", name);
   return s;
 }
-/** A paragraph of text (an item with no name is drawn only through render). */
-const note = (desc: string): SettingDefinition => ({ name: "", searchable: false, render: (s) => { s.setDesc(desc); } });
 
 export class TgsyncSettingTab extends PluginSettingTab {
   /** Not set up yet: the path picked on the first screen (null: not picked). */
@@ -559,7 +556,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const s = this.plugin.setup;
     return {
       type: "group", heading: "Waiting to be let in", items: [
-        row("Your code: …", "The owner checks this code.", (r) => {
+        row("Your code: …", "", (r) => {
           void s.waiting().then((w) => { if (w) r.setName(`Your code: ${w.code}`); });
           r.addButton((b) => b.setButtonText("Cancel").onClick(() => {
             s.cancelJoin();
@@ -581,7 +578,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             await s.rejoin();
             this.update();
           }))), ["removed", "join", "rejoin"]),
-        row("Disconnect here", "Your files stay here.", (r) => r
+        row("Disconnect here", "", (r) => r
           .addButton((b) => b.setButtonText("Disconnect").onClick(() => busy(b, async () => {
             await s.leave();
             new Notice("tgsync: this vault no longer syncs on this device.");
@@ -646,7 +643,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     let n = 0;
     if (!s.loggedIn()) {
       if (s.needsApiKey()) {
-        items.push(row(`${++n}. Get a Telegram API key (once)`, "my.telegram.org → API development tools → create an app.",
+        items.push(row(`${++n}. Get a Telegram API key (once)`, "",
           (r) => r.addButton((b) => b.setButtonText("Open my.telegram.org").onClick(() => window.open("https://my.telegram.org/apps"))),
           ["api key", "api id", "api hash"]), ...this.keyFields());
       }
@@ -682,7 +679,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const items: SettingDefinition[] = [];
     if (!set && !s.needsApiKey()) items.push(...this.keyFields());
     if (!Platform.isMobile) {
-      items.push({ name: "Proxy", desc: "Used at the next log in.",
+      items.push({ name: "Proxy",
         control: { type: "text", key: "proxy", placeholder: "socks5://127.0.0.1:1080" }, aliases: ["socks", "blocked"] });
     }
     return {
@@ -716,7 +713,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
           }))), ["remote vault", "disconnect", "leave", "unlink", "stop syncing"]),
-        row(this.statusLine(), !s.loggedIn() ? "Logged out on this device."
+        row(this.statusLine(), !s.loggedIn() ? ""
           : p.readOnly ? "Viewer: your changes are not uploaded."
           : !p.settings.folders.length ? "Nothing syncs yet: add Synced folders." : "", (r) => {
           this.statusEl = r.nameEl;
@@ -725,7 +722,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             if (p.paused) r.addButton((b) => b.setButtonText("Resume").onClick(() => { p.resume(); this.update(); })); // as in the pane: no extra sync
             else r.addButton((b) => b.setButtonText("Pause").onClick(() => { p.pause(); this.update(); })).addButton((b) => b.setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => busy(b, async () => { await p.sync(true); this.update(); })));
             r.addButton((b) => b.setButtonText("Invite…").setCta().onClick(() => {
-              showText(this.app, "Invite", "One link per person or device.", s.inviteLink(), true);
+              showText(this.app, "Invite", "", s.inviteLink(), true);
             }));
           } else {
             r.addButton((b) => b.setButtonText("Log in").setCta().onClick(() => busy(b, async () => {
@@ -744,9 +741,9 @@ export class TgsyncSettingTab extends PluginSettingTab {
           ["waiting", "join request", "let in", "asks to join"])),
     }, {
       type: "group", heading: "Selective sync", items: [
-        this.folderRow("Synced folders", "folders", "None yet.", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
+        this.folderRow("Synced folders", "folders", "", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
         this.folderRow("Excluded folders", "skipFolders", "", ["exclude", "ignore", "folders", "folders not to sync"]),
-        ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, desc: c.desc, control: { type: "toggle", key: `kind:${k}` } })),
+        ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, control: { type: "toggle", key: `kind:${k}` } })),
       ],
     }, {
       type: "group", heading: "Vault configuration sync", items:
@@ -771,11 +768,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
             this.update();
           })));
         }, ["telegram", "account", "profile", "log out", "logout", "sign out", "switch account"]),
-        row("Back up this device's keys", "Restore on another device: I have a key backup.", (r) => r
+        row("Back up this device's keys", "", (r) => r
           .addButton((b) => b.setButtonText("Make a backup…").onClick(() => busy(b, async () => {
             const pw = await ask(this.app, "Key backup", "Password, at least 8 characters. It cannot be recovered.", true);
             if (await ask(this.app, "Key backup", "Type the password again.", true) !== pw) throw new Error("The two passwords differ. Try again.");
-            showText(this.app, "Key backup", "Keep it and the password off this device.", s.keyBackup(pw));
+            showText(this.app, "Key backup", "", s.keyBackup(pw));
           }))), ["backup", "keys", "lost device", "export"]),
       ],
     }, this.advanced()];
@@ -853,7 +850,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
     if (typeof t === "string") return [row("Could not load members", t, (r) => r.addButton((b) => {
       b.setButtonText(this.teamLoad ? "Loading…" : "Try again").setDisabled(!!this.teamLoad).onClick(() => this.reloadTeam());
     }), ["members", "load members"])];
-    const { admin, members } = t;
+    const { members } = t;
     const me: Role = members.find((m) => m.you)?.role ?? "editor";
     const act = (r: Setting, text: string, done: string, fn: () => Promise<void>, ask?: [string, string, string]) =>
       r.addButton((b) => {
@@ -896,7 +893,6 @@ export class TgsyncSettingTab extends PluginSettingTab {
             [`Remove ${m.name}?`, "They keep what they have, but get nothing new.", "Remove"]);
         }
       }, ["member", "remove member", "role", "admin", "owner", "editor", "viewer", "read-only"]))];
-    if (!admin) out.push(note("Only owners and admins can let people in."));
     return out;
   }
 }

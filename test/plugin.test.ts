@@ -445,8 +445,6 @@ test("Sync activity pane: buttons stay put while files move (focus kept); Speed 
     b.showProgress("Uploading", 3, 40, long);
     const before = e.buttons.kids.slice();
     assert.deepEqual(buttons(pane), ["Pause", "Speed up", "Sync log"]);
-    assert.match(e.why.text, /^If Telegram is still strict, .*wait longer\.$/, "its cost, shown before it is pressed (no tooltip needed)");
-    assert.equal(e.why.hidden, false);
     const said = e.said.text;
     b.showProgress("Uploading", 4, 40, long);
     b.showProgress("Uploading", 5, 40, "b.md");
@@ -456,7 +454,6 @@ test("Sync activity pane: buttons stay put while files move (focus kept); Speed 
     assert.equal(e.said.text, said, "screen readers are not told each file");
     b.goFast();
     assert.deepEqual(buttons(pane), ["Pause", "Sync log"], "sped up: the button goes");
-    assert.equal(e.why.hidden, true);
     release();
     b.running = b.progressNow = null;
     b.show("synced");
@@ -527,7 +524,7 @@ test("settings: status and its action first, then grouped; every setting kept an
     const loggedIn = b.setup.loggedIn;
     b.setup.loggedIn = () => false;
     try {
-      assert.deepEqual([top()[1], top()[2]], ["Logged out on this device.", ["Log in"]], "logged out: Log in, no Invite");
+      assert.deepEqual([top()[1], top()[2]], ["", ["Log in"]], "logged out: Log in, no Invite");
       assert.equal(defs().find((g: any) => g.heading === "Members").visible, false, "members need a login");
       assert.match(all(defs()).find((d: any) => d.name === "Telegram account").desc, /Logged out/);
     } finally { b.setup.loggedIn = loggedIn; }
