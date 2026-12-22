@@ -418,7 +418,7 @@ class FolderPicker extends FuzzySuggestModal<string> {
   onChooseItem(f: string): void { this.pick(f); }
 }
 
-/** "Someone asks to join": let in, or refuse (not asked again). Not now: it waits in the status bar. */
+/** "Someone asks to join": let in, or refuse (not asked again). Closed: it waits in the status bar. */
 export class AcceptModal extends Modal {
   /** Requests with a window open now: one window per request. */
   private static showing = new Set<string>();
@@ -434,8 +434,7 @@ export class AcceptModal extends Modal {
 
   onOpen(): void {
     const r = this.req, who = named(r.name, r.code);
-    this.titleEl.setText(r.fromMe ? "Your device asks to join this vault" : `${who} asks to join this vault`);
-    this.contentEl.createEl("p", { text: `Check ${r.fromMe ? "it shows" : "they see"} the code ${r.code}.` });
+    this.titleEl.setText(r.fromMe ? `Your device (${r.code}) asks to join this vault` : `${who} asks to join this vault`); // the code, to check
     let role = firstRole(r);
     label(new Setting(this.contentEl).setName("Role").addDropdown((d) => {
       for (const x of letInRoles(r.myRole)) d.addOption(x, ROLE_TEXT[x][0]);
@@ -448,8 +447,7 @@ export class AcceptModal extends Modal {
         new Notice(`tgsync: ${who} is in, as ${ROLE_TEXT[role][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
         this.close();
       })))
-      .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }))
-      .addButton((b) => b.setButtonText("Not now").onClick(() => this.close()));
+      .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }));
   }
 }
 
@@ -731,7 +729,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
         }, ["status", "sync now", "resume", "try again", "log in", "copy invite", "invite", "invite link", "qr", "add device", "share"]),
       ],
     }, {
-      // after "Not now" a request waits here, at the top, until let in or refused
+      // a request whose window was closed waits here, at the top, until let in or refused
       type: "group", heading: "Waiting to be let in", visible: p.pending.length > 0, items: p.pending.map((r) =>
         row(r.fromMe ? `Your device (${named(r.name, r.code)}) asks to join` : `${named(r.name, r.code)} asks to join`,
           "",
