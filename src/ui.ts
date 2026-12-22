@@ -167,7 +167,7 @@ const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir:
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
 const STALE = new Error("stale");
 /** One person's uploads of one note, less than this apart (seconds), show as one change: a pause while typing is no new one. */
-const ONE_CHANGE = 30;
+const ONE_CHANGE = 2 * 60;
 
 /** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, all or
  *  only changes (no deletes, no new folders), or only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
