@@ -167,7 +167,7 @@ const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir:
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
 const STALE = new Error("stale");
 /** One person's uploads of one note, less than this apart (seconds), show as one change: a pause while typing is no new one. */
-const ONE_CHANGE = 5 * 60;
+const ONE_CHANGE = 30;
 
 /** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, all or
  *  only changes (no deletes, no new folders), or only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
@@ -175,7 +175,6 @@ const ONE_CHANGE = 5 * 60;
 export class HistoryModal extends Modal {
   private prefix: string;
   private what = "all"; // all, changes (no deletes, no new folders) or deleted (only files deleted and not back)
-  private grouped = true; // see ONE_CHANGE; off: each upload apart, so a text typed and deleted within one change can be restored
   private by = ""; // one person's changes (member id); "": everyone's
   private people = new Map<string, string>(); // id -> name, of everyone seen in a list
   private who!: DropdownComponent;
@@ -209,9 +208,8 @@ export class HistoryModal extends Modal {
       .addDropdown((d) => {
         d.selectEl.setAttr("aria-label", "What");
         d.addOption("all", "All changes").addOption("changes", "Only changes").addOption("deleted", "Deleted files")
-          .onChange((v) => { this.what = v; group.settingEl.toggle(v !== "deleted"); void this.draw(); });
+          .onChange((v) => { this.what = v; void this.draw(); });
       });
-    const group = new Setting(el).setName("Group edits").addToggle((t) => t.setValue(this.grouped).onChange((v) => { this.grouped = v; void this.draw(); }));
     this.undoEl = el.createDiv();
     this.list = el.createDiv({ cls: "tgsync-panes" });
     void this.draw();
@@ -226,7 +224,7 @@ export class HistoryModal extends Modal {
       const rows: Row[] = only // the filters apply before the newest 200 are taken
         ? (await this.plugin.setup.deleted(fresh, prefix, by))
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
-        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, this.grouped ? ONE_CHANGE : 0);
+        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
       if (gen !== this.gen) throw STALE;
       for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
       this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names

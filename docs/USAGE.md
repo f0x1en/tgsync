@@ -76,7 +76,7 @@ Resume, Try again or Log in) beside **Invite…**. Below, in Obsidian Sync's ord
 **Excluded folders**, each picked from the vault's folders, then the file-kind switches), **Vault configuration sync**,
 members, **History** (**Version history**, **Sync activity**), **Telegram** (account, key backup)
 and **Advanced** (the proxy). **Version history** is one window: at the top a file or folder (empty: the whole vault),
-whose changes (everyone, or one person) and what (all changes, only changes (no deletes, no new folders), or deleted files); on the left every change by day (one person's edits of one file, each less than 5 min after the last, are one change; **Group edits** off lists them apart); on
+whose changes (everyone, or one person) and what (all changes, only changes (no deletes, no new folders), or deleted files); on the left every change by day (one person's edits of one file, each sent less than 30 s after the last, are one change); on
 the right what the chosen change did (the difference from the version before) with **Restore** (**Bring back** for a
 deleted file), and **…** → **Go back to here** (that file or folder as it was right after this change). One person
 picked: **Undo all** takes back their changes (owners: anyone's; admins: editors' and viewers'). Right-click a file →
