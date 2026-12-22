@@ -92,12 +92,21 @@ pub fn conflict_name_tagged(path: &str, tag: &str, ts: f64) -> String {
         None => ("", path),
     };
     let (stem, ext) = split_ext(base);
-    let name = format!("{stem} (conflict {tag} {}){ext}", utc_stamp(ts));
-    if dir.is_empty() {
-        name
-    } else {
-        format!("{dir}/{name}")
+    let build = |stem: &str| {
+        let name = format!("{stem} (conflict {tag} {}){ext}", utc_stamp(ts));
+        if dir.is_empty() {
+            name
+        } else {
+            format!("{dir}/{name}")
+        }
+    };
+    let full = build(stem);
+    // Too long for a vault path: no device could upload the copy again. Shorten the name to fit.
+    let (over, len) = (full.chars().count().saturating_sub(MAX_PATH_LEN), stem.chars().count());
+    if over == 0 || over >= len {
+        return full;
     }
+    build(stem.chars().take(len - over).collect::<String>().trim_end())
 }
 
 pub fn conflict_name(path: &str, author: &str, ts: f64) -> String {

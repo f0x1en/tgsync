@@ -747,7 +747,7 @@ impl Sim {
         for (i, cl) in self.clients.iter().enumerate() {
             let v =
                 Vault::load(cl.vault.replica.me.clone(), &cl.vault.save().unwrap()).map_err(|e| format!("c{i}: vault load failed: {e}"))?;
-            if v.synced != cl.vault.synced || v.resend != cl.vault.resend || v.sent_seq != cl.vault.sent_seq {
+            if v.synced != cl.vault.synced || v.resend != cl.vault.resend || v.sent != cl.vault.sent || v.sent_seq != cl.vault.sent_seq {
                 return Err(format!(
                     "c{i}: saving and loading the vault changes its synced map, re-send queue or seq"
                 ));

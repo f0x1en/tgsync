@@ -99,7 +99,8 @@ pub fn plan_push(
             break; // the rest waits for the next record
         }
         let mut e = r.entry.clone();
-        if !r.bytes.is_empty() {
+        // (An entry that re-uses another record's blob keeps pointing there.)
+        if !r.bytes.is_empty() && e["blob"].get("payload_msg").is_none() {
             e["blob"]["inline"] = push.inline(&r.bytes);
         }
         push.entries.push(e);
@@ -110,7 +111,12 @@ pub fn plan_push(
     // `put`s there, since v1 readers know no `text` entries.
     let v2 = replica.admins.is_some();
     let paths: BTreeSet<&String> = disk.keys().chain(synced.keys()).collect();
-    for p in paths {
+    // A name whose case changed (`readme.md` -> `Readme.md`): the old name goes first, else replay sees two
+    // files whose names clash and makes a conflict copy.
+    let new_names: BTreeSet<String> = disk.keys().filter(|p| !synced.contains_key(*p)).map(|p| p.to_lowercase()).collect();
+    let recased = |p: &&String| !disk.contains_key(*p) && new_names.contains(&p.to_lowercase());
+    let (first, rest): (Vec<&String>, Vec<&String>) = paths.into_iter().partition(recased);
+    for p in first.into_iter().chain(rest) {
         let (now, then) = (disk.get(p), synced.get(p));
         if now.map(|f| &f.sha) == then {
             continue;
@@ -144,8 +150,10 @@ pub fn plan_push(
                            "blob": {"file_id": file_id(&f.sha), "chunks": null, "inline": inline}})
                 }
                 Content::Text(text) => {
-                    let peer = text_peer(&me, seq, push.entries.len());
-                    let edit = replica.prepare_text(p, base.as_deref(), text, &new_doc(), peer)?;
+                    // The fresh id makes the peer unique even when two devices share one key (and so a seq).
+                    let fresh = new_doc();
+                    let peer = text_peer(&format!("{me}:{fresh}"), seq, push.entries.len());
+                    let edit = replica.prepare_text(p, base.as_deref(), text, &fresh, peer)?;
                     let inline = push.inline(&edit.update);
                     json!({"op": "text", "path": p, "doc": edit.doc, "sha": f.sha, "size": f.size,
                            "mtime": f.mtime, "base": base, "blob": {"inline": inline}})
@@ -215,12 +223,14 @@ pub fn plan_materialize(
 ) -> (Vec<DiskOp>, BTreeMap<String, String>) {
     let mut ops = vec![];
     let mut out = synced.clone();
+    let mut written: BTreeSet<String> = BTreeSet::new();
     for n in replica.tree.nodes.values() {
         let (local, last) = (disk.get(&n.path), synced.get(&n.path));
         if local == Some(&n.sha) {
             out.insert(n.path.clone(), n.sha.clone());
         } else if local == last {
             // Unchanged here since the last sync (or new on both sides of nothing): take theirs.
+            written.insert(n.path.to_lowercase());
             ops.push(if n.sha == DIR {
                 DiskOp::Mkdir { path: n.path.clone() }
             } else {
@@ -235,12 +245,16 @@ pub fn plan_materialize(
             out.insert(n.path.clone(), n.sha.clone());
         }
     }
+    let mut recased = vec![];
     for (p, last) in synced {
         if replica.tree.get(p).is_some() {
             continue;
         }
         if disk.get(p) == Some(last) {
-            ops.push(if last == DIR {
+            // Only the case of the name changed: on macOS, Windows and Android both names are one file, so the
+            // old one goes before the new one is written.
+            let list = if written.contains(&p.to_lowercase()) { &mut recased } else { &mut ops };
+            list.push(if last == DIR {
                 DiskOp::Rmdir { path: p.clone() }
             } else {
                 DiskOp::Delete { path: p.clone() }
@@ -248,5 +262,6 @@ pub fn plan_materialize(
         }
         out.remove(p);
     }
-    (ops, out)
+    recased.append(&mut ops);
+    (recased, out)
 }

@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::crypto::{blob_epoch, KeyRing};
 use crate::descriptor::{self, Identity, Member, Roles, Snapshot};
@@ -48,6 +49,48 @@ pub struct Report {
     /// For each note edit applied: (msg id, entry index, doc id, text sha after it). With
     /// `Texts::text_at` this gives every version of a note back (`tgsync restore`).
     pub text_versions: Vec<(i64, usize, String, String)>,
+    /// Every record written with OUR key met in this pull, and what readers did with it.
+    pub own: Vec<Own>,
+}
+
+/// A record written with our key (by this device, or by another one that shares the key).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Own {
+    pub id: i64,
+    /// SHA-256 of the message: tells this device's records from another's.
+    pub hash: [u8; 32],
+    pub fate: Fate,
+    /// Its entries, if it was not applied.
+    pub entries: Vec<Resend>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fate {
+    Applied,
+    /// Sealed with a replaced key: its entries go out again as they are.
+    Stale,
+    /// Skipped by every reader (its seq was taken by another device with our key, or we were a viewer).
+    Skipped,
+}
+
+fn own(id: i64, body: &[u8], fate: Fate, rec: &crate::oplog::Record) -> Own {
+    let entries = if fate == Fate::Applied { vec![] } else { resend_of(rec) };
+    Own {
+        id,
+        hash: Sha256::digest(body).into(),
+        fate,
+        entries,
+    }
+}
+
+fn resend_of(rec: &crate::oplog::Record) -> Vec<Resend> {
+    rec.entries
+        .iter()
+        .map(|e| Resend {
+            entry: e.clone(),
+            bytes: inline_bytes(e, &rec.payload).unwrap_or_default().to_vec(),
+        })
+        .collect()
 }
 
 /// One of our entries to upload again, with the content bytes it pointed to (empty if none).
@@ -229,16 +272,32 @@ impl Replica {
     }
 
     /// Move descriptors from `pending` into the history once we hold keys to check them.
-    fn flush_history(&mut self) {
+    /// -> an admin changed the vault key somewhere to one we do not hold.
+    fn flush_history(&mut self) -> bool {
+        let mut other_key = false;
         if !self.has_keys() {
-            return;
+            return other_key;
         }
         for (id, data) in std::mem::take(&mut self.pending) {
             let prev = self.history.last().map(|(_, s)| s);
-            if let Ok(snap) = descriptor::inspect(&data, &self.keys, self.vault_id.as_deref(), prev) {
-                self.history.push((id, snap));
+            match descriptor::inspect(&data, &self.keys, self.vault_id.as_deref(), prev) {
+                Ok(snap) => self.history.push((id, snap)),
+                Err(e) => other_key |= e.to_string().contains(descriptor::OTHER_KEY),
             }
         }
+        other_key
+    }
+
+    /// Forget the keys and the member list: as if no descriptor had let us in yet.
+    fn forget_keys(&mut self) {
+        self.keys = KeyRing::new();
+        self.members.clear();
+        self.admins = None;
+        self.owners = None;
+        self.viewers = None;
+        self.history.clear();
+        self.pending = self.all_descriptors.clone();
+        self.accepted.clear();
     }
 
     /// The vault as it was just before message `id`.
@@ -280,6 +339,15 @@ impl Replica {
 
     /// [`Replica::save`] as JSON (to embed it without serializing twice).
     pub fn save_value(&self) -> crate::Result<Value> {
+        self.save_with(self.texts.save()?)
+    }
+
+    /// [`Replica::save_value`] without the notes, which the host stores by themselves ([`Texts::save_index`]).
+    pub fn save_main(&self) -> crate::Result<Value> {
+        self.save_with(self.texts.save_index()?)
+    }
+
+    fn save_with(&self, texts: Value) -> crate::Result<Value> {
         use base64::Engine;
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         let msgs = |l: &[(i64, Vec<u8>)]| l.iter().map(|(i, b)| serde_json::json!([i, b64(b)])).collect::<Vec<_>>();
@@ -303,7 +371,7 @@ impl Replica {
             "removed": self.removed, "active": self.active, "desc_seen": self.desc_seen,
             "accepted": msgs(&self.accepted), "all_descriptors": msgs(&self.all_descriptors), "pending": msgs(&self.pending),
             "history": history, "tree": self.tree.nodes.values().map(|n| n.to_json()).collect::<Vec<_>>(),
-            "texts": self.texts.save()?,
+            "texts": texts,
         }))
     }
 
@@ -410,7 +478,13 @@ impl Replica {
         }
         match kind {
             KIND_DESCRIPTOR if id > self.desc_seen => {
-                if descriptor::parse(body).is_err_and(|e| e.to_string().starts_with(descriptor::NEWER)) {
+                // (A v1 vault has no admins to sign it: there any newer version stops us.)
+                let newer = descriptor::parse(body).is_err_and(|e| e.to_string().starts_with(descriptor::NEWER));
+                let real = match &self.admins {
+                    Some(admins) => descriptor::newer_is_real(body, self.vault_id.as_deref(), admins),
+                    None => self.has_keys(),
+                };
+                if newer && real {
                     self.newer = true;
                     rep.problems.push((id, format!("{}.", descriptor::NEWER)));
                     return;
@@ -431,17 +505,12 @@ impl Replica {
                         owners: self.owners.as_deref().unwrap_or(&[]),
                         viewers: self.viewers.as_deref(),
                     });
+                    let first = !self.has_keys();
+                    let vault_id = self.vault_id.clone();
                     match descriptor::accept(body, &self.me, &mut self.keys, self.vault_id.as_deref(), false, prev) {
                         Ok(None) if self.has_keys() && !self.active => {
                             // Dropped before we ever synced: a later re-add is a fresh join.
-                            self.keys = KeyRing::new();
-                            self.members.clear();
-                            self.admins = None;
-                            self.owners = None;
-                            self.viewers = None;
-                            self.history.clear();
-                            self.pending = self.all_descriptors.clone();
-                            self.accepted.clear();
+                            self.forget_keys();
                         }
                         Ok(None) => {
                             if self.has_keys() {
@@ -452,7 +521,19 @@ impl Replica {
                             self.accepted.push((id, body.to_vec()));
                             self.vault_id.get_or_insert(d.vault_id.clone());
                             self.take_roles(d);
-                            rep.descriptors.push((id, body.to_vec()));
+                            // Joining: the descriptor must also fit the membership history before it. Else anyone
+                            // who once held the first key could let us in to a vault of their own making, whose
+                            // fingerprint is right but whose newest key the real members do not have.
+                            let other_key = self.flush_history();
+                            let fits = !other_key && self.history.last().is_some_and(|(at, _)| *at == id);
+                            if first && self.admins.is_some() && !fits {
+                                self.forget_keys();
+                                self.vault_id = vault_id;
+                                rep.problems
+                                    .push((id, "rejected descriptor: it does not follow from the vault's member history".into()));
+                            } else {
+                                rep.descriptors.push((id, body.to_vec()));
+                            }
                         }
                         Err(e) => rep.problems.push((id, format!("rejected descriptor: {e}"))),
                     }
@@ -479,11 +560,12 @@ impl Replica {
                                 let prev = self.authors.get(&rec.author).copied().unwrap_or(0);
                                 self.authors.insert(rec.author.clone(), rec.seq.max(prev));
                                 // Ours, and not a replay of a record we already handled: send it again.
-                                if why == STALE && rec.author == self.me.id() && rec.seq > prev {
-                                    rep.resend.extend(rec.entries.iter().map(|e| Resend {
-                                        entry: e.clone(),
-                                        bytes: inline_bytes(e, &rec.payload).unwrap_or_default().to_vec(),
-                                    }));
+                                if rec.author == self.me.id() {
+                                    let fate = if why == STALE && rec.seq > prev { Fate::Stale } else { Fate::Skipped };
+                                    if fate == Fate::Stale {
+                                        rep.resend.extend(resend_of(&rec));
+                                    }
+                                    rep.own.push(own(id, body, fate, &rec));
                                 }
                             }
                             rep.problems.push((id, why.to_owned()));
@@ -492,6 +574,10 @@ impl Replica {
                         }
                         let short: String = rec.author.chars().take(6).collect();
                         let prev = self.authors.get(&rec.author).copied().unwrap_or(0);
+                        if rec.author == self.me.id() {
+                            let fate = if rec.seq <= prev { Fate::Skipped } else { Fate::Applied };
+                            rep.own.push(own(id, body, fate, &rec));
+                        }
                         if rec.seq <= prev {
                             rep.problems
                                 .push((id, format!("replayed/duplicate record from {short} seq {}", rec.seq)));
