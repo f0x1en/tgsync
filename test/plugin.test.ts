@@ -54,7 +54,17 @@ async function start(folder: string, settings: object = {}) {
 /** Two plugins (alice's, bob's), syncing every kind of file; `fn` runs with both; both are closed after. */
 async function both(fn: (a: any, b: any) => Promise<void>) {
   const a = await start(A, { account: "alice", folders: ["."], skip: [] }), b = await start(B, { account: "bob", folders: ["."], skip: [] });
-  try { await fn(a, b); } finally { await a.running; await b.running; await a.onunload(); await b.onunload(); }
+  try { await fn(a, b); } finally {
+    await a.running; await b.running;
+    // A window may still be loading: the next test's plugin would find the folder locked. So no new jobs, and wait for the
+    // running one (at most 5 s: a failed test can leave a job that never ends).
+    for (const p of [a, b]) if (p.host) p.host.use = () => new Promise(() => {});
+    const idle = Promise.all([a, b].map((p) => p.host?.exclusive(async () => {})));
+    let t: any;
+    await Promise.race([idle, new Promise((r) => { t = setTimeout(r, 5000); })]);
+    clearTimeout(t);
+    await a.onunload(); await b.onunload();
+  }
 }
 
 /** A Sync activity pane open in `p`'s workspace: the plugin redraws it by itself. */

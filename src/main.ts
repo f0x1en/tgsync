@@ -447,10 +447,14 @@ export default class TgsyncPlugin extends Plugin {
     try { this.activity = JSON.parse(new TextDecoder().decode(await this.host!.files.read(LOG_FILE))) as [number, string][]; } catch { /* none yet */ }
   }
 
-  private async saveLog(): Promise<void> {
-    if (!this.logged || !this.host?.cfg()) return;
-    this.logged = false;
-    await this.host.files.write(LOG_FILE, new TextEncoder().encode(JSON.stringify(this.activity)), Date.now()).catch(() => { this.logged = true; });
+  private saving: Promise<void> = Promise.resolve();
+  /** One write after the other: two at once would share a temp file and damage the log. */
+  private saveLog(): Promise<void> {
+    return this.saving = this.saving.then(async () => {
+      if (!this.logged || !this.host?.cfg()) return;
+      this.logged = false;
+      await this.host.files.write(LOG_FILE, new TextEncoder().encode(JSON.stringify(this.activity)), Date.now()).catch(() => { this.logged = true; });
+    });
   }
 
   /** One line per file a sync touched, for the Sync activity pane. */
