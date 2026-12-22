@@ -24,6 +24,8 @@ export interface Files {
   /** Write atomically (temp file + rename), creating parent folders; set the modification time. */
   write(path: string, data: Uint8Array, mtime: number): Promise<void>;
   remove(path: string): Promise<void>;
+  /** Rename a file, creating parent folders; fails if `to` exists. */
+  move(from: string, to: string): Promise<void>;
   mkdir(path: string): Promise<void>;
   /** Remove a folder only if empty; returns whether it was removed. */
   rmdirIfEmpty(path: string): Promise<boolean>;

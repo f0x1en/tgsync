@@ -84,6 +84,12 @@ export class NodeFiles implements Files {
     }
   }
 
+  async move(from: string, to: string): Promise<void> {
+    if (await this.stat(to)) throw new Error("the new name is taken");
+    await mkdir(dirname(this.abs(to)), { recursive: true });
+    await rename(this.abs(from), this.abs(to));
+  }
+
   async remove(p: string): Promise<void> { await unlink(this.abs(p)); }
   async mkdir(p: string): Promise<void> { await mkdir(this.abs(p), { recursive: true }); }
 

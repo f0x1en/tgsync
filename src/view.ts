@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The Sync activity pane (right sidebar): what syncs now, how far it is, how fast, and Pause / Speed up.
+// The Sync activity pane (right sidebar): what syncs now, how far it is, how fast, Pause / Speed up, and the log.
 import { ButtonComponent, ItemView, type WorkspaceLeaf } from "obsidian";
 import type TgsyncPlugin from "./main.ts";
-import { LogModal, STATUS_TEXT, failed, statusMore } from "./ui.ts";
+import { STATUS_TEXT, failed, statusMore } from "./ui.ts";
 
 export const SYNC_VIEW = "tgsync-activity";
 
+/** Obsidian Sync's log filters: which lines each shows. */
+const FILTERS: Record<string, (text: string) => boolean> = {
+  All: () => true,
+  Errors: (t) => t.startsWith("Problem"),
+  Skipped: (t) => t.startsWith("Skipped"),
+  Conflicts: (t) => t.startsWith("Changed on two devices"),
+};
+
+/** The time; with the date if not today. */
+const when = (ms: number) => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString(); };
+
 export class SyncView extends ItemView {
   /** The pane's parts, made once: updated in place, so a focused button stays focused while files move. */
-  private els: Record<"head" | "said" | "status" | "path" | "speed" | "buttons" | "logHead" | "log", HTMLElement> & { bar: HTMLProgressElement } | null = null;
+  private els: Record<"head" | "said" | "status" | "path" | "speed" | "buttons" | "logBox" | "log", HTMLElement> & { bar: HTMLProgressElement; filters: HTMLElement[]; search: HTMLInputElement } | null = null;
   /** Which buttons are drawn, and what was last said to screen readers (each said once). */
   private drawn = "";
   private told = "";
-  /** The Sync log lines drawn (count and newest time): redrawn only when they change, not at each file. */
+  /** The log as drawn (lines, newest time, filter, search): redrawn only when that changes, not at each file. */
   private logged = "";
+  private filter = "All";
 
   constructor(leaf: WorkspaceLeaf, private plugin: TgsyncPlugin) { super(leaf); }
 
@@ -30,7 +42,7 @@ export class SyncView extends ItemView {
     const el = this.contentEl;
     el.empty();
     el.addClass("tgsync-pane");
-    return this.els = {
+    const parts = {
       head: el.createEl("h4"),
       said: el.createDiv({ cls: "tgsync-sr", attr: { role: "status" } }), // read out politely: state changes only, not each file
       status: el.createDiv({ cls: "tgsync-status" }),
@@ -38,9 +50,32 @@ export class SyncView extends ItemView {
       path: el.createDiv({ cls: "tgsync-now" }),
       speed: el.createDiv({ cls: "tgsync-speed" }),
       buttons: el.createDiv({ cls: "tgsync-buttons" }),
-      logHead: el.createEl("h6", { text: "Last synced" }),
-      log: el.createDiv({ cls: "tgsync-log" }),
+      logBox: el.createDiv(),
     };
+    const bar = parts.logBox.createDiv({ cls: "tgsync-log-filters" });
+    const filters = Object.keys(FILTERS).map((name) => {
+      const b = bar.createEl("button", { text: name });
+      b.onClickEvent(() => { this.filter = name; this.drawLog(); });
+      return b;
+    });
+    const search = parts.logBox.createEl("input", { type: "search", placeholder: "Search", cls: "tgsync-log-search" });
+    search.addEventListener("input", () => this.drawLog());
+    return this.els = { ...parts, filters, search, log: parts.logBox.createDiv({ cls: "tgsync-log" }) };
+  }
+
+  /** What each sync did, newest first, as the filter and the search box say. */
+  private drawLog(): void {
+    const all = this.plugin.activity, e = this.els!, q = e.search.value.trim().toLowerCase();
+    const key = [all.length, all.at(-1)?.[0], this.filter, q].join();
+    if (key === this.logged) return;
+    this.logged = key;
+    e.logBox.toggle(all.length > 0);
+    Object.keys(FILTERS).forEach((name, i) => e.filters[i].toggleClass("is-active", name === this.filter));
+    e.log.empty();
+    for (const [t, text] of [...all].reverse()) {
+      if (!FILTERS[this.filter](text) || (q && !text.toLowerCase().includes(q))) continue;
+      e.log.createDiv({ text: `${when(t)}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
+    }
   }
 
   /** Show what is now (the plugin calls this at each file and each change of state). */
@@ -67,19 +102,12 @@ export class SyncView extends ItemView {
         if (fast) new ButtonComponent(e.buttons).setButtonText("Speed up").onClick(() => p.goFast());
         if (again) new ButtonComponent(e.buttons).setButtonText(failed(p) ? "Try again" : "Sync now").onClick(() => void p.sync(true));
       }
-      new ButtonComponent(e.buttons).setButtonText("Sync log").onClick(() => new LogModal(this.app, p).open());
       if (had != null) { // focus was on a button that just went: same button if still there, else the first
         const bs = Array.from(e.buttons.querySelectorAll("button"));
         (bs.find((b) => b.textContent === had) ?? bs[0])?.focus();
       }
     }
-    const key = `${p.activity.length}:${p.activity.at(-1)?.[0] ?? ""}`;
-    if (key === this.logged) return;
-    this.logged = key;
-    const done = p.activity.slice(-50).reverse(); // the Sync log's last lines: what each sync really did
-    e.logHead.toggle(done.length > 0);
-    e.log.empty();
-    for (const [t, text] of done) e.log.createDiv({ text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
+    this.drawLog();
   }
 
   /** One line: how fast, and why. */

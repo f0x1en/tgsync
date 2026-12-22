@@ -10,11 +10,12 @@
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::crypto::NONCE_LEN;
 use crate::descriptor::Identity;
 use crate::oplog::{encode_record, Record};
-use crate::replica::{Replica, Report, Resend};
+use crate::replica::{Fate, Replica, Report, Resend};
 use crate::sync::{plan_materialize, plan_push, DiskOp, LocalFile, Push};
 use crate::{Error, Result};
 
@@ -27,6 +28,23 @@ pub struct Vault {
     pub resend: Vec<Resend>,
     /// Last record seq we posted (saved before posting, so a crash never reuses a seq).
     pub sent_seq: u64,
+    /// Records this device posted (or tried to) and has not read back from the group yet.
+    pub sent: Vec<Sent>,
+    /// Loaded from a state saved before `sent` existed: until the next pull, any of our records may be ours.
+    old_state: bool,
+}
+
+/// A record on its way, to know what to do when it is read back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    /// SHA-256 of the message.
+    hash: [u8; 32],
+    /// path, its sha in the record (`None`: deleted), what was synced before.
+    done: Vec<(String, Option<String>, Option<String>)>,
+    /// How many re-sent entries it starts with.
+    resent: usize,
+    /// Telegram said it has it (else: the reply was lost, or it never arrived).
+    posted: bool,
 }
 
 /// Why a viewer's device does not push.
@@ -39,6 +57,8 @@ impl Vault {
             synced: BTreeMap::new(),
             resend: vec![],
             sent_seq: 0,
+            sent: vec![],
+            old_state: false,
         }
     }
 
@@ -83,24 +103,85 @@ impl Vault {
         };
         let body = encode_record(&self.replica.keys, &rec, nonce, signing)?;
         self.sent_seq = seq;
+        self.sent.retain(|s| s.posted); // an earlier try that no pull has shown never arrived
+        self.sent.push(Sent {
+            hash: Sha256::digest(&body).into(),
+            done: push
+                .done
+                .iter()
+                .map(|(p, sha)| (p.clone(), sha.clone(), self.synced.get(p).cloned()))
+                .collect(),
+            resent: push.resent,
+            posted: false,
+        });
         Ok(body)
     }
 
     /// The record is posted: its files count as synced.
     pub fn pushed(&mut self, push: &Push) {
+        if let Some(s) = self.sent.last_mut() {
+            s.posted = true;
+        }
         // The re-sent entries went out with this record.
         self.resend.drain(..push.resent.min(self.resend.len()));
         for (p, sha) in &push.done {
-            match sha {
-                Some(s) => self.synced.insert(p.clone(), s.clone()),
-                None => self.synced.remove(p),
-            };
+            self.set_synced(p, sha);
         }
     }
 
-    /// After a pull: queue our rejected entries for re-sending.
-    pub fn pulled(&mut self, rep: &Report) {
-        self.resend.extend(rep.resend.iter().cloned());
+    fn set_synced(&mut self, path: &str, sha: &Option<String>) {
+        match sha {
+            Some(s) => self.synced.insert(path.to_owned(), s.clone()),
+            None => self.synced.remove(path),
+        };
+    }
+
+    /// After a pull: settle the records of this device that came back from the group.
+    /// - Applied, but the reply to our upload was lost: its files are synced (else they go out twice).
+    /// - Sealed with a replaced key: queue its entries for re-sending.
+    /// - Skipped by everyone (another device with the same key took its seq, or we were made a viewer): its
+    ///   files are not synced after all, so they stay here and the next push sends them.
+    ///
+    /// Returns the ids of skipped records that go out again: no problem to report.
+    pub fn pulled(&mut self, rep: &Report) -> Vec<i64> {
+        let mut again = vec![];
+        for o in &rep.own {
+            let Some(at) = self.sent.iter().position(|s| s.hash == o.hash) else {
+                // A fresh vault (we were removed and let in again) does not know what it sent before: take all.
+                if o.fate == Fate::Stale && (self.old_state || !self.replica.active) {
+                    self.resend.extend(o.entries.iter().cloned());
+                }
+                continue; // another device's with our key, or one we settled before
+            };
+            let s = self.sent.drain(..=at).next_back().unwrap();
+            if !s.posted && o.fate != Fate::Skipped {
+                self.resend.drain(..s.resent.min(self.resend.len()));
+                for (p, new, before) in &s.done {
+                    if self.synced.get(p) == before.as_ref() {
+                        self.set_synced(p, new);
+                    }
+                }
+            }
+            match o.fate {
+                Fate::Applied => {}
+                Fate::Stale => self.resend.extend(o.entries.iter().cloned()),
+                Fate::Skipped => {
+                    if s.posted {
+                        self.resend.extend(o.entries.iter().take(s.resent).cloned());
+                        for (p, new, before) in &s.done {
+                            if self.synced.get(p) == new.as_ref() {
+                                self.set_synced(p, before);
+                            }
+                        }
+                    }
+                    if !self.replica.read_only() {
+                        again.push(o.id);
+                    }
+                }
+            }
+        }
+        self.old_state = false;
+        again
     }
 
     /// `disk`: path -> sha of what is in the folder now.
@@ -117,13 +198,28 @@ impl Vault {
     }
 
     pub fn save(&self) -> Result<Vec<u8>> {
+        self.save_with(self.replica.save_value()?)
+    }
+
+    /// [`Vault::save`] without the notes: the host stores those by themselves (`replica.texts`: `shard_names`,
+    /// `shard`) and gives them back after [`Vault::load`] (`missing_shards`, `add_shard`).
+    pub fn save_main(&self) -> Result<Vec<u8>> {
+        self.save_with(self.replica.save_main()?)
+    }
+
+    fn save_with(&self, replica: Value) -> Result<Vec<u8>> {
         use base64::Engine;
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-        let replica = self.replica.save_value()?;
+        let sent: Vec<Value> = self
+            .sent
+            .iter()
+            .map(|s| json!([hex::encode(s.hash), s.done, s.resent, s.posted]))
+            .collect();
         let resend: Vec<Value> = self.resend.iter().map(|r| json!([r.entry, b64(&r.bytes)])).collect();
         Ok(
-            serde_json::to_vec(&json!({"v": 1, "replica": replica, "synced": self.synced, "resend": resend, "sent_seq": self.sent_seq}))
-                .unwrap(),
+            serde_json::to_vec(&json!({"v": 1, "replica": replica, "synced": self.synced, "resend": resend,
+                "sent_seq": self.sent_seq, "sent": sent}))
+            .unwrap(),
         )
     }
 
@@ -149,11 +245,23 @@ impl Vault {
                 bytes,
             });
         }
+        let mut sent = vec![];
+        for s in v.get("sent").and_then(Value::as_array).into_iter().flatten() {
+            let hash = s[0].as_str().and_then(|h| hex::decode(h).ok()).and_then(|b| b.try_into().ok());
+            sent.push(Sent {
+                hash: hash.ok_or_else(bad)?,
+                done: serde_json::from_value(s[1].clone()).map_err(|_| bad())?,
+                resent: s[2].as_u64().ok_or_else(bad)? as usize,
+                posted: s[3].as_bool().ok_or_else(bad)?,
+            });
+        }
         Ok(Vault {
             replica,
             synced,
             resend,
             sent_seq: v["sent_seq"].as_u64().ok_or_else(bad)?,
+            sent,
+            old_state: v.get("sent").is_none(),
         })
     }
 }

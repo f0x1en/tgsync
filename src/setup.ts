@@ -12,9 +12,13 @@ import {
   connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, telegramMe, type LoginPrompts,
 } from "../host/src/node/telegram.ts";
 import { platform } from "../host/src/platform.ts";
-import { ENGINE_FILE, LOCAL_FILE, type Vault, VaultError } from "../host/src/vault.ts";
+import { stateFiles, type Vault, VaultError } from "../host/src/vault.ts";
+import { INTERNAL_DIR } from "../host/src/paths.ts";
 import { OfflineError } from "../host/src/transport.ts";
 import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
+
+/** The Sync activity pane's log: the last lines, [ms, text]. */
+export const LOG_FILE = `${INTERNAL_DIR}/activity.json`;
 
 type TelegramClient = Awaited<ReturnType<typeof connect>>;
 
@@ -228,13 +232,14 @@ export class VaultSetup {
       const release = await platform().lock(this.dir);
       try {
         const f = this.host.files, stamp = Math.floor(Date.now() / 1000);
-        for (const src of [CFG_FILE, ENGINE_FILE, LOCAL_FILE]) {
+        for (const src of [CFG_FILE, ...await stateFiles(f)]) {
           if (!(await f.stat(src))) continue;
-          await f.write(`.tgsync.was-${stamp}/${src.slice(src.lastIndexOf("/") + 1)}`, await f.read(src), Date.now());
+          await f.write(src.replace(INTERNAL_DIR, `.tgsync.was-${stamp}`), await f.read(src), Date.now());
           await f.remove(src);
         }
       } finally { release(); }
       await this.host.forget();
+      if (await this.host.files.stat(LOG_FILE)) await this.host.files.remove(LOG_FILE); // after forget(): nothing writes it any more
     }).finally(() => this.host.stop(false));
   }
 
@@ -325,22 +330,29 @@ export class VaultSetup {
   }
 
   /** History entry `rev` of `path` (an upload or a delete): the version uploaded before it (`prev`, null: none) and,
-   *  as text (null: not a text file, or not kept), that one (`before`, "" if none) and this upload (`after`). */
-  change(path: string, rev: string): Promise<{ prev: string | null; before: string | null; after: string | null }> {
+   *  as text (null: not a text file, or not kept), that one (`before`, "" if none) and this upload (`after`). `later`: Telegram is
+   *  not connected now, so a text is missing that a later look can show. `first`: the oldest upload of a grouped entry. */
+  change(path: string, rev: string, first = rev): Promise<{ prev: string | null; before: string | null; after: string | null; later: boolean }> {
     return this.host.peek(async (v) => { // read only: not after a running sync
-      const n = (r: string) => r.split(".").map(Number), [m, i] = n(rev);
+      const n = (r: string) => r.split(".").map(Number), [m, i] = n(first);
       const vs = await v.versions(path, Infinity);
       const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
       // not kept here, or Telegram not connected yet: shown as "cannot be shown", the buttons still work
-      const text = (r: string) => v.versionText(path, r).catch((e) => { if (e instanceof VaultError || e instanceof OfflineError) return null; throw e; });
-      return { prev, before: prev ? await text(prev) : "", after: vs.some((x) => x.rev === rev) ? await text(rev) : null };
+      let later = false;
+      const text = (r: string) => v.versionText(path, r).catch((e) => {
+        if (e instanceof OfflineError) later = true;
+        else if (!(e instanceof VaultError)) throw e;
+        return null;
+      });
+      const before = prev ? await text(prev) : "", after = vs.some((x) => x.rev === rev) ? await text(rev) : null;
+      return { prev, before, after, later };
     });
   }
 
-  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`, `by`: as in Vault.log. */
-  history(prefix: string, fresh = true, skip: string[] = [], by = "") {
-    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip, by); })
-      : this.host.peek((v) => v.log(prefix.trim(), 200, skip, by));
+  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`, `by`, `gap`: as in Vault.log. */
+  history(prefix: string, fresh = true, skip: string[] = [], by = "", gap = 0) {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip, by, gap); })
+      : this.host.peek((v) => v.log(prefix.trim(), 200, skip, by, gap));
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.

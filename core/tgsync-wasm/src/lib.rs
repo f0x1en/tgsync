@@ -144,7 +144,34 @@ impl Engine {
         self.vault.save().map_err(js)
     }
 
+    /// [`Engine::save`] without the notes: those are the files `shards()` names, each with content `shard(name)`.
+    /// Write the new ones first, then this, then delete the ones no longer named.
+    #[wasm_bindgen(js_name = saveMain)]
+    pub fn save_main(&self) -> Result<Vec<u8>, JsError> {
+        self.vault.save_main().map_err(js)
+    }
+    pub fn shards(&self) -> Result<Vec<String>, JsError> {
+        self.vault.replica.texts.shard_names().map_err(js)
+    }
+    pub fn shard(&self, name: &str) -> Result<Vec<u8>, JsError> {
+        self.vault.replica.texts.shard(name).map_err(js)
+    }
+    /// After `load`: the shards to give back with `addShard` before anything else.
+    #[wasm_bindgen(js_name = missingShards)]
+    pub fn missing_shards(&self) -> Vec<String> {
+        self.vault.replica.texts.missing_shards().to_vec()
+    }
+    #[wasm_bindgen(js_name = addShard)]
+    pub fn add_shard(&mut self, name: &str, data: &[u8]) -> Result<(), JsError> {
+        self.vault.replica.texts.add_shard(name, data).map_err(js)
+    }
+
     // ------------------------------------------------------------------ status
+
+    /// The vault was written to this folder at least once.
+    pub fn active(&self) -> bool {
+        self.vault.replica.active
+    }
 
     pub fn cursor(&self) -> f64 {
         self.vault.replica.cursor as f64
@@ -259,10 +286,11 @@ impl Engine {
     pub fn finish_pull(&mut self) -> String {
         self.listing = None;
         let rep = std::mem::take(&mut self.report);
-        self.vault.pulled(&rep);
+        let again = self.vault.pulled(&rep); // skipped by everyone, and sent again: nothing to tell
+        let problems: Vec<_> = rep.problems.iter().filter(|(id, _)| !again.contains(id)).collect();
         json!({
             "applied": rep.applied.iter().map(|(id, i, ts, who, a)| json!([id, i, ts, who, applied_json(a)])).collect::<Vec<_>>(),
-            "problems": rep.problems,
+            "problems": problems,
             "descriptors": rep.descriptors.len(),
             "resend": rep.resend.len(),
             "text_versions": rep.text_versions,
@@ -273,7 +301,8 @@ impl Engine {
     // ------------------------------------------------------------------ push
 
     /// Plan the next record from the folder listing `disk_json`:
-    /// `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true}}`.
+    /// `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true, "from"?: string}}`.
+    /// `from`: a renamed note's path at the last sync (not in the listing itself any more).
     /// `keep`: unchanged since the last sync (same sha as `synced()`), so no content is needed.
     /// Returns JSON `{"seq", "entries", "done"}` or nothing (`undefined` in JS) if there is nothing to send.
     /// `disk_json` null: plan the next record from the same listing (after `pushed`), so a push of
@@ -326,7 +355,17 @@ impl Engine {
                 .to_owned();
             let size = f["size"].as_u64().ok_or_else(|| js(format!("{p}: size missing")))?;
             let mtime = f["mtime"].as_f64().ok_or_else(|| js(format!("{p}: mtime missing")))?;
-            disk.insert(p, LocalFile { sha, size, mtime, content });
+            let from = f.get("from").and_then(Value::as_str).map(str::to_owned);
+            disk.insert(
+                p,
+                LocalFile {
+                    sha,
+                    size,
+                    mtime,
+                    content,
+                    from,
+                },
+            );
         }
         Ok(disk)
     }
@@ -437,7 +476,7 @@ impl Engine {
     // ------------------------------------------------------------------ materialize
 
     /// `disk_json`: `{path: sha}` of the folder now. Returns JSON ops:
-    /// `[{"op": "write", "path", "sha", "mtime", "text"?, "blob"}, {"op": "delete" | "mkdir" | "rmdir", "path"}]`.
+    /// `[{"op": "write", "path", "sha", "mtime", "text"?, "blob"}, {"op": "move", "from", "path"}, {"op": "delete" | "mkdir" | "rmdir", "path"}]`.
     #[wasm_bindgen(js_name = planMaterialize)]
     pub fn plan_materialize(&mut self, disk_json: &str) -> Result<String, JsError> {
         let disk: BTreeMap<String, String> = serde_json::from_str(disk_json).map_err(js)?;
@@ -452,6 +491,7 @@ impl Engine {
                     text,
                     blob,
                 } => json!({"op": "write", "path": path, "sha": sha, "mtime": mtime, "text": text, "blob": blob}),
+                DiskOp::Move { from, to } => json!({"op": "move", "from": from, "path": to}),
                 DiskOp::Delete { path } => json!({"op": "delete", "path": path}),
                 DiskOp::Mkdir { path } => json!({"op": "mkdir", "path": path}),
                 DiskOp::Rmdir { path } => json!({"op": "rmdir", "path": path}),

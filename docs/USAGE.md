@@ -59,6 +59,7 @@ Obsidian's own settings (main settings, appearance, themes, hotkeys, core and co
 switches under **Vault configuration sync**, all off at first; turning one on asks, then the vault's copy replaces this device's. The owner gets a window: *"Sam (f17d-13fd) asks to join"*, picks
 a role and presses **Let in**. The new device's vault fills up by itself. A request sent from your own
 Telegram account shows as *"Your device"*, with your role picked.
+**Refuse**: tgsync does not ask again; as long as the request is in the group, Settings → tgsync → **Refused** can still let that person in.
 
 Roles (Settings → tgsync → Members, one dropdown per person): **Owner** can do everything; **Admin**
 lets people in, removes editors and viewers, switches them between the two; **Editor** reads and
@@ -67,15 +68,15 @@ changes notes; **Viewer** only reads (their changes stay on their device; everyo
 The code next to a name tells two Sams apart: ask your friend which code they see.
 
 Then just write. The status bar shows ✓ Synced once a sync worked (↻ Checking… until then). Click it for Obsidian
-Sync's menu: **Pause** (or **Resume**), **Version history** (of the open file; with none open, of the whole vault), **Sync log** (filters: All, Errors,
-Skipped, Conflicts; and a search box), **Sync activity** and **Sync settings**.
+Sync's menu: **Pause** (or **Resume**), **Version history** (of the open file; with none open, of the whole vault), **Sync activity**
+(what syncs now, and the log of what synced, with filters: All, Errors, Skipped, Conflicts; and a search box) and **Sync settings**.
 Settings → tgsync starts with **Remote vault** (the Telegram group, with **Disconnect…**: files stay; then join or
 start another vault there), then the status, when it last synced, **Pause**, and the button that helps now (Sync now,
 Resume, Try again or Log in) beside **Invite…**. Below, in Obsidian Sync's order: **Selective sync** (**Synced folders** and
 **Excluded folders**, each picked from the vault's folders, then the file-kind switches), **Vault configuration sync**,
-members, **History** (**Version history**, the **Sync log**), **Telegram** (account, key backup)
+members, **History** (**Version history**, **Sync activity**), **Telegram** (account, key backup)
 and **Advanced** (the proxy). **Version history** is one window: at the top a file or folder (empty: the whole vault),
-whose changes (everyone, or one person) and what (all changes, only changes (no deletes, no new folders), or deleted files); on the left every change by day; on
+whose changes (everyone, or one person) and what (all changes, only changes (no deletes, no new folders), or deleted files); on the left every change by day (one person's edits of one file, each sent less than 2 min after the last, are one change); on
 the right what the chosen change did (the difference from the version before) with **Restore** (**Bring back** for a
 deleted file), and **…** → **Go back to here** (that file or folder as it was right after this change). One person
 picked: **Undo all** takes back their changes (owners: anyone's; admins: editors' and viewers'). Right-click a file →

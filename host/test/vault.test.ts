@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The engine, two people on an in-memory group with real folders (ported from tests/test_sync.py).
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,10 +12,11 @@ import { makeIgnore, defaultIgnore, setConfigDir } from "../src/paths.ts";
 setConfigDir(".obsidian");
 import { NodeFiles } from "../src/node/files.ts";
 import { FakeChannel, OfflineError } from "../src/transport.ts";
-import { DEVICE_IGNORE_FILE, Vault } from "../src/vault.ts";
+import { DEVICE_IGNORE_FILE, ENGINE_FILE, NOTES_DIR, Vault } from "../src/vault.ts";
 import { deviceIgnore } from "../../src/choices.ts";
 import { w } from "../src/core.ts";
 import { KIND } from "../src/protocol.ts";
+import { union } from "../src/union.ts";
 
 const V = JSON.parse(readFileSync(new URL("../../spec/vectors.json", import.meta.url), "utf8"));
 
@@ -230,6 +231,27 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   await cleanup();
 });
 
+test("one long text sent in pieces is one history entry; a longer pause or someone else's edit begins a new one", async () => {
+  const { a, b, cleanup } = await pair();
+  const put = async (d: typeof a, text: string) => { await d.write("long.md", text); await sync(d); };
+  await put(a, "an example of a lo\n");
+  await put(a, "an example of a long text, i'm ty\n");
+  await put(a, "an example of a long text, i'm typing\n");
+  await sync(b);
+  await put(b, "an example of a long text, i'm typing\nbob\n");
+  await sync(a);
+  await put(a, "an example of a long text, i'm typing\nbob\nalice\n");
+  const each = await a.vault.log("long.md"), some = await a.vault.log("long.md", 50, [], "", 300);
+  assert.equal(each.length, 5);
+  assert.deepEqual(some.map((r) => [r.first, r.rev]), [[each[0].rev, each[0].rev], [each[1].rev, each[1].rev], [each[4].rev, each[2].rev]]);
+  const alice = each[0].by;
+  assert.equal((await a.vault.log("long.md", 50, [], alice, 300)).length, 2, "bob's edit still parts them when only alice's are listed");
+  const log = (a.vault as any).state.d.log.filter((r: any) => r[5] === "long.md").sort((x: any, y: any) => x[0] - y[0]);
+  log[0][2] -= 1000; // the first piece, long before the second
+  assert.equal((await a.vault.log("long.md", 50, [], "", 300)).length, 4);
+  await cleanup();
+});
+
 test("history filters (person, folder) apply before the limit, so older rows still show", async () => {
   const { a, b, cleanup } = await pair();
   await b.write("d/old.md", "bob");
@@ -425,6 +447,12 @@ test("join requests: a second look reads only newer messages, and still checks n
   await Vault.postJoinRequest(ch.transport(), { ...carol, signing: mallory.signing }, a.vault.vaultId!, "carol");
   assert.deepEqual((await a.vault.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", true]]);
   assert.ok(from.length && from.every((id) => id > 0), "never from the group's start again");
+  // Obsidian started again: what was read before is still known
+  const again = await Vault.open(new NodeFiles(a.root), a.vault.me, tr), fetched: number[] = [], get = tr.fetch.bind(tr);
+  tr.fetch = (id: number) => { fetched.push(id); return get(id); };
+  from.length = 0;
+  assert.deepEqual((await again.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", true]]);
+  assert.ok(from.length && from.every((id) => id > 0) && !fetched.length, `after a restart too: ${from}, ${fetched}`);
   await cleanup();
 });
 
@@ -442,8 +470,17 @@ test("a join request from my own Telegram account is marked; people are let in w
 });
 
 test("a descriptor from a newer tgsync stops the sync with 'Update tgsync'", async () => {
-  const { b, ch, cleanup } = await pair();
-  await ch.transport().send(KIND.descriptor, new TextEncoder().encode('{"v":4}'));
+  const { a, b, ch, cleanup } = await pair();
+  const post = (d: string) => ch.transport().send(KIND.descriptor, new TextEncoder().encode(d));
+  await post("{}");
+  await post('{"v":4}');
+  await b.vault.pullChanges(); // not from an admin: skipped
+
+  const { me, vaultId } = a.vault;
+  const d = { signer: w.signerOf(me.signing!), v: 4, vault_id: vaultId };
+  const key = createPrivateKey({ key: Buffer.from("302e020100300506032b657004220420" + me.signing, "hex"), format: "der", type: "pkcs8" });
+  const sig = sign(null, Buffer.from("tgsync/desc/v2" + JSON.stringify(d)), key).toString("base64");
+  await post(JSON.stringify({ sig, ...d }));
   await assert.rejects(b.vault.pullChanges(), /newer tgsync, so syncing stopped\. Update tgsync/);
   await cleanup();
 });
@@ -787,9 +824,95 @@ async function trio() {
   await mkdir(c.root);
   await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
   c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport(), a.vault.vaultId!);
-  return { a, b, c, cleanup };
+  return { a, b, c, ch, cleanup };
 }
 const allText = async (p: Peer) => (await Promise.all((await p.files()).filter((f) => f.endsWith(".md")).map((f) => p.read(f)))).join("\n");
+
+/** Rename as in Obsidian: the host is told. */
+async function mv(p: Peer, from: string, to: string) {
+  await mkdir(dirname(join(p.root, to)), { recursive: true });
+  await rename(join(p.root, from), join(p.root, to));
+  p.vault.renamed.set(to, p.vault.renamed.get(from) ?? from);
+  p.vault.renamed.delete(from);
+}
+const all = async (p: Peer) => Object.fromEntries(await Promise.all((await p.files()).map(async (f) => [f, await p.read(f)])));
+
+test("a renamed note is renamed on the other device too, with an edit made there meanwhile; told or not", async () => {
+  for (const told of [true, false]) {
+    const { a, b, cleanup } = await pair();
+    await a.write("old.md", "first line\n"); await a.write("e1.md", ""); await a.write("e2.md", "");
+    await sync(a); await sync(b);
+    if (told) await mv(a, "old.md", "sub/new.md"); else { await mkdir(join(a.root, "sub")); await rename(join(a.root, "old.md"), join(a.root, "sub/new.md")); }
+    await sync(a);
+    const ino = (await stat(join(b.root, "old.md"))).ino;
+    const r = await sync(b);
+    assert.deepEqual([r.renamed, r.deleted, r.written, r.conflicts], [[["old.md", "sub/new.md"]], [], [], []]);
+    assert.equal((await stat(join(b.root, "sub/new.md"))).ino, ino, "the same file");
+    assert.equal(a.vault.renamed.size, 0);
+
+    if (told) await mv(a, "sub/new.md", "last.md"); else await rename(join(a.root, "sub/new.md"), join(a.root, "last.md"));
+    await rmdir(join(a.root, "sub"));
+    await b.write("sub/new.md", "first line\nbob's edit\n");
+    await sync(a); assert.deepEqual((await sync(b)).renamed, [["sub/new.md", "last.md"]]); await sync(a);
+    const want = { "e1.md": "", "e2.md": "", "last.md": "first line\nbob's edit\n" };
+    assert.deepEqual([await all(a), await all(b)], [want, want]);
+    assert.ok(!await b.exists("sub"), "the empty folder goes too");
+    await cleanup();
+  }
+});
+
+test("renamed and edited, a folder renamed, two names swapped, renamed back, two empty notes: all as on the first device", async () => {
+  const { a, b, cleanup } = await pair();
+  for (const [f, t] of Object.entries({ "edit.md": "one\ntwo\n", "P/1.md": "same\n", "P/2.md": "same\n", "x.md": "ex\n", "y.md": "why\n", "back.md": "back\n", "e1.md": "", "e2.md": "" })) await a.write(f, t);
+  await sync(a); await sync(b);
+  await mv(a, "edit.md", "edited.md"); await a.write("edited.md", "zero\none\ntwo\n");
+  await mv(a, "P/1.md", "Q/1.md"); await mv(a, "P/2.md", "Q/2.md");
+  await mv(a, "x.md", "t.md"); await mv(a, "y.md", "x.md"); await mv(a, "t.md", "y.md");
+  await mv(a, "back.md", "t.md"); await mv(a, "t.md", "back.md");
+  await mv(a, "e1.md", "f2.md"); await mv(a, "e2.md", "f1.md");
+  await sync(a);
+  const r = await sync(b);
+  assert.deepEqual(r.renamed.sort(), [["P/1.md", "Q/1.md"], ["P/2.md", "Q/2.md"], ["e1.md", "f2.md"], ["e2.md", "f1.md"], ["edit.md", "edited.md"]]);
+  assert.deepEqual(r.conflicts, []);
+  await sync(a);
+  const want = { "Q/1.md": "same\n", "Q/2.md": "same\n", "back.md": "back\n", "edited.md": "zero\none\ntwo\n", "f1.md": "", "f2.md": "", "x.md": "why\n", "y.md": "ex\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
+  assert.equal((await b.vault.pushChanges()).pushed, 0);
+  await cleanup();
+});
+
+test("a rename comes down: typed in meanwhile, cut off before the new text, or the new name taken: one note, nothing lost", async () => {
+  for (const what of ["typed before", "typed after", "cut", "taken"]) {
+    const { a, b, cleanup } = await pair();
+    await a.write("old.md", "one\n"); await sync(a); await sync(b);
+    await mv(a, "old.md", "new.md"); await a.write("new.md", "zero\none\n"); await sync(a);
+    let n = 0;
+    if (what === "typed before") b.vault.beforeWrite = async (p) => { if (p === "old.md") await b.write(p, "one\nbob\n"); };
+    if (what === "typed after") b.vault.beforeWrite = async (p) => { if (p === "new.md" && n++) await b.write(p, "one\nbob\n"); };
+    if (what === "cut") b.vault.gate = async () => { if (n++) throw new Error("cut"); };
+    if (what === "taken") b.vault.beforeWrite = async (p) => { if (p === "new.md" && !n++) await b.write(p, "bob's own\n"); };
+    await b.vault.pullChanges().catch((e) => assert.equal(e.message, "cut"));
+    assert.ok(n || what === "typed before");
+    b.vault.beforeWrite = b.vault.gate = async () => {};
+    const conflicts = [];
+    for (const p of [b, a, b, a]) conflicts.push(...(await sync(p)).conflicts);
+    assert.deepEqual(await all(a), await all(b), what);
+    if (what === "taken") assert.deepEqual([await all(a), conflicts], [{ "new.md": "zero\none\nbob's own\n" }, []], what);
+    else assert.deepEqual([await all(a), conflicts], [{ "new.md": what === "cut" ? "zero\none\n" : "zero\none\nbob\n" }, []], what);
+    await cleanup();
+  }
+});
+
+test("a note renamed out of the folders a device syncs goes there; renamed into them, it comes down", async () => {
+  const { a, b, cleanup } = await pair();
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["In"], [], [], [], ".obsidian"));
+  b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, b.vault.transport);
+  await a.write("In/1.md", "one\n"); await a.write("Out/2.md", "two\n"); await sync(a); await sync(b);
+  assert.deepEqual(await all(b), { "In/1.md": "one\n" });
+  await mv(a, "In/1.md", "Out/1.md"); await mv(a, "Out/2.md", "In/2.md"); await sync(a); await sync(b); await sync(a);
+  assert.deepEqual([await all(b), await a.files()], [{ "In/2.md": "two\n" }, ["In/2.md", "Out/1.md"]]);
+  await cleanup();
+});
 
 test("nothing lost: one device renames a note while another edits it", async () => {
   const { a, b, cleanup } = await pair();
@@ -826,6 +949,68 @@ test("nothing lost: the same new note made on two devices", async () => {
   }
   assert.deepEqual(await a.files(), await b.files());
   await cleanup();
+});
+
+test("the same new note from one template on two offline devices: one note, shared lines once, every line kept", async () => {
+  const { a, b, cleanup } = await pair();
+  const day = (mood: string, line: string) => `---\ntags: daily\nmood: ${mood}\n${line ? "bob: yes\n" : ""}---\n# Today\n\n## Log\n${line || "alice's morning\n"}`;
+  await a.write("Daily/1.md", day("good", "")); await b.write("Daily/1.md", day("bad", "bob's evening\n"));
+  await sync(a);
+  await b.vault.pendingRequests(); // the plugin looks for requests first: that reads the log too
+  const r = await b.vault.pushChanges();
+  assert.deepEqual([r.conflicts, r.merged], [[], ['Daily/1.md: made on two devices, now one note; property "mood": the vault\'s stays, dropped "mood: bad"']]);
+  await b.vault.pullChanges(); await sync(a);
+  const want = "---\ntags: daily\nmood: good\nbob: yes\n---\n# Today\n\n## Log\nalice's morning\nbob's evening\n";
+  for (const p of [a, b]) assert.deepEqual([await p.files(), await p.read("Daily/1.md")], [["Daily/1.md"], want]);
+  await a.write("Daily/1.md", want + "later\n"); await sync(a); // and goes on as one note
+  await b.write("Daily/1.md", want.replace("# Today", "# Monday")); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.deepEqual([await p.files(), await p.read("Daily/1.md")], [["Daily/1.md"], want.replace("# Today", "# Monday") + "later\n"]);
+  await cleanup();
+});
+
+test("the same new note, typed in while it becomes one: what was typed is in it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "alice\n"); await b.write("n.md", "bob\n");
+  await sync(a);
+  b.vault.beforeWrite = async (p) => { b.vault.beforeWrite = async () => {}; await b.write(p, "bob\ntyped\n"); };
+  assert.deepEqual((await sync(b)).conflicts, []); await sync(a);
+  for (const p of [a, b]) assert.deepEqual([await p.files(), await p.read("n.md")], [["n.md"], "alice\nbob\ntyped\n"]);
+  await cleanup();
+});
+
+test("an old copy of a note keeps both files (joining, a folder picked later): lines deleted long ago do not come back", async () => {
+  const { a, b, ch, cleanup } = await trio();
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], [], [], [], ".obsidian"));
+  b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, b.vault.transport);
+  await a.write("n.md", "one\ndeleted long ago\n"); await sync(a); await sync(b);
+  await b.write("n.md", "one\ndeleted long ago\nbob\n");
+  await a.write("n.md", "one\n"); await sync(a);
+  const d = new Peer(join(dirname(a.root), "dave")), id = await newIdentity();
+  await mkdir(d.root);
+  await d.write("n.md", "one\ndeleted long ago\ndave\n");
+  await a.vault.addMember(id.recipient, "dave", w.signerOf(id.signing));
+  d.vault = await Vault.join(new NodeFiles(d.root), id, ch.transport(), a.vault.vaultId!);
+  await sync(d);
+  assert.deepEqual([await d.read("n.md"), (await d.files()).length], ["one\n", 2]);
+  await a.write("n.md", "one\nnew\n"); await sync(a); // this edit comes down in the same sync as bob's pick
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["."], [], [], [], ".obsidian"));
+  b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, b.vault.transport);
+  await sync(b);
+  assert.deepEqual([await b.read("n.md"), (await b.files()).length], ["one\nnew\n", 3]);
+  await cleanup();
+});
+
+test("union of two texts", () => {
+  const t = (a: string, b: string) => union(a, b)!.text;
+  assert.equal(t("a", "b"), "a\nb");
+  assert.equal(t("a\nb", "a\nb\nc\n"), "a\nb\nc\n");
+  assert.equal(t("", "b"), "b");
+  assert.equal(t("a\n", ""), "a\n");
+  assert.equal(t("---\nk: 1\n---", "text"), "---\nk: 1\n---\ntext");
+  assert.equal(t("text\n", "---\nk: 1\n---\ntext\n"), "---\nk: 1\n---\ntext\n");
+  assert.equal(t("---\n---\n", "---\ntags:\n  - x\n---\n"), "---\ntags:\n  - x\n---\n");
+  const u = union("---\ntags:\n  - x\n---\n", "---\ntags:\n  - y\n---\n")!;
+  assert.deepEqual([u.text, u.dropped], ["---\ntags:\n  - x\n---\n", [["tags", "tags:\n  - y"]]]);
 });
 
 test("nothing lost: a device offline for a while edits a note the others changed many times", async () => {
@@ -868,4 +1053,253 @@ test("joining: the vault's Obsidian settings replace the device's own (no confli
   assert.equal(await a.read(".obsidian/hotkeys.json"), "only bob has this", "the device's other settings are shared");
   assert.deepEqual([await a.read(".obsidian/workspace-mobile.json"), await b.read(".obsidian/workspace-mobile.json")], ["alice's open tabs", "bob's open tabs"]);
   await rm(tmp, { recursive: true, force: true });
+});
+
+test("typed in a file while its new version downloads: what was typed stays, and the next sync merges it", async () => {
+  const { a, b, cleanup } = await pair();
+  for (const f of ["n.md", "pic.png", "gone.md"]) await a.write(f, "old\n");
+  await sync(a); await sync(b);
+  await a.write("n.md", "old\nalice\n"); await a.write("pic.png", "alice"); await a.write("new.md", "alice\n"); await unlink(join(a.root, "gone.md"));
+  await sync(a);
+  const asked: string[] = [];
+  b.vault.beforeWrite = async (p) => { // the editor saves what bob typed, after the folder was read
+    asked.push(p);
+    if (p === "n.md") await b.write(p, "bob\nold\n");
+    else await b.write(p, `bob ${p}`);
+  };
+  await b.vault.pullChanges();
+  b.vault.beforeWrite = async () => {};
+  assert.deepEqual(asked.sort(), ["gone.md", "n.md", "new.md", "pic.png"]);
+  assert.deepEqual([await b.read("n.md"), await b.read("pic.png"), await b.read("new.md"), await b.read("gone.md")], ["bob\nold\n", "bob pic.png", "bob new.md", "bob gone.md"]);
+  await sync(b); await sync(a); await sync(b);
+  assert.equal(await a.read("n.md"), "bob\nold\nalice\n", "both edits");
+  const texts = await Promise.all((await a.files()).map((f) => a.read(f)));
+  assert.equal(await a.read("new.md"), "alice\nbob new.md\n", "a new note on both: one note");
+  for (const t of ["alice", "bob pic.png", "bob gone.md"]) assert.ok(texts.includes(t), `kept: ${t}`);
+  assert.deepEqual(await b.files(), await a.files());
+  await cleanup();
+});
+
+test("typed on after an upload that merged with someone's edit, before the merged note came down: still one note", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "one\ntwo\nthree\n"); await sync(a); await sync(b);
+  await a.write("n.md", "one\nalice\ntwo\nthree\n"); await sync(a);
+  await b.write("n.md", "one\ntwo\nthree\nbob\n");
+  await b.vault.pushChanges(); // merged in the vault; bob's file is still his own
+  await b.write("n.md", "one\ntwo\nthree\nbob typed on\n");
+  for (const v of [b, a, b]) assert.deepEqual((await sync(v)).conflicts, []);
+  for (const v of [a, b]) assert.deepEqual([await v.read("n.md"), await v.files()], ["one\nalice\ntwo\nthree\nbob typed on\n", ["n.md"]]);
+  await cleanup();
+});
+
+test("a file saved again as it was does not hold up its new version", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "old\n"); await sync(a); await sync(b);
+  await a.write("n.md", "new\n"); await sync(a);
+  b.vault.beforeWrite = (p) => b.write(p, "old\n");
+  await b.vault.pullChanges();
+  assert.equal(await b.read("n.md"), "new\n");
+  await cleanup();
+});
+
+test("restore and go back before the newest versions came down: no conflict copy, everyone gets the choice", async () => {
+  const { a, b, cleanup } = await pair();
+  for (const [n, p] of [["1", "p1"], ["2", "p2"]]) { await a.write("n.md", `${n}\n`); await a.write("p.png", p); await sync(a); await sync(b); }
+  const first = (await b.vault.log()).filter((r) => r.path === "p.png").at(-1)!.rev;
+  await a.write("n.md", "3\n"); await a.write("p.png", "p3"); await a.write("late.png", "late"); await sync(a);
+  await b.vault.fetchChanges(); // cut before the files
+  await b.vault.restoreVersion("n.md", (await b.vault.versions("n.md")).at(-1)!.rev);
+  await sync(b); await sync(a);
+  assert.deepEqual([await a.read("n.md"), await a.files()], ["1\n", ["late.png", "n.md", "p.png"]]);
+
+  await a.write("p.png", "p4"); await sync(a);
+  await b.vault.fetchChanges();
+  await b.vault.restoreTo("", first);
+  await sync(b); await sync(a);
+  assert.deepEqual([await a.read("p.png"), await a.files()], ["p1", ["n.md", "p.png"]]);
+  await cleanup();
+});
+
+test("a big first upload goes out in parts; deletes only after all of it, but a change of case at once", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("0old.bin", "x"); await a.write("case.bin", "case"); await sync(a);
+  await unlink(join(a.root, "0old.bin"));
+  await rename(join(a.root, "case.bin"), join(a.root, "Case.bin"));
+  for (let i = 100; i < 240; i++) await a.write(`f${i}.bin`, new Uint8Array(250 * 1024).fill(i)); // 35 MB
+  const lists: string[] = [], plan = a.vault.engine.planPush.bind(a.vault.engine);
+  a.vault.engine.planPush = (l, s) => { if (l) lists.push(l); return plan(l, s); };
+  const r = await a.vault.pushChanges();
+  assert.equal(lists.length, 2);
+  assert.ok(lists.every((l) => l.length < 50 * 1024 * 1024));
+  assert.ok(!JSON.parse(lists[1])["f150.bin"].bytes, "sent with the first part");
+  assert.ok(r.pushed_paths.indexOf("0old.bin") > r.pushed_paths.indexOf("f200.bin"), "in the last part");
+  assert.ok(r.pushed_paths.indexOf("case.bin") < r.pushed_paths.indexOf("Case.bin"));
+  assert.deepEqual(await a.vault.pendingChanges(), []);
+  await sync(b);
+  assert.deepEqual(await b.files(), await a.files());
+  await cleanup();
+});
+
+test("a sync with nothing new writes nothing", async () => {
+  const { a, cleanup } = await pair();
+  await a.write("n.md", "note\n"); await a.write("p.png", "pic");
+  const old = new Date(Date.now() - 60_000);
+  for (const f of ["n.md", "p.png", ".tgsyncignore"]) await utimes(join(a.root, f), old, old);
+  await sync(a); await sync(a);
+  const wrote: string[] = [], write = a.vault.files.write.bind(a.vault.files);
+  a.vault.files.write = (p, d, m) => { wrote.push(p); return write(p, d, m); };
+  await sync(a);
+  assert.deepEqual(wrote, []);
+  await cleanup();
+});
+
+const notesOf = async (p: Peer) => (await readdir(join(p.root, NOTES_DIR))).sort();
+const reopen = async (p: Peer, ch: FakeChannel, who: string) => { p.vault = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport(who)); };
+
+test("notes are saved apart: one edit writes one of their files; a state of 0.3.31 is taken over", async () => {
+  const { a, ch, cleanup } = await pair();
+  for (let i = 0; i < 100; i++) await a.write(`${i}.md`, `note ${i}\n`);
+  await sync(a);
+  const before = await notesOf(a);
+  await a.write("7.md", "note 7, changed\n"); await sync(a);
+  const after = await notesOf(a);
+  assert.equal(after.filter((n) => !before.includes(n)).length, 1);
+  assert.equal(after.length, before.length, "the old one is gone");
+
+  await writeFile(join(a.root, ENGINE_FILE), a.vault.engine.save()); // all in one file
+  await rm(join(a.root, NOTES_DIR), { recursive: true });
+  await reopen(a, ch, "alice");
+  assert.equal(a.vault.engine.text("7.md"), "note 7, changed\n");
+  await a.write("8.md", "note 8, changed\n"); await sync(a);
+  await reopen(a, ch, "alice");
+  assert.equal(a.vault.engine.text("8.md"), "note 8, changed\n");
+  assert.equal((await notesOf(a)).length, before.length);
+  await cleanup();
+});
+
+test("a notes file is lost: the vault is read again from the group, with one history", async () => {
+  const { a, ch, cleanup } = await pair();
+  await a.write("n.md", "1\n"); await sync(a);
+  await a.write("n.md", "1\n2\n"); await sync(a);
+  const log = await a.vault.log();
+  await unlink(join(a.root, NOTES_DIR, (await notesOf(a))[0]));
+  await reopen(a, ch, "alice");
+  const r = await sync(a);
+  assert.deepEqual([r.pushed_paths, r.conflicts, await a.files()], [[], [], ["n.md"]]);
+  assert.deepEqual(await a.vault.pendingChanges(), []);
+  assert.deepEqual(await a.vault.log(), log);
+  await cleanup();
+});
+
+test("a damaged notes file is written again after the group was read once more", async () => {
+  const { a, ch, cleanup } = await pair();
+  await a.write("n.md", "1\n"); await sync(a);
+  const file = join(a.root, NOTES_DIR, (await notesOf(a))[0]), good = await readFile(file);
+  await writeFile(file, "");
+  await reopen(a, ch, "alice"); await sync(a);
+  assert.deepEqual(await readFile(file), good);
+  await cleanup();
+});
+
+test("killed while a download writes: what it wrote is not sent as an edit, also with newer edits in the group", async () => {
+  for (const more of [false, true]) {
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("n.md", "one\n"); await a.write("m.md", "m\n"); await sync(a); await sync(b);
+    await a.write("n.md", "one\nadded\n"); await a.write("m.md", "m2\n"); await sync(a);
+    const f = b.vault.files, write = f.write.bind(f);
+    let wrote = 0;
+    f.write = async (p, ...rest) => {
+      if (wrote && p.startsWith(".tgsync/")) throw new Error("killed");
+      if (p.endsWith(".md")) wrote++;
+      return write(p, ...rest);
+    };
+    await assert.rejects(b.vault.pullChanges(), /killed/);
+    assert.equal(wrote, 2);
+    if (more) { await a.write("n.md", "one\nadded\nlater\n"); await sync(a); }
+    await reopen(b, ch, "bob");
+    assert.deepEqual((await sync(b)).pushed_paths, []);
+    await sync(a);
+    const want = { "m.md": "m2\n", "n.md": more ? "one\nadded\nlater\n" : "one\nadded\n" };
+    assert.deepEqual([await all(a), await all(b)], [want, want]);
+    await cleanup();
+  }
+});
+
+test("two people make the same edit: it is there once", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "one\n"); await sync(a); await sync(b);
+  await a.write("n.md", "one\ntwo\n"); await b.write("n.md", "one\ntwo\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.deepEqual(await all(p), { "n.md": "one\ntwo\n" });
+  await cleanup();
+});
+
+test("a renamed note typed in while the sync reads it is still a rename at the next sync", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("old.md", "one\ntwo\nthree\n"); await sync(a); await sync(b);
+  await b.write("old.md", "one by B\ntwo\nthree\n");
+  await mv(a, "old.md", "new.md"); await a.write("new.md", "one\ntwo\nthree\nfour\n");
+  const f = a.vault.files, read = f.read.bind(f);
+  let once = true;
+  f.read = async (p) => { if (p === "new.md" && once) { once = false; await a.write("new.md", "one\ntwo\nthree\nfour\nfive\n"); } return read(p); };
+  assert.deepEqual((await sync(a)).pushed_paths, []);
+  await sync(a); assert.equal(a.vault.renamed.size, 0);
+  await sync(b); await sync(a); await sync(b);
+  const want = { "new.md": "one by B\ntwo\nthree\nfour\nfive\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
+  await cleanup();
+});
+
+test("a new note made between upload and download, which someone else made too: one note", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("day.md", "# Day\nfrom A\n"); await sync(a);
+  await b.vault.pushChanges(); await b.write("day.md", "# Day\nfrom B\n"); await b.vault.pullChanges();
+  assert.deepEqual((await sync(b)).conflicts, []);
+  await sync(a);
+  const want = { "day.md": "# Day\nfrom A\nfrom B\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
+  await cleanup();
+});
+
+test("a synced file whose name is no longer allowed is not sent as deleted", async () => {
+  const { a, cleanup } = await pair();
+  const bad = `${"d".repeat(120)}/${"f".repeat(120)}.png`; // too long: a name with ":" cannot be made on Windows
+  await a.write(bad, "x");
+  a.vault.engine.materialized(JSON.stringify({ ...JSON.parse(a.vault.engine.synced()), [bad]: "0".repeat(64) }));
+  assert.ok(!(await a.vault.pendingChanges()).some((c) => c.path === bad));
+  await cleanup();
+});
+
+test("a message too big to be a record or a member list is not downloaded", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  await sync(a);
+  const ids = [await ch.transport().send(KIND.record, new Uint8Array(9)), await ch.transport().send(KIND.descriptor, new Uint8Array(9)), await ch.transport().send(KIND.join, new Uint8Array(9))];
+  for (const p of [a, b]) {
+    const t = p.vault.transport, iter = t.iterAfter, fetch = t.fetch;
+    t.iterAfter = async function* (id) { for await (const m of iter(id)) yield ids.includes(m.id) ? { ...m, size: 33 * 1024 * 1024 } : m; };
+    t.fetch = (id) => { assert.ok(!ids.includes(id), `downloaded ${id}`); return fetch(id); };
+  }
+  await a.write("n.md", "note\n"); await sync(a); await sync(b);
+  assert.equal(await b.read("n.md"), "note\n");
+  assert.deepEqual(await a.vault.pendingRequests(), []);
+  assert.equal((await Vault.discover(b.vault.transport, b.vault.me)).size, 1);
+  await cleanup();
+});
+
+test("a join request still waits until it is deleted, or we were let in and removed again", async () => {
+  const { a, ch, cleanup } = await pair();
+  const me = await newIdentity(), t = ch.transport("carol"), id = a.vault.vaultId!;
+  const waits = (msg: number) => Vault.stillAsking(t, me, id, msg);
+  const first = await Vault.postJoinRequest(t, me, id, "carol");
+  await sync(a);
+  assert.ok(await waits(first));
+  await a.vault.acceptRequest((await a.vault.pendingRequests())[0]);
+  await a.vault.removeMember("carol");
+  assert.ok(!await waits(first), "let in, then removed");
+  const second = await Vault.postJoinRequest(t, me, id, "carol");
+  assert.ok(await waits(second));
+  assert.equal((await a.vault.pendingRequests()).length, 1);
+  ch.messages.delete(second);
+  assert.ok(!await waits(second), "deleted");
+  await cleanup();
 });

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Descriptors: who the members are, and the vault keys wrapped to each of them (PROTOCOL.md section 4).
 
+use std::collections::BTreeSet;
+
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -252,14 +254,19 @@ pub fn build(
     Ok(canon(&body).into_bytes())
 }
 
+/// [`inspect`]: an admin changed the vault key at this point, to a key we do not hold.
+pub const OTHER_KEY: &str = "the vault key changed here to one we do not hold";
+
 /// Start of the error for a descriptor of a version we do not know: the vault needs a newer tgsync.
 pub const NEWER: &str = "This vault uses a newer tgsync. Update tgsync";
 
 pub fn parse(data: &[u8]) -> Result<Value> {
     let d: Value = serde_json::from_slice(data).map_err(|e| err(format!("malformed descriptor: {e}")))?;
     let v = d.get("v").and_then(Value::as_i64);
-    if !matches!(v, Some(1..=3)) {
-        return Err(err(format!("{NEWER} (descriptor version {})", d.get("v").unwrap_or(&Value::Null))));
+    match v {
+        Some(1..=3) => {}
+        Some(v) if v > 3 => return Err(err(format!("{NEWER} (descriptor version {v})"))),
+        _ => return Err(err("malformed descriptor: bad version")),
     }
     let mut need = vec!["vault_id", "epoch", "members", "roster", "proof", "proof_epoch", "keycheck"];
     if v >= Some(2) {
@@ -276,8 +283,54 @@ pub fn parse(data: &[u8]) -> Result<Value> {
     Ok(d)
 }
 
+/// Is `data`, a descriptor of a version we do not know, really from this vault: its id, and signed (as in v2)
+/// by one of `admins`? Else anyone in the group could stop everyone's sync by posting a high version number.
+pub fn newer_is_real(data: &[u8], vault_id: Option<&str>, admins: &[String]) -> bool {
+    let Ok(d) = serde_json::from_slice::<Value>(data) else {
+        return false;
+    };
+    let ours = vault_id.is_none() || d.get("vault_id").and_then(Value::as_str) == vault_id;
+    ours && d
+        .get("signer")
+        .and_then(Value::as_str)
+        .is_some_and(|s| admins.iter().any(|a| a == s))
+        && check_sig(&d).is_ok()
+}
+
 fn b64d(v: &Value) -> Result<Vec<u8>> {
     v.as_str().and_then(|s| B64.decode(s).ok()).ok_or_else(|| err("bad base64"))
+}
+
+/// The v2 signature: by `signer`, over every other field.
+fn check_sig(d: &Value) -> Result<()> {
+    let pk: [u8; 32] = d["signer"]
+        .as_str()
+        .and_then(|s| B64.decode(s).ok())
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| err("bad signer key"))?;
+    let sig: [u8; 64] = b64d(&d["sig"])?.try_into().map_err(|_| err("bad signature"))?;
+    let mut body = d.clone();
+    body.as_object_mut().ok_or_else(|| err("malformed descriptor"))?.remove("sig");
+    let msg = [SIG_DOMAIN, canon(&body).as_bytes()].concat();
+    VerifyingKey::from_bytes(&pk)
+        .and_then(|k| k.verify(&msg, &Signature::from_bytes(&sig)))
+        .map_err(|_| err("descriptor signature is invalid"))
+}
+
+/// The ids listed in the clear must be exactly the roster's members: the role rules are checked on the ids, so a
+/// roster that says something else could swap a member (an owner too) for another key.
+fn check_ids(d: &Value, members: &[Member]) -> Result<()> {
+    let clear: BTreeSet<&str> = d["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
+    let ids: Vec<String> = members.iter().map(Member::id).collect();
+    if clear != ids.iter().map(String::as_str).collect() {
+        return Err(err("the listed members do not match the roster"));
+    }
+    Ok(())
 }
 
 /// v2: the signature must verify, and the signer must be an admin: of the vault's last accepted
@@ -292,18 +345,7 @@ fn check_v2(d: &Value, prev: Option<Roles>, enforce: bool) -> Result<V2> {
         return Err(err("descriptor has no admins"));
     }
     let signer = d["signer"].as_str().ok_or_else(|| err("malformed descriptor: signer"))?;
-    let pk: [u8; 32] = B64
-        .decode(signer)
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| err("bad signer key"))?;
-    let sig: [u8; 64] = b64d(&d["sig"])?.try_into().map_err(|_| err("bad signature"))?;
-    let mut body = d.clone();
-    body.as_object_mut().unwrap().remove("sig");
-    let msg = [SIG_DOMAIN, canon(&body).as_bytes()].concat();
-    VerifyingKey::from_bytes(&pk)
-        .and_then(|k| k.verify(&msg, &Signature::from_bytes(&sig)))
-        .map_err(|_| err("descriptor signature is invalid"))?;
+    check_sig(d)?;
     let allowed = prev.map_or(&admins[..], |p| p.admins);
     if !allowed.iter().any(|a| a == signer) {
         return Err(err("descriptor not signed by an admin"));
@@ -486,6 +528,9 @@ pub fn accept(
             return Err(err("a viewer is not a member"));
         }
     }
+    if !trusted && v2 {
+        check_ids(&d, &members)?;
+    }
     check_kept_signers(&roles, prev, &members, !trusted)?;
     *ring = candidate;
     let (admins, owners, viewers) = roles.map_or((None, None, None), |r| (Some(r.admins), Some(r.owners), r.viewers));
@@ -563,8 +608,13 @@ pub fn inspect(data: &[u8], ring: &KeyRing, expected_vault_id: Option<&str>, pre
     if digest != sha(&body) {
         return Err(err("descriptor proof does not match body"));
     }
-    if d["keycheck"].as_str() != Some(keycheck(ring.key(epoch)?, vault_id, epoch).as_str()) {
-        return Err(err("descriptor keycheck mismatch"));
+    let same_key = ring
+        .key(epoch)
+        .is_ok_and(|k| d["keycheck"].as_str() == Some(keycheck(k, vault_id, epoch).as_str()));
+    if !same_key {
+        // Signed by an admin, the first with a new key, and it is not the key we hold.
+        let first = v2 && prev.is_some_and(|p| p.epoch < epoch);
+        return Err(err(if first { OTHER_KEY } else { "descriptor keycheck mismatch" }));
     }
     let roster: Value = serde_json::from_slice(&ring.open(b"roster", vault_id.as_bytes(), &b64d(&d["roster"])?)?)
         .map_err(|e| err(format!("cannot read roster: {e}")))?;
@@ -592,6 +642,9 @@ pub fn inspect(data: &[u8], ring: &KeyRing, expected_vault_id: Option<&str>, pre
         if !r.viewers.iter().flatten().all(member) {
             return Err(err("a viewer is not a member"));
         }
+    }
+    if v2 {
+        check_ids(&d, &members)?;
     }
     check_kept_signers(&roles, prev_roles, &members, true)?;
     let (admins, owners, viewers) = roles.map_or((None, None, None), |r| (Some(r.admins), Some(r.owners), r.viewers));

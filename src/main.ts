@@ -8,21 +8,21 @@ import { Stopped, VaultHost, Yielded } from "../host/src/node/host.ts";
 import { Pace } from "../host/src/node/pace.ts";
 import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
 import { OfflineError } from "../host/src/transport.ts";
-import { DEVICE_IGNORE_FILE, type Report } from "../host/src/vault.ts";
+import { DEVICE_IGNORE_FILE, newReport, type Report } from "../host/src/vault.ts";
 import { DEFAULT_SKIP, KINDS, deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
-import { VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
+import { LOG_FILE, VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
-import { AcceptModal, HistoryModal, LogModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
-import { setConfigDir } from "../host/src/paths.ts";
+import { AcceptModal, HistoryModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
+import { TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
-  refused: string[]; // join requests refused (their keys): not asked again
+  refused: string[]; // join requests refused (their keys): not asked again, until let in from the settings
   folders: string[]; // the folders this device syncs (none at first: nothing leaves the device unpicked)
   skipFolders: string[]; // folders inside those that this device does not sync
   skip: string[]; // kinds of files this device does not sync (choices.ts KINDS)
   config: string[]; // the parts of the Obsidian settings this device syncs (choices.ts CONFIG; none at first)
-  asks: Ask[]; // join requests waiting, as last seen: shown at once after a restart, not asked about again
+  asks: Ask[]; // join requests in the group (refused ones too), as last seen: shown at once after a restart, not asked about again
 }
 
 const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], folders: [], skipFolders: [], skip: DEFAULT_SKIP, config: [], asks: [] };
@@ -41,11 +41,13 @@ export default class TgsyncPlugin extends Plugin {
   readOnly = false;
   /** When the last sync finished without a problem (ms; 0: not yet since Obsidian started). */
   lastSync = 0;
-  /** What sync did since Obsidian started, newest last (the Sync log window): [ms, text]. */
+  /** What sync did, newest last (the Sync activity pane; kept in LOG_FILE): [ms, text]. */
   activity: [number, string][] = [];
+  private logged = false; // a line not in LOG_FILE yet
   /** Phones: the problem already shown in a notice (not repeated at every try). */
   private told: State | null = null;
-  /** ms to wait after the last edit before uploading. */
+  /** ms to wait after the last edit before uploading. Not much longer: Android stops our timers (and so the
+   *  upload) once the app is in the background. History shows the pieces of one long text as one change (ONE_CHANGE). */
   editDelay = 5_000;
   /** This account's Pace: how much Telegram wants us to slow down now (1 = not at all). */
   pace(): Pace { return Pace.of(this.setup.profile()); }
@@ -58,8 +60,12 @@ export default class TgsyncPlugin extends Plugin {
    *  a new join message seen while syncing triggers a look at once. */
   askEvery(): number { return 10 * 60_000 * this.pace().now(); }
   private lastAsk = 0;
+  /** A join message came, and no look for requests has worked since. */
+  private asked = false;
   /** Admins: people asking to join, until let in or refused (shown in the status bar). */
-  pending: Ask[] = [];
+  get pending(): Ask[] { return this.settings.asks.filter((r) => !this.settings.refused.includes(r.recipient)); }
+  /** Admins: people refused whose request is still there: they can still be let in (settings). */
+  get refused(): Ask[] { return this.settings.asks.filter((r) => this.settings.refused.includes(r.recipient)); }
   private tab: TgsyncSettingTab | null = null;
   private bar!: HTMLElement;
   /** The sync run now, if any. */
@@ -78,13 +84,12 @@ export default class TgsyncPlugin extends Plugin {
     setConfigDir(this.app.vault.configDir); // the built-in rules (per-device UI state, this plugin) live there
     const saved = await this.loadData() as Partial<Settings> | null;
     this.settings = { ...DEFAULTS, ...saved };
-    this.pending = this.settings.asks;
     if (typeof this.settings.skipFolders === "string") this.settings.skipFolders = (this.settings.skipFolders as string).split(/[\n,]/).map((f) => f.trim()).filter(Boolean); // before 0.3.30: text
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
     this.bar.onClickEvent((e) => this.clickBar(e));
     this.registerView(SYNC_VIEW, (leaf) => new SyncView(leaf, this));
-    this.addCommand({ id: "activity", name: "Sync activity (files, progress, pause, speed)", callback: () => void this.openActivity() });
+    this.addCommand({ id: "activity", name: "Sync activity (what synced, problems, progress, pause, speed)", callback: () => void this.openActivity() });
     this.addRibbonIcon("refresh-cw", "Sync now (tgsync)", () => this.sync(true));
     this.addCommand({ id: "sync", name: "Sync now", callback: () => this.sync(true) });
     this.addCommand({
@@ -108,7 +113,6 @@ export default class TgsyncPlugin extends Plugin {
       id: "waiting", name: "People waiting to join",
       callback: () => (this.pending.length ? this.openSettings() : new Notice("tgsync: no one is waiting to join.")),
     });
-    this.addCommand({ id: "log", name: "Sync log (what synced, and problems)", callback: () => new LogModal(this.app, this).open() });
     // next to Obsidian's own "Open version history" (Obsidian Sync's, which says it is unable without Sync)
     this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!this.host?.cfg() || !(file instanceof TFile)) return;
@@ -117,11 +121,16 @@ export default class TgsyncPlugin extends Plugin {
     usePlatform(await this.devicePlatform());
     this.host = new VaultHost(this.folder());
     await this.host.load();
+    if (this.host.cfg()) await this.loadLog();
     // 0.3.29 saved nothing until a switch changed: no data but an ignore file there means that version (writeChoices saves now)
     if (this.host.cfg() && (saved ? !("folders" in saved) : !!await this.host.files.stat(DEVICE_IGNORE_FILE))) await this.fromOld(saved?.skip ?? ["audio", "video", "pdf", "other"]);
     this.host.onNews(() => this.autoSync());
     this.host.progress = (verb, done, total, path) => this.showProgress(verb, done, total, path); // another device changed something: fetch it now, not at the next look
     this.host.gate = () => this.unpaused ?? Promise.resolve();
+    this.host.beforeWrite = async (path) => {
+      await this.saveEditors(path);
+      for (let p = path; p; p = p.slice(0, Math.max(0, p.lastIndexOf("/")))) this.wrote.set(p, Date.now()); // its folders too: they may be new
+    };
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
     this.show(this.state);
@@ -132,9 +141,21 @@ export default class TgsyncPlugin extends Plugin {
       this.openSettings();
     });
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
-      this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
+      this.registerEvent(this.app.vault.on(ev as "modify", (f, old?: string) => { if (old) this.renamed(f.path, old); this.edited(f.path); }));
     }
     this.registerDomEvent(window, "focus", () => this.autoSync());
+    // phones: Android may stop the app in the background, before the wait after an edit ends (or mid-upload: the next start finishes it)
+    this.registerDomEvent(window.document, "visibilitychange", () => {
+      if (window.document.visibilityState === "hidden") {
+        if (this.editTimer === null) {
+          if (Platform.isMobile) void this.saveEditors().catch(() => {}); // the last words may not be on disk yet: saving them calls edited(), which syncs
+          return;
+        }
+        window.clearTimeout(this.editTimer);
+        this.editTimer = null;
+      }
+      this.autoSync();
+    });
     this.app.workspace.onLayoutReady(() => { this.schedule(); this.autoSync(); void this.firstRun(); });
   }
 
@@ -149,6 +170,10 @@ export default class TgsyncPlugin extends Plugin {
     const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
     s?.open();
     s?.openTabById(this.manifest?.id ?? "tgsync");
+  }
+
+  closeSettings(): void {
+    (this.app as unknown as { setting?: { close(): void } }).setting?.close();
   }
 
   onunload(): void {
@@ -186,8 +211,21 @@ export default class TgsyncPlugin extends Plugin {
     if (this.state === "paused") this.show("checking"); // resuming proves nothing: the next sync says
   }
 
-  private edited(): void {
+  /** What tgsync wrote or removed itself, and when: Obsidian reports those as edits too. */
+  private wrote = new Map<string, number>();
+
+  /** Told to the next upload, so the others rename their file too, instead of a delete and a new one. */
+  private renamed(path: string, old: string): void {
+    const m = this.host!.renamed, to = path.normalize("NFC"), was = old.normalize("NFC"), first = m.get(was) ?? was;
+    m.delete(was);
+    if (first !== to) m.set(to, first);
+  }
+
+  private edited(path: string): void {
+    // shortcut: a person's edit within 2 s of our own write to that file waits for the next look (30 s); compare content if that is too slow
+    if (path.endsWith(TMP_SUFFIX) || Date.now() - (this.wrote.get(path) ?? 0) < 2_000) return;
     if (this.editTimer !== null) window.clearTimeout(this.editTimer);
+    if (Platform.isMobile && window.document.visibilityState === "hidden") { this.editTimer = null; this.autoSync(); return; } // saved while leaving
     this.editTimer = window.setTimeout(() => { this.editTimer = null; this.autoSync(); }, this.editDelay);
   }
 
@@ -195,7 +233,7 @@ export default class TgsyncPlugin extends Plugin {
     if (!this.paused) void this.sync(false);
   }
 
-  /** Obsidian Sync's status menu (pause, version history, sync log, deleted files, settings), plus the activity pane. */
+  /** Obsidian Sync's status menu (pause, version history, its log as the activity pane, settings). */
   private clickBar(e: MouseEvent): void {
     if (this.pending.length) { this.askAccept(this.pending[0]); return; }
     if (this.state === "not set up" || this.state === "waiting") { this.openSettings(); return; }
@@ -205,7 +243,6 @@ export default class TgsyncPlugin extends Plugin {
     if (this.paused) item("Resume", "circle-play", () => this.resume());
     else item("Pause", "pause", () => this.pause());
     item("Version history", "history", () => new HistoryModal(this.app, this, file?.path).open()); // no open file: the whole vault
-    item("Sync log", "align-left", () => new LogModal(this.app, this).open());
     item("Sync activity", "activity", () => this.openActivity());
     item("Sync settings", "settings", () => this.openSettings());
     m.showAtMouseEvent(e);
@@ -254,7 +291,7 @@ export default class TgsyncPlugin extends Plugin {
     // phones have no status bar: say it once when sync stops working, and once when it works again
     if (Platform.isMobile) {
       if ((state === "offline" || state === "error") && this.told !== state) {
-        new Notice(state === "offline" ? "tgsync: can't reach Telegram. Your changes upload once it can. If Telegram is blocked where you are, turn on a VPN." : `tgsync: ${this.lastError}`, 10_000);
+        new Notice(`tgsync: ${this.lastError}`, 10_000);
         this.told = state;
       } else if (state === "synced" && this.told) {
         new Notice("tgsync: back in sync.");
@@ -304,6 +341,7 @@ export default class TgsyncPlugin extends Plugin {
   /** A big upload or download (the first sync, say): "Uploading 120 / 3400 files". Small ones show nothing extra. */
   private showProgress(verb: string, done: number, total: number, path: string): void {
     this.progressNow = { verb, done, total, path };
+    if (this.running && !this.paused && this.state !== "syncing") this.show("syncing"); // a file really moves
     this.drawActivity();
     if (total < 20 || this.paused) return;
     const text = `${verb} ${done} / ${total} files`;
@@ -319,7 +357,7 @@ export default class TgsyncPlugin extends Plugin {
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
   sync(loud: boolean): Promise<void> {
     if (this.paused && loud) this.resume(); // "Sync now" by hand ends a pause
-    if (loud && !this.running && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") { this.clicked = this.state; this.show("syncing"); } // on the click, not after the first step
+    if (loud && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") { if (!this.running) this.clicked = this.state; this.show("syncing"); } // on the click, not after the first step
     if (this.running) { this.again = true; return this.running; }
     this.running = (async () => {
       do {
@@ -329,6 +367,7 @@ export default class TgsyncPlugin extends Plugin {
     })().finally(() => {
       this.running = this.progressNow = null;
       this.pace().fast = false;
+      void this.saveLog();
       this.progressNotice?.hide(); this.progressNotice = null;
       this.drawActivity();
     });
@@ -342,24 +381,34 @@ export default class TgsyncPlugin extends Plugin {
     // a run that does not finish proves nothing new: "synced" (an edit may wait) and "syncing" (just let in) become "checking"
     const was = this.clicked ?? this.state, before = was === "synced" || was === "syncing" ? "checking" : was;
     this.clicked = null;
-    this.show(this.paused ? "paused" : "syncing");
+    if (this.paused) this.show("paused");
+    else if (loud) this.show("syncing");
+    else if (was === "not set up" || was === "waiting") this.show("checking"); // else as it was, until a file moves (showProgress)
+    const pushed = newReport(), pulled = newReport(); // filled in as it goes: a sync cut off tells what it did too
     try {
-      await this.lookForRequests(false); // first: a request shows in seconds, not after the files (at most every askEvery())
+      if (this.lastAsk) await this.lookForRequests(); // before the files: a request shows in seconds. Not when Obsidian just started: the notes first
       await this.saveEditors();
-      const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => {
-        if (this.takeConfig) { await v.takeVaultConfig(); this.takeConfig = false; }
-        const r = [await v.pushChanges(), await v.pullChanges(), v.asks, v.readOnly] as const;
-        this.setup.remember(v);
-        return r;
+      await this.host!.use(async (v) => {
+        try {
+          if (this.takeConfig) { await v.takeVaultConfig(); this.takeConfig = false; }
+          await v.pushChanges(undefined, pushed);
+          await v.pullChanges(pulled);
+          this.setup.remember(v);
+          this.readOnly = v.readOnly;
+        } finally { this.asked ||= v.asks > 0; }
       });
-      this.readOnly = readOnly;
-      this.tell(pushed, pulled, loud);
-      this.record(pushed, pulled);
+      const { all, fresh } = this.problems(pushed, pulled, true);
+      this.tell(pushed, pulled, loud ? all : fresh, loud);
+      this.record(pushed, pulled, fresh);
       this.warnObsidianSync();
       this.lastSync = Date.now();
       this.show(this.paused ? "paused" : "synced"); // paused during the last file: still paused
-      await this.lookForRequests(asks > 0);
+      await this.lookForRequests();
     } catch (e) {
+      pushed.skipped.length = pulled.skipped.length = 0; // the next sync finds these again
+      const { fresh } = this.problems(pushed, pulled, false);
+      this.tell(pushed, pulled, fresh, false);
+      this.record(pushed, pulled, fresh);
       if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known
       if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Disconnect: leave() takes it from here
       if (e instanceof Yielded) { // a person's action runs now; this sync goes on after it
@@ -375,19 +424,48 @@ export default class TgsyncPlugin extends Plugin {
     }
   }
 
-  private note(text: string): void {
-    this.activity.push([Date.now(), text]);
-    if (this.activity.length > 500) this.activity.splice(0, 100);
+  /** The problem lines of the last finished sync: told once, not at every sync. */
+  private seen = new Set<string>();
+
+  /** What a sync skipped and its problems, each once (push and pull both find them); `fresh`: not told yet. */
+  private problems(pushed: Report, pulled: Report, finished: boolean): { all: string[]; fresh: string[] } {
+    const all = [...new Set([...[...pushed.skipped, ...pulled.skipped].map((s) => `Skipped: ${s}`), ...[...pushed.problems, ...pulled.problems].map((s) => `Problem: ${s}`)])];
+    const fresh = all.filter((s) => !this.seen.has(s));
+    this.seen = new Set(finished ? all : [...this.seen, ...all]); // gone, then back: told again
+    return { all, fresh };
   }
 
-  /** One line per file a sync touched, for the Sync log. */
-  private record(pushed: Report, pulled: Report): void {
+  private note(text: string): void {
+    const last = this.activity.at(-1);
+    if (last?.[1] === text) { last[0] = Date.now(); return; } // offline for hours: one line, not one per try
+    this.activity.push([Date.now(), text]);
+    if (this.activity.length > 500) this.activity.splice(0, this.activity.length - 500);
+    this.logged = true;
+  }
+
+  private async loadLog(): Promise<void> {
+    try { this.activity = JSON.parse(new TextDecoder().decode(await this.host!.files.read(LOG_FILE))) as [number, string][]; } catch { /* none yet */ }
+  }
+
+  private saving: Promise<void> = Promise.resolve();
+  /** One write after the other: two at once would share a temp file and damage the log. */
+  private saveLog(): Promise<void> {
+    return this.saving = this.saving.then(async () => {
+      if (!this.logged || !this.host?.cfg()) return;
+      this.logged = false;
+      await this.host.files.write(LOG_FILE, new TextEncoder().encode(JSON.stringify(this.activity)), Date.now()).catch(() => { this.logged = true; });
+    });
+  }
+
+  /** One line per file a sync touched, for the Sync activity pane. */
+  private record(pushed: Report, pulled: Report, problems: string[]): void {
     for (const p of pushed.pushed_paths) this.note(this.app.vault.getAbstractFileByPath(p) ? `Uploaded ${p}` : `Deleted ${p} (the others get the delete)`);
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
+    for (const [p, to] of pulled.renamed) this.note(`Renamed ${p} to ${to} (renamed on another device)`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
-    for (const s of [...pushed.skipped, ...pulled.skipped]) this.note(`Skipped: ${s}`);
-    for (const s of [...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
+    for (const s of [...pushed.merged, ...pulled.merged]) this.note(s);
+    for (const s of problems) this.note(s);
   }
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */
@@ -420,14 +498,15 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   /** Admins: someone asks to join? Ask at once whether to let them in; the request then waits in the
-   *  status bar until let in or refused (never asked again if refused). `news`: a join message just came. */
-  private async lookForRequests(news: boolean): Promise<void> {
-    if (!news && Date.now() - this.lastAsk < this.askEvery()) return;
+   *  status bar until let in or refused (never asked again if refused). */
+  private async lookForRequests(): Promise<void> {
+    if (!this.asked && Date.now() - this.lastAsk < this.askEvery()) return;
     this.lastAsk = Date.now();
     let reqs: Ask[];
     try {
       reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : []));
     } catch { return; } // next time
+    this.asked = false;
     const known = new Set(this.pending.map((r) => r.recipient));
     this.setPending(reqs);
     for (const r of this.pending) if (!known.has(r.recipient)) this.askAccept(r);
@@ -437,22 +516,22 @@ export default class TgsyncPlugin extends Plugin {
     new AcceptModal(this.app, this, r).open();
   }
 
-  /** Let in or refused: no longer waiting. */
+  /** Let in: no longer waiting, nor refused. */
   decided(r: Ask): void {
-    this.setPending(this.pending.filter((p) => p.recipient !== r.recipient));
+    this.settings.refused = this.settings.refused.filter((k) => k !== r.recipient);
+    this.setPending(this.settings.asks.filter((p) => p.recipient !== r.recipient));
   }
 
-  /** The requests waiting now (but refused ones), shown and kept for the next start. */
+  /** The requests in the group now, shown and kept for the next start. */
   setPending(reqs: Ask[]): void {
-    this.pending = this.settings.asks = reqs.filter((r) => !this.settings.refused.includes(r.recipient));
+    this.settings.asks = reqs;
     this.show(this.state);
     void this.save();
   }
 
-  async refuse(r: Ask): Promise<void> {
-    this.settings.refused.push(r.recipient);
-    await this.save();
-    this.decided(r);
+  refuse(r: Ask): void {
+    this.settings.refused = [...new Set([...this.settings.refused, r.recipient])];
+    this.setPending(this.settings.asks);
   }
 
   private warnedSync = false;
@@ -470,21 +549,21 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   /** Only what needs the user's attention; quiet otherwise (like Obsidian Sync). */
-  private tell(pushed: Report, pulled: Report, loud: boolean): void {
+  private tell(pushed: Report, pulled: Report, problems: string[], loud: boolean): void {
     for (const [path, copy] of [...pushed.conflicts, ...pulled.conflicts]) {
       new Notice(`tgsync: ${path} was changed on two devices at once. Both versions are kept: the other one is "${copy}".`, 15_000);
     }
-    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) new Notice(`tgsync: ${s}`, 15_000);
+    for (const s of problems) new Notice(`tgsync: ${s.replace(/^\w+: /, "")}`, 15_000);
     if (loud) {
-      const n = pushed.pushed_paths.length, m = pulled.written.length + pulled.deleted.length;
+      const n = pushed.pushed_paths.length, m = pulled.written.length + pulled.deleted.length + pulled.renamed.length;
       new Notice(`tgsync: ${n || m ? [n && `${n} uploaded`, m && `${m} downloaded`].filter(Boolean).join(", ") : "everything is up to date"}`);
     }
   }
 
-  /** Write what is typed in open notes to disk first (Obsidian saves with a short delay). */
-  private async saveEditors(): Promise<void> {
+  /** Write what is typed in open notes (or only in `path`) to disk first (Obsidian saves with a short delay). */
+  private async saveEditors(path?: string): Promise<void> {
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
-      if (leaf.view instanceof MarkdownView) await leaf.view.save();
+      if (leaf.view instanceof MarkdownView && (!path || leaf.view.file?.path === path)) await leaf.view.save();
     }
   }
 

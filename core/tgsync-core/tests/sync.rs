@@ -53,6 +53,7 @@ fn push_plans_new_changed_deleted_and_folders() {
             size: 0,
             mtime: 0.0,
             content: Content::Dir,
+            from: None,
         },
     );
     let mut synced = BTreeMap::new();
@@ -141,6 +142,7 @@ fn materialize_writes_remote_changes_but_never_local_edits() {
         .iter()
         .map(|o| match o {
             DiskOp::Write { path, .. } => format!("write {path}"),
+            DiskOp::Move { from, to } => format!("move {from} {to}"),
             DiskOp::Delete { path } => format!("delete {path}"),
             other => format!("{other:?}"),
         })
@@ -189,6 +191,7 @@ fn a_file_replaced_by_a_folder_is_deleted_first() {
             size: 0,
             mtime: 0.0,
             content: Content::Dir,
+            from: None,
         },
     );
     let synced: BTreeMap<String, String> = [("a".to_string(), "aa".to_string())].into();

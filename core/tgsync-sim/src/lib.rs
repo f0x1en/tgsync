@@ -54,6 +54,7 @@ fn local_file(path: &str, content: &str) -> LocalFile {
             size: 0,
             mtime: 0.0,
             content: Content::Dir,
+            from: None,
         }
     } else if path == BIG {
         // A big file: its chunks went up before the record (here only the blob is simulated).
@@ -63,6 +64,7 @@ fn local_file(path: &str, content: &str) -> LocalFile {
             size: 1 << 30,
             mtime: 0.0,
             content: Content::Big(blob),
+            from: None,
         }
     } else if is_text_path(path) {
         LocalFile {
@@ -70,6 +72,7 @@ fn local_file(path: &str, content: &str) -> LocalFile {
             size: content.len() as u64,
             mtime: 0.0,
             content: Content::Text(content.to_owned()),
+            from: None,
         }
     } else {
         LocalFile {
@@ -77,6 +80,7 @@ fn local_file(path: &str, content: &str) -> LocalFile {
             size: 1,
             mtime: 0.0,
             content: Content::Small(vec![]),
+            from: None,
         }
     }
 }
@@ -131,6 +135,8 @@ struct Client {
     vault: Vault,
     /// path -> content: the text of a note, or a content id that stands in for other file bytes.
     disk: BTreeMap<String, String>,
+    /// new path -> path at the last sync, for the renames the host was told about.
+    renamed: BTreeMap<String, String>,
 }
 
 pub struct Sim {
@@ -149,6 +155,8 @@ pub struct Sim {
     touched: Vec<(usize, i64, String)>,
     /// A protocol v1 vault (see `with_version`).
     v1: bool,
+    /// Files renamed on disk because someone else renamed the note.
+    moves: usize,
     /// Message ids of odd records (see `weird_record`): no edit in them has to survive.
     odd: BTreeSet<i64>,
     /// (client, group length) when a client re-joined with a fresh vault: its queued re-sends are
@@ -169,6 +177,8 @@ pub struct Stats {
     /// Records sealed with an older epoch than the newest the group had at that point
     /// (the writer had not pulled a key rotation yet).
     pub stale_epoch: usize,
+    /// Notes renamed on another client's disk.
+    pub moves: usize,
 }
 
 /// An age identity derived from the seed, so member ids (and conflict-copy names) replay exactly.
@@ -237,6 +247,7 @@ impl Sim {
             .map(|p| Client {
                 vault: Vault::new(p, None),
                 disk: BTreeMap::new(),
+                renamed: BTreeMap::new(),
             })
             .collect();
         Sim {
@@ -251,6 +262,7 @@ impl Sim {
             touched: vec![],
             text_promised: vec![],
             v1,
+            moves: 0,
             odd: BTreeSet::new(),
             rejoined: vec![],
             texts_by_sha: BTreeMap::new(),
@@ -286,7 +298,8 @@ impl Sim {
             self.overreach();
             return;
         }
-        match self.rng.below(10) {
+        match self.rng.below(11) {
+            10 => self.rename(c),
             0..=2 => self.edit(c),
             3 => self.toggle_dir(c),
             4 => self.delete(c),
@@ -557,6 +570,35 @@ impl Sim {
         self.clients[c].disk.remove(&path);
     }
 
+    fn rename(&mut self, c: usize) {
+        let files: Vec<String> = self.clients[c]
+            .disk
+            .iter()
+            .filter(|(_, d)| *d != DIR)
+            .map(|(p, _)| p.clone())
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let from = files[self.rng.below(files.len())].clone();
+        let to = PATHS[self.rng.below(PATHS.len())].to_string();
+        let cl = &mut self.clients[c];
+        if cl.disk.contains_key(&to) || is_text_path(&from) != is_text_path(&to) || (from == BIG) != (to == BIG) {
+            return;
+        }
+        let told = self.rng.chance(80); // else Obsidian was closed: a delete and a new file
+        self.trace
+            .push(format!("c{c} rename {from} to {to}{}", if told { "" } else { " (not told)" }));
+        let at = self.group.len() as i64;
+        self.touched.extend([(c, at, from.clone()), (c, at, to.clone())]);
+        let content = cl.disk.remove(&from).unwrap();
+        cl.disk.insert(to.clone(), content);
+        let first = cl.renamed.remove(&from).unwrap_or(from);
+        if told {
+            cl.renamed.insert(to, first);
+        }
+    }
+
     /// Upload local changes as one record (planned by `tgsync_core::sync::plan_push`). Faults:
     /// Telegram refusing the upload (flood wait); crash after posting but before marking the files
     /// synced; Telegram delivering the same upload twice.
@@ -569,7 +611,11 @@ impl Sim {
         let disk: BTreeMap<String, LocalFile> = clients[c]
             .disk
             .iter()
-            .map(|(p, content)| (p.clone(), local_file(p, content)))
+            .map(|(p, content)| {
+                let mut f = local_file(p, content);
+                f.from = clients[c].renamed.get(p).cloned();
+                (p.clone(), f)
+            })
             .collect();
         let (seq, plan) = v.plan_push(&disk, &mut || hex8(rng.bytes::<8>())).unwrap();
         if plan.is_empty() {
@@ -626,6 +672,7 @@ impl Sim {
             self.promised.push((c, msg_id, p.clone(), sha.clone())); // the sha it uploaded
         }
         self.clients[c].vault.pushed(&plan);
+        self.clients[c].renamed.clear();
     }
 
     /// Replay the log and write the tree to disk. `lag`: the newest messages may not be visible yet.
@@ -679,6 +726,13 @@ impl Sim {
                 // v1: a note came as a plain put; its text is known by its sha.
                 DiskOp::Write { path, sha, .. } if is_text_path(&path) => cl.disk.insert(path, texts.get(&sha).cloned().unwrap_or(sha)),
                 DiskOp::Write { path, sha, .. } => cl.disk.insert(path, sha),
+                DiskOp::Move { from, to } => {
+                    let text = cl.disk.remove(&from).expect("a move of a file that is not there");
+                    let over = cl.disk.insert(to, text);
+                    assert_eq!(over, None, "a move onto a file");
+                    self.moves += 1;
+                    None
+                }
                 DiskOp::Delete { path } => cl.disk.remove(&path),
                 DiskOp::Mkdir { path } => cl.disk.insert(path, DIR.into()),
                 DiskOp::Rmdir { path } => cl.disk.remove(&path),
@@ -747,7 +801,7 @@ impl Sim {
         for (i, cl) in self.clients.iter().enumerate() {
             let v =
                 Vault::load(cl.vault.replica.me.clone(), &cl.vault.save().unwrap()).map_err(|e| format!("c{i}: vault load failed: {e}"))?;
-            if v.synced != cl.vault.synced || v.resend != cl.vault.resend || v.sent_seq != cl.vault.sent_seq {
+            if v.synced != cl.vault.synced || v.resend != cl.vault.resend || v.sent != cl.vault.sent || v.sent_seq != cl.vault.sent_seq {
                 return Err(format!(
                     "c{i}: saving and loading the vault changes its synced map, re-send queue or seq"
                 ));
@@ -819,6 +873,7 @@ impl Sim {
     fn check_nothing_lost(&self) -> Result<Stats, String> {
         let mut stats = Stats {
             messages: self.group.len(),
+            moves: self.moves,
             ..Default::default()
         };
         // Content counts as kept only at its own path or at a conflict copy of it (content ids repeat
@@ -1097,6 +1152,7 @@ mod tests {
         let t = sim.trace.join("\n");
         assert!(t.contains("makes folder") && t.contains("removes folder"), "no folder actions");
         assert!(t.contains("video.bin"), "no big-file actions");
+        assert!(sim.moves > 0, "no note renamed on another disk");
         let tree = &sim.clients[0].vault.replica.tree;
         assert!(
             tree.nodes.values().any(|n| n.blob.get("chunks").is_some_and(|c| c.is_array())),

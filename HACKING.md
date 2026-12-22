@@ -40,7 +40,9 @@ use), and `seqs/<vault id>`, the last record seq posted in that vault, so a re-j
 (the older `seqs.json` is still read). While Obsidian keeps the Keychain as plain text (Linux without a keyring),
 `KeyMirror` keeps a copy of tgsync's entries in the vault's local storage and puts them back after Obsidian wipes the
 Keychain on getting a keyring; once encrypted, the copy is deleted.
-Local state: `.tgsync/engine.json` (the engine's saved state; no keys) and `.tgsync/local.json` (stat cache, log,
+Local state: `.tgsync/engine.json` (the engine's saved state; no keys), `.tgsync/notes/` (the notes' edit histories, in up to 64
+files named by their content: an edit writes one new file, then `engine.json`, then the old one goes; if one is missing, the
+vault is read again from the group), `.tgsync/activity.json` (the Sync activity log) and `.tgsync/local.json` (stat cache, log,
 note versions, problems). One sync runs at a time per folder: in the plugin a lock in memory (one Obsidian process
 per vault); in tests and scripts `.tgsync/lock` (the process's id; a lock left by a process that is gone is taken over).
 `.tgsync/config.json` `chat` is the group's invite link (the group is found by it). Old versions of a file come

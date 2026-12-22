@@ -48,7 +48,8 @@ Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
   with HKDF-derived subkeys for content, Ed25519 signatures on records and membership descriptors.
   Removing a member rotates the key; replays are ignored, dropped messages reported, tampering rejected.
 - **Conflict-free merging.** Text notes merge with [Loro](https://loro.dev) (a CRDT), so concurrent edits
-  converge on every replica; other files keep both versions.
+  converge on every replica; other files keep both versions. A note renamed on one device is renamed on
+  the others; the same new note made on two devices (a daily note) becomes one.
 - **Deterministic simulation testing.** `core/tgsync-sim` runs N clients against a fake Telegram group
   with injected faults. A seed picks every action and fault, so any failure replays exactly; after each
   run every replica must hold the same tree and every disk must match it.
@@ -116,7 +117,7 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
   8x, and every calm 3 days lower it one step, back to the set speed. Both are kept on the device,
   with the keys. Nothing about it is sent anywhere.
   The Sync activity pane (click the status bar, then Sync activity) shows the file syncing now, a progress bar, the
-  slow-down and any Telegram wait. Pause holds syncing before the next file; Speed up (its cost is shown beside it) ignores the learned
+  slow-down, any Telegram wait, and the log (the last 500 lines, kept on this device). Pause holds syncing before the next file; Speed up (its cost is shown beside it) ignores the learned
   slow-down until that sync ends. Telegram's own waits always hold.
 * Speed is bounded by Telegram and your network: ~100 MB took ~4 minutes each way through a proxy.
 

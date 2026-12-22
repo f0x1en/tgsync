@@ -6,7 +6,7 @@ import { InputMedia, Long, MemoryStorage, MtArgumentError, MtPeerNotFoundError, 
 import { caption, parseCaption } from "../protocol.ts";
 import { TransportError, type Message, type Transport } from "../transport.ts";
 import { env, platform } from "../platform.ts";
-import { watchConnection, whileReachable } from "./reachable.ts";
+import { watchConnection, whileReachable, withConnectLimit } from "./reachable.ts";
 import { checkProfileName } from "./home.ts";
 import { Pace } from "./pace.ts";
 
@@ -63,12 +63,13 @@ function makeClient(creds: Creds, profile: string): TelegramClient {
     storage: new MemoryStorage(),
     crypto: m.crypto,
     platform: m.platform,
-    transport: m.transport,
+    transport: withConnectLimit(m.transport),
     // tgsync reports one clear error instead of mtcute's connection chatter; TGSYNC_DEBUG=1 shows every call
     logLevel: env("TGSYNC_DEBUG") ? 4 : 0,
     updates: false,
     // the default middlewares; a flood wait (also a short one mtcute waits out itself) slows the account down
-    network: { middlewares: networkMiddlewares.basic({ floodWaiter: { onBeforeWait: (_ctx, s) => pace.flood(s) } }) },
+    // the file connections stay open 10 min, not 1: the first note after a quiet minute need not connect again
+    network: { inactivityTimeout: 10 * 60_000, middlewares: networkMiddlewares.basic({ floodWaiter: { onBeforeWait: (_ctx, s) => pace.flood(s) } }) },
   });
   const tg = new TelegramClient({ client: base });
   paces.set(tg, pace);
@@ -82,8 +83,7 @@ function unreachable(profile: string, creds: Creds, e: unknown): TransportError 
     return new TransportError(`Can't reach Telegram through the proxy ${creds.proxy} (${why}).\n` +
       "Is the proxy running? Start it and try again.\n(The proxy is set in tgsync's settings, Advanced.)");
   }
-  return new TransportError(`Can't reach Telegram (${why}). Check your internet. If Telegram is blocked where you are, ` +
-    "turn on a VPN, or set a proxy in tgsync's settings (Advanced) and log in again.");
+  return new TransportError(`Can't reach Telegram (${why}). Check your internet or VPN.`);
 }
 
 /** `code(where)`: `where` says where Telegram sent the login code (codeWhere). `qr`, where a second device can
@@ -345,7 +345,7 @@ export class TelegramTransport implements Transport {
         const kind = parseCaption(m.text);
         if (kind && m.media?.type === "document") {
           this.seen.set(m.id, m);
-          yield { id: m.id, kind, mine: m.isOutgoing };
+          yield { id: m.id, kind, mine: m.isOutgoing, size: m.media.fileSize };
         }
       }
     }

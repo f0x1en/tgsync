@@ -12,23 +12,51 @@ import { TMP_SUFFIX } from "../host/src/paths.ts";
 import { LockBusy, type Platform, type Store } from "../host/src/platform.ts";
 
 const buf = (d: Uint8Array): ArrayBuffer => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer;
+/** A new version of a file, complete, while the old one makes way for it (AdapterFiles.replace). */
+const DONE = ".done" + TMP_SUFFIX;
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 /** The vault through Obsidian's DataAdapter (paths are vault-relative with "/", as in Files). */
 export class AdapterFiles implements Files {
+  /** Files being replaced now. */
+  private busy = new Map<string, Promise<void>>();
   constructor(private a: DataAdapter) {}
 
   async list(dir: string) {
-    const r = await this.a.list(dir || "/");
-    return { files: r.files.map(nameOf), dirs: r.folders.map(nameOf) };
+    const r = await this.a.list(dir || "/"), files = new Set(r.files.map(nameOf));
+    for (const f of [...files]) {
+      if (!f.endsWith(DONE)) continue;
+      const name = f.slice(0, -DONE.length), path = dir ? `${dir}/${name}` : name;
+      if (this.busy.has(path)) continue;
+      files.delete(f);
+      await this.finish(path);
+      files.add(name);
+    }
+    return { files: [...files], dirs: r.folders.map(nameOf) };
+  }
+
+  /** Obsidian was killed during a replace: the new version takes its place now, if the old one is gone or half
+   *  written over (then it is the start of the new one). Else the old one still counts. */
+  private async finish(path: string): Promise<void> {
+    if (this.busy.has(path)) return this.busy.get(path);
+    const done = path + DONE;
+    if (!(await this.a.exists(done))) return;
+    if (!(await this.a.exists(path))) return this.a.rename(done, path);
+    const now = new Uint8Array(await this.a.readBinary(path)), next = await this.a.readBinary(done), all = new Uint8Array(next);
+    if (now.length < all.length && now.every((b, i) => b === all[i])) await this.a.writeBinary(path, next);
+    await this.a.remove(done);
   }
 
   async stat(path: string): Promise<Stat | null> {
-    const s = await this.a.stat(path).catch(() => null);
+    const look = () => this.a.stat(path).catch(() => null);
+    const s = await look() ?? (await this.finish(path), await look());
     return s && { type: s.type === "folder" ? "dir" : "file", size: s.size, mtime: s.mtime };
   }
 
-  async read(path: string): Promise<Uint8Array> { return new Uint8Array(await this.a.readBinary(path)); }
+  async read(path: string): Promise<Uint8Array> {
+    const get = async () => new Uint8Array(await this.a.readBinary(path));
+    return get().catch(async () => { await this.finish(path); return get(); });
+  }
 
   // shortcut: the adapter has no ranged read, so a file is read whole once; fine for notes and photos,
   // upgrade if phones must sync files bigger than their memory.
@@ -42,10 +70,24 @@ export class AdapterFiles implements Files {
     if (d && !(await this.a.exists(d))) await this.a.mkdir(d);
   }
 
-  /** The adapter's rename does not replace an existing file: remove it first. */
-  private async replace(tmp: string, path: string): Promise<void> {
-    if (await this.a.exists(path)) await this.a.remove(path);
-    await this.a.rename(tmp, path);
+  /** The adapter's rename does not replace an existing file. The new version is marked as complete first, so if
+   *  Obsidian is killed in between, the next look finds it. A file Obsidian shows is written over in place: if it
+   *  went away, even for a moment, Obsidian would close the open note. */
+  private replace(tmp: string, path: string, mtime?: number): Promise<void> {
+    const run = (async () => {
+      if (!(await this.a.exists(path))) return this.a.rename(tmp, path);
+      const done = path + DONE;
+      if (await this.a.exists(done)) await this.a.remove(done);
+      await this.a.rename(tmp, done);
+      if (/(^|\/)\./.test(path)) { // hidden from Obsidian (our state, settings)
+        await this.a.remove(path);
+        return this.a.rename(done, path);
+      }
+      await this.a.writeBinary(path, await this.a.readBinary(done), mtime === undefined ? undefined : { mtime });
+      await this.a.remove(done);
+    })().finally(() => this.busy.delete(path));
+    this.busy.set(path, run.catch(() => {}));
+    return run;
   }
 
   async writer(path: string): Promise<Writer> {
@@ -64,14 +106,25 @@ export class AdapterFiles implements Files {
     await this.parent(path);
     try {
       await this.a.writeBinary(tmp, buf(data), { mtime });
-      await this.replace(tmp, path);
+      await this.replace(tmp, path, mtime);
     } catch (e) {
       await this.a.remove(tmp).catch(() => {});
       throw e;
     }
   }
 
-  remove(path: string): Promise<void> { return this.a.remove(path); }
+  async remove(path: string): Promise<void> {
+    if (await this.a.exists(path + DONE)) await this.a.remove(path + DONE);
+    await this.a.remove(path);
+  }
+
+  /** An open note stays open (its tab follows), and links to it are not rewritten here: the others' edits of those come by themselves. */
+  async move(from: string, to: string): Promise<void> {
+    if (await this.a.exists(to)) throw new Error("the new name is taken");
+    await this.parent(to);
+    await this.a.rename(from, to);
+  }
+
   mkdir(path: string): Promise<void> { return this.a.mkdir(path); }
 
   async rmdirIfEmpty(path: string): Promise<boolean> {

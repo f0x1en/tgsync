@@ -66,4 +66,4 @@ and a notice names the fix. The work goes from the bottom up: first the reason t
 - Step 6: pane log and Add folder done (e1313b5). Skeleton rows skipped: lists now come from this device in milliseconds.
 - Step 1: done (PR #44). A cut download now saves what it wrote (review finding).
 - Also: text cut to what is needed, let-in window, waiting list kept across restarts.
-- Step 7: the user tests on PC and phone, then 0.4.0.
+- Step 7: the user tests on PC and phone, then 0.3.32.
