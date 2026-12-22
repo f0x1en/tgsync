@@ -1192,9 +1192,10 @@ test("a notes file is lost: the vault is read again from the group, with one his
 
 test("a synced file whose name is no longer allowed is not sent as deleted", async () => {
   const { a, cleanup } = await pair();
-  await a.write("bad:name.png", "x");
-  a.vault.engine.materialized(JSON.stringify({ ...JSON.parse(a.vault.engine.synced()), "bad:name.png": "0".repeat(64) }));
-  assert.ok(!(await a.vault.pendingChanges()).some((c) => c.path === "bad:name.png"));
+  const bad = `${"d".repeat(120)}/${"f".repeat(120)}.png`; // too long: a name with ":" cannot be made on Windows
+  await a.write(bad, "x");
+  a.vault.engine.materialized(JSON.stringify({ ...JSON.parse(a.vault.engine.synced()), [bad]: "0".repeat(64) }));
+  assert.ok(!(await a.vault.pendingChanges()).some((c) => c.path === bad));
   await cleanup();
 });
 
