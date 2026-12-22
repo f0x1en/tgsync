@@ -231,6 +231,27 @@ test("removed member cannot read new files; late joiner gets full history", asyn
   await cleanup();
 });
 
+test("one long text sent in pieces is one history entry; a longer pause or someone else's edit begins a new one", async () => {
+  const { a, b, cleanup } = await pair();
+  const put = async (d: typeof a, text: string) => { await d.write("long.md", text); await sync(d); };
+  await put(a, "an example of a lo\n");
+  await put(a, "an example of a long text, i'm ty\n");
+  await put(a, "an example of a long text, i'm typing\n");
+  await sync(b);
+  await put(b, "an example of a long text, i'm typing\nbob\n");
+  await sync(a);
+  await put(a, "an example of a long text, i'm typing\nbob\nalice\n");
+  const each = await a.vault.log("long.md"), some = await a.vault.log("long.md", 50, [], "", 300);
+  assert.equal(each.length, 5);
+  assert.deepEqual(some.map((r) => [r.first, r.rev]), [[each[0].rev, each[0].rev], [each[1].rev, each[1].rev], [each[4].rev, each[2].rev]]);
+  const alice = each[0].by;
+  assert.equal((await a.vault.log("long.md", 50, [], alice, 300)).length, 2, "bob's edit still parts them when only alice's are listed");
+  const log = (a.vault as any).state.d.log.filter((r: any) => r[5] === "long.md").sort((x: any, y: any) => x[0] - y[0]);
+  log[0][2] -= 1000; // the first piece, long before the second
+  assert.equal((await a.vault.log("long.md", 50, [], "", 300)).length, 4);
+  await cleanup();
+});
+
 test("history filters (person, folder) apply before the limit, so older rows still show", async () => {
   const { a, b, cleanup } = await pair();
   await b.write("d/old.md", "bob");

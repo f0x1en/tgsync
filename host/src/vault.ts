@@ -886,16 +886,26 @@ export class Vault {
   }
 
   /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops;
-   *  `by`: only this member's (id). Both before `limit`. */
-  async log(path?: string, limit = 50, skip: string[] = [], by = "") {
+   *  `by`: only this member's (id). Both before `limit`. `gap` (seconds; 0: no): uploads of one file by one member, each
+   *  within `gap` of the one before and nothing else done to the file between, are one entry: the newest, with the oldest's `first`. */
+  async log(path?: string, limit = 50, skip: string[] = [], by = "", gap = 0) {
     const names = this.memberNames();
-    let rows = skip.length || by ? this.state.d.log.filter((r) => !skip.includes(r[4]) && (!by || r[3] === by)) : this.state.d.log;
+    const first = new Map<LogRow, LogRow>(), inner = new Set<LogRow>(), last = new Map<string, LogRow>();
+    if (gap) for (const r of [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      const p = last.get(r[5]);
+      if (p && p[4] === "put" && r[4] === "put" && p[3] === r[3] && r[2] - p[2] <= gap) { first.set(r, first.get(p) ?? p); inner.add(p); }
+      last.set(r[5], r);
+    }
+    let rows = this.state.d.log.filter((r) => !inner.has(r) && !skip.includes(r[4]) && (!by || r[3] === by));
     if (path) {
       const dir = path.replace(/\/+$/, "") + "/";
       rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
     }
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
-      .map(([msg, i, ts, a, op, p, other]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other }));
+      .map((r) => {
+        const [msg, i, ts, a, op, p, other] = r, f = first.get(r) ?? r;
+        return { rev: `${msg}.${i}`, first: `${f[0]}.${f[1]}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other };
+      });
   }
 
   /** Files deleted and not back since, newest first, each with its last uploaded version

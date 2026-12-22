@@ -46,9 +46,9 @@ export default class TgsyncPlugin extends Plugin {
   private logged = false; // a line not in LOG_FILE yet
   /** Phones: the problem already shown in a notice (not repeated at every try). */
   private told: State | null = null;
-  /** ms to wait after the last edit before uploading: over Obsidian's 2 s between saves, so typing on is one upload.
-   *  Short, as Android stops our timers (and so the upload) once the app is in the background. */
-  editDelay = 3_000;
+  /** ms to wait after the last edit before uploading. Not much longer: Android stops our timers (and so the
+   *  upload) once the app is in the background. History shows the pieces of one long text as one change (ONE_CHANGE). */
+  editDelay = 5_000;
   /** This account's Pace: how much Telegram wants us to slow down now (1 = not at all). */
   pace(): Pace { return Pace.of(this.setup.profile()); }
   /** ms between looks for others' changes (idle, one look is one Telegram call): 30 s, times the Pace. */

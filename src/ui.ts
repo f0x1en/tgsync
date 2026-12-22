@@ -161,18 +161,20 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const hour = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-type Row = { rev: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null };
+type Row = { rev: string; first?: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null };
 const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
 /** `prefix` (a folder or file; "" = the whole vault) holds `p`. */
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
 const STALE = new Error("stale");
+/** One person's uploads of one note, less than this apart (seconds), show as one change: a pause while typing is no new one. */
+const ONE_CHANGE = 5 * 60;
 
 /** Version history, as in Obsidian Sync: every change by day on the left (of a file or folder, of one person, all or
  *  only changes (no deletes, no new folders), or only deleted files), the chosen one on the right with what it changed and one button to put it back. One person
  *  picked: undo all they changed. "…": the folder back to that point. Same words as on the web. */
 export class HistoryModal extends Modal {
   private prefix: string;
-  private what = "all"; // all, changes (no deletes, no new folders) or deleted (only files deleted and not back)
+  private what = "all"; // all, each (all, not grouped), changes (no deletes, no new folders) or deleted (only files deleted and not back)
   private by = ""; // one person's changes (member id); "": everyone's
   private people = new Map<string, string>(); // id -> name, of everyone seen in a list
   private who!: DropdownComponent;
@@ -205,7 +207,7 @@ export class HistoryModal extends Modal {
       })
       .addDropdown((d) => {
         d.selectEl.setAttr("aria-label", "What");
-        d.addOption("all", "All changes").addOption("changes", "Only changes").addOption("deleted", "Deleted files")
+        d.addOption("all", "All changes").addOption("changes", "Only changes").addOption("deleted", "Deleted files").addOption("each", "Each upload")
           .onChange((v) => { this.what = v; void this.draw(); });
       });
     this.undoEl = el.createDiv();
@@ -222,7 +224,7 @@ export class HistoryModal extends Modal {
       const rows: Row[] = only // the filters apply before the newest 200 are taken
         ? (await this.plugin.setup.deleted(fresh, prefix, by))
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
-        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by);
+        : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, what === "each" ? 0 : ONE_CHANGE);
       if (gen !== this.gen) throw STALE;
       for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
       this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
@@ -289,7 +291,7 @@ export class HistoryModal extends Modal {
   private change(r: Row): ReturnType<TgsyncPlugin["setup"]["change"]> {
     const k = `${r.path}\n${r.rev}`, had = this.changes.get(k);
     if (had) return had;
-    const c = this.plugin.setup.change(r.path, r.rev);
+    const c = this.plugin.setup.change(r.path, r.rev, r.first);
     this.changes.set(k, c);
     const drop = () => { if (this.changes.get(k) === c) this.changes.delete(k); };
     c.then((x) => { if (x.later) drop(); }, drop);

@@ -331,10 +331,10 @@ export class VaultSetup {
 
   /** History entry `rev` of `path` (an upload or a delete): the version uploaded before it (`prev`, null: none) and,
    *  as text (null: not a text file, or not kept), that one (`before`, "" if none) and this upload (`after`). `later`: Telegram is
-   *  not connected now, so a text is missing that a later look can show. */
-  change(path: string, rev: string): Promise<{ prev: string | null; before: string | null; after: string | null; later: boolean }> {
+   *  not connected now, so a text is missing that a later look can show. `first`: the oldest upload of a grouped entry. */
+  change(path: string, rev: string, first = rev): Promise<{ prev: string | null; before: string | null; after: string | null; later: boolean }> {
     return this.host.peek(async (v) => { // read only: not after a running sync
-      const n = (r: string) => r.split(".").map(Number), [m, i] = n(rev);
+      const n = (r: string) => r.split(".").map(Number), [m, i] = n(first);
       const vs = await v.versions(path, Infinity);
       const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
       // not kept here, or Telegram not connected yet: shown as "cannot be shown", the buttons still work
@@ -349,10 +349,10 @@ export class VaultSetup {
     });
   }
 
-  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`, `by`: as in Vault.log. */
-  history(prefix: string, fresh = true, skip: string[] = [], by = "") {
-    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip, by); })
-      : this.host.peek((v) => v.log(prefix.trim(), 200, skip, by));
+  /** Who changed what in `prefix` ("" = everywhere), newest first. `fresh`: as in versions(). `skip`, `by`, `gap`: as in Vault.log. */
+  history(prefix: string, fresh = true, skip: string[] = [], by = "", gap = 0) {
+    return fresh ? this.host.use(async (v) => { await v.fetchChanges(); return v.log(prefix.trim(), 200, skip, by, gap); })
+      : this.host.peek((v) => v.log(prefix.trim(), 200, skip, by, gap));
   }
 
   /** `prefix` back as it was right after history entry `rev`; `dry`: only say what would change.

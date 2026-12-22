@@ -463,7 +463,8 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await a.sync(false);
     writeFileSync(join(A, "rec.md"), "two\n");
     await a.sync(false);
-    const v = new HistoryModal(a.app, a, "rec.md");
+    const v: any = new HistoryModal(a.app, a, "rec.md");
+    v.what = "each";
     v.onOpen();
     assert.equal(v.titleEl.text, "Version history");
     const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
@@ -478,6 +479,11 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.deepEqual(menus.at(-1)!.items.map((i) => i.title), ["Go back to here"]);
     items(v).at(-1).clicked({}); // the oldest
     await until(() => right.kids[1]?.kids[0]?.text === "First version.");
+    const one: any = new HistoryModal(a.app, a, "rec.md"); // as it opens: both edits, seconds apart, are one change
+    one.onOpen();
+    await until(() => panes(one)[1]?.kids[1]?.kids.some((k: any) => k.text === "two\n"));
+    assert.equal(items(one).length, 1);
+    assert.equal(panes(one)[1].kids[1].kids[0].text, "First version.", "compared with before the first of them");
     const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
     let go = button(right, "Restore").click();
     const q = modals.at(-1)!;
