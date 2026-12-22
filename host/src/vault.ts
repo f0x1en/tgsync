@@ -81,6 +81,8 @@ interface Local {
   requests?: { to: number; found: JoinRequest[] };
   /** Notes others made since the last finished download, not written here yet. */
   arrived?: string[];
+  /** Files a download is writing: path -> new sha. Still here at the next sync: that download was killed (see landed()). */
+  landing?: Synced;
 }
 
 /** What a big-file upload has posted so far. `parts`: sha256 (hex) of each posted chunk's plain bytes. */
@@ -160,6 +162,7 @@ export class Vault {
   private cache = new Map<number, Uint8Array>();
   private cached = 0; // bytes in `cache`
   private notes: Set<string> | null = null; // names in NOTES_DIR
+  private suspect = new Set<string>(); // of these, the ones there when the state could not be loaded: maybe damaged, written again
 
   private constructor(public files: Files, public me: Identity, public transport: Transport, public engine: w.Engine,
                       public state: LocalState, private ignored: (rel: string) => boolean) {
@@ -205,6 +208,7 @@ export class Vault {
     // No usable state: read the group again from its start, and the history with it.
     const state = await LocalState.load(files, !engine);
     const v = new Vault(files, me, transport, engine ?? new w.Engine(me.secret, me.recipient, signing, undefined), state, ig);
+    if (!engine) v.suspect = new Set(await savedNotes(files));
     v.adoptSeq();
     return v;
   }
@@ -235,9 +239,10 @@ export class Vault {
   private async saveEngine(): Promise<void> {
     const names = this.engine.shards(), there = this.notes ??= new Set(await savedNotes(this.files));
     for (const n of names) {
-      if (there.has(n)) continue;
+      if (there.has(n) && !this.suspect.has(n)) continue;
       await this.files.write(`${NOTES_DIR}/${n}`, this.engine.shard(n), Date.now());
       there.add(n);
+      this.suspect.delete(n);
     }
     await this.files.write(ENGINE_FILE, this.engine.saveMain(), Date.now());
     for (const n of there) {
@@ -466,7 +471,7 @@ export class Vault {
   /** A new note here that someone else made too since the last sync (both from one template, say): the file gets the
    *  lines of both and counts as made from the vault's, so it stays one note. */
   private async joinNew(rep: Report): Promise<void> {
-    if (this.readOnly || !this.state.d.arrived) return;
+    if (this.readOnly || !this.state.d.arrived?.length) return;
     const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
     for (const p of this.state.d.arrived) {
       if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
@@ -573,7 +578,11 @@ export class Vault {
       }
     }
     await this.post(rep, files, unreadable, content, moves, true);
-    for (const [to, from] of told) if (this.renamed.get(to) === from) this.renamed.delete(to); // not one renamed meanwhile
+    const left = parse<Synced>(this.engine.synced());
+    for (const [to, from] of told) {
+      if (moves.get(to) === from && left[from]) continue; // its new name could not be read: next time
+      if (this.renamed.get(to) === from) this.renamed.delete(to); // not one renamed meanwhile
+    }
     delete this.state.d.uploads; // all posted: nothing to resume
     await this.state.save();
   }
@@ -629,6 +638,20 @@ export class Vault {
   }
 
   // ------------------------------------------------------------ materialize
+  /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here. */
+  private async landed(): Promise<void> {
+    const landing = this.state.d.landing;
+    if (!landing) return;
+    const synced = parse<Synced>(this.engine.synced());
+    for (const [p, sha] of Object.entries(landing)) {
+      if (synced[p] !== sha && (await this.files.stat(p))?.type === "file" && await this.hashFile(p).catch(() => "") === sha) synced[p] = sha;
+    }
+    this.engine.materialized(JSON.stringify(synced));
+    await this.saveEngine();
+    delete this.state.d.landing;
+    await this.state.save();
+  }
+
   private async payloadOf(msgId: number): Promise<Uint8Array> {
     let p = this.cache.get(msgId);
     if (!p) {
@@ -716,6 +739,11 @@ export class Vault {
       await this.pruneEmpty(parentOf(onDisk(p)), tree);
     };
     const total = plan.ops.filter((op) => op.op !== "move" && !this.ignores(op.path) && !unreadable.has(op.path)).length;
+    const writes = plan.ops.filter((op) => op.op === "write" && !this.ignores(op.path));
+    if (writes.length) {
+      this.state.d.landing = Object.fromEntries(writes.map((op) => [op.path, op.sha]));
+      await this.state.save();
+    }
     const kept = new Set<string>(); // new names of notes that could not be renamed now: the next sync does it
     let done = 0;
     for (const op of plan.ops) {
@@ -800,7 +828,9 @@ export class Vault {
       this.engine.materialized(JSON.stringify(synced));
       await this.saveEngine();
     }
-    if (!cut && !offline) delete this.state.d.arrived;
+    // A note made here meanwhile keeps theirs from coming down: the next push joins the two.
+    delete this.state.d.landing;
+    if (!cut && !offline) this.state.d.arrived = this.state.d.arrived?.filter((p) => tree[p] && synced[p] === undefined && !this.ignores(p));
     await this.state.save();
     if (cut) throw cut;
     if (offline) throw offline; // what was written is saved; the next pull does the rest
@@ -817,6 +847,7 @@ export class Vault {
     return this.exclusive(async () => {
       await this.pull(rep);
       this.checkMember();
+      await this.landed();
       await this.materialize(rep);
       return rep;
     });
@@ -827,6 +858,7 @@ export class Vault {
     return this.exclusive(async () => {
       await this.pull(rep); // log only: needed to know the vault state
       this.checkMember();
+      await this.landed();
       await this.joinNew(rep);
       await this.push(rep, chunkSize);
       if (rep.pushed) await this.pull(rep);

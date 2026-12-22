@@ -172,8 +172,7 @@ Windows; Python and the TypeScript engine compare them exactly.)
 **Conflict copy name** for `path` written by `author` (member id) at `ts`:
 `<dir>/<stem> (conflict <author[:6]> <YYYY-MM-DD HHMM in UTC of ts>)<ext>`, where ext is the last
 `.xxx` of the file name (none if no dot, and a leading dot does not count, as Python `splitext`).
-If the whole path is then longer than 240 characters, the end of `<stem>` is cut (and spaces at the cut
-removed) until it fits, so that the copy can be uploaded again.
+The copy's path may be longer than 240 characters; it is never shortened, since every client must get the same name.
 If that name is taken (lowercase comparison, section 9), use `author[:5] + "2"`, then `"3"`, ... in place of `author[:6]`.
 
 **Ignore rules** (gitignore syntax, not synced): the built-in list in `ts/src/paths.ts`
@@ -218,7 +217,7 @@ a folder that is a folder node. Write files via a temporary name (`<name>.tgsync
 
 **Push** (local -> group): compare disk with what was last synced: changed or new files -> `put`
 (with `base`), missing files -> `delete`, new empty folders -> `mkdir`, missing synced folders -> `rmdir`.
-A file never synced here whose content the tree already has at that path is not sent.
+A file whose content the tree already has at that path is not sent.
 When only the case of a name changed, its `delete` goes before the new name's `put`.
 If the tree already holds a node with the same sha, re-use its blob (section 5). Send chunks, then
 records. Then pull again: a put that lost a race appears as a conflict copy.

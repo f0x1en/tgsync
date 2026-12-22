@@ -897,7 +897,7 @@ test("a rename comes down: typed in meanwhile, cut off before the new text, or t
     const conflicts = [];
     for (const p of [b, a, b, a]) conflicts.push(...(await sync(p)).conflicts);
     assert.deepEqual(await all(a), await all(b), what);
-    if (what === "taken") assert.ok(Object.values(await all(a)).includes("bob's own\n"));
+    if (what === "taken") assert.deepEqual([await all(a), conflicts], [{ "new.md": "zero\none\nbob's own\n" }, []], what);
     else assert.deepEqual([await all(a), conflicts], [{ "new.md": what === "cut" ? "zero\none\n" : "zero\none\nbob\n" }, []], what);
     await cleanup();
   }
@@ -1074,7 +1074,8 @@ test("typed in a file while its new version downloads: what was typed stays, and
   await sync(b); await sync(a); await sync(b);
   assert.equal(await a.read("n.md"), "bob\nold\nalice\n", "both edits");
   const texts = await Promise.all((await a.files()).map((f) => a.read(f)));
-  for (const t of ["alice", "bob pic.png", "alice\n", "bob new.md", "bob gone.md"]) assert.ok(texts.includes(t), `kept: ${t}`);
+  assert.equal(await a.read("new.md"), "alice\nbob new.md\n", "a new note on both: one note");
+  for (const t of ["alice", "bob pic.png", "bob gone.md"]) assert.ok(texts.includes(t), `kept: ${t}`);
   assert.deepEqual(await b.files(), await a.files());
   await cleanup();
 });
@@ -1187,6 +1188,76 @@ test("a notes file is lost: the vault is read again from the group, with one his
   assert.deepEqual([r.pushed_paths, r.conflicts, await a.files()], [[], [], ["n.md"]]);
   assert.deepEqual(await a.vault.pendingChanges(), []);
   assert.deepEqual(await a.vault.log(), log);
+  await cleanup();
+});
+
+test("a damaged notes file is written again after the group was read once more", async () => {
+  const { a, ch, cleanup } = await pair();
+  await a.write("n.md", "1\n"); await sync(a);
+  const file = join(a.root, NOTES_DIR, (await notesOf(a))[0]), good = await readFile(file);
+  await writeFile(file, "");
+  await reopen(a, ch, "alice"); await sync(a);
+  assert.deepEqual(await readFile(file), good);
+  await cleanup();
+});
+
+test("killed while a download writes: what it wrote is not sent as an edit, also with newer edits in the group", async () => {
+  for (const more of [false, true]) {
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("n.md", "one\n"); await a.write("m.md", "m\n"); await sync(a); await sync(b);
+    await a.write("n.md", "one\nadded\n"); await a.write("m.md", "m2\n"); await sync(a);
+    const f = b.vault.files, write = f.write.bind(f);
+    let wrote = 0;
+    f.write = async (p, ...rest) => {
+      if (wrote && p.startsWith(".tgsync/")) throw new Error("killed");
+      if (p.endsWith(".md")) wrote++;
+      return write(p, ...rest);
+    };
+    await assert.rejects(b.vault.pullChanges(), /killed/);
+    assert.equal(wrote, 2);
+    if (more) { await a.write("n.md", "one\nadded\nlater\n"); await sync(a); }
+    await reopen(b, ch, "bob");
+    assert.deepEqual((await sync(b)).pushed_paths, []);
+    await sync(a);
+    const want = { "m.md": "m2\n", "n.md": more ? "one\nadded\nlater\n" : "one\nadded\n" };
+    assert.deepEqual([await all(a), await all(b)], [want, want]);
+    await cleanup();
+  }
+});
+
+test("two people make the same edit: it is there once", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "one\n"); await sync(a); await sync(b);
+  await a.write("n.md", "one\ntwo\n"); await b.write("n.md", "one\ntwo\n");
+  await sync(a); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.deepEqual(await all(p), { "n.md": "one\ntwo\n" });
+  await cleanup();
+});
+
+test("a renamed note typed in while the sync reads it is still a rename at the next sync", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("old.md", "one\ntwo\nthree\n"); await sync(a); await sync(b);
+  await b.write("old.md", "one by B\ntwo\nthree\n");
+  await mv(a, "old.md", "new.md"); await a.write("new.md", "one\ntwo\nthree\nfour\n");
+  const f = a.vault.files, read = f.read.bind(f);
+  let once = true;
+  f.read = async (p) => { if (p === "new.md" && once) { once = false; await a.write("new.md", "one\ntwo\nthree\nfour\nfive\n"); } return read(p); };
+  assert.deepEqual((await sync(a)).pushed_paths, []);
+  await sync(a); assert.equal(a.vault.renamed.size, 0);
+  await sync(b); await sync(a); await sync(b);
+  const want = { "new.md": "one by B\ntwo\nthree\nfour\nfive\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
+  await cleanup();
+});
+
+test("a new note made between upload and download, which someone else made too: one note", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("day.md", "# Day\nfrom A\n"); await sync(a);
+  await b.vault.pushChanges(); await b.write("day.md", "# Day\nfrom B\n"); await b.vault.pullChanges();
+  assert.deepEqual((await sync(b)).conflicts, []);
+  await sync(a);
+  const want = { "day.md": "# Day\nfrom A\nfrom B\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
   await cleanup();
 });
 

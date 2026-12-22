@@ -11,7 +11,6 @@ use sha2::Digest;
 use tgsync_core::crypto::KeyRing;
 use tgsync_core::descriptor::{self, Identity, Member, Signing};
 use tgsync_core::oplog::decode_record;
-use tgsync_core::paths;
 use tgsync_core::replica::Report;
 use tgsync_core::sync::{DiskOp, LocalFile};
 use tgsync_core::vault::Vault;
@@ -331,14 +330,6 @@ fn a_change_of_case_removes_the_old_name_first() {
         assert_eq!(ops.len(), 2);
         assert!(format!("{:?}", ops[0]).starts_with("Delete"), "{ops:?}");
     }
-}
-
-#[test]
-fn a_conflict_copy_of_a_long_name_is_still_a_vault_path() {
-    let p = format!("{}/{}.png", "d".repeat(110), "ن".repeat(105));
-    let copy = paths::conflict_name(&p, "abcdef012345", 1.0);
-    assert!(copy.contains("(conflict ") && copy.ends_with(").png"));
-    assert_eq!(paths::normalize(&copy).unwrap(), copy);
 }
 
 #[test]

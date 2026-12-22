@@ -133,9 +133,9 @@ pub fn plan_push(
         if now.map(|f| &f.sha) == then || moved.contains(p) {
             continue;
         }
-        // New to this device, but the vault has just this already (our saved state was lost, or two people added the
-        // same note): a second note at the same path would become a conflict copy.
-        if then.is_none() && now.map(|f| &f.sha) == replica.tree.get(p).map(|n| &n.sha) {
+        // The vault has just this already (our saved state was lost, a download was cut off before it was saved, or two
+        // people wrote the same): sent again, it would be a conflict copy, or the same lines twice.
+        if now.is_some() && now.map(|f| &f.sha) == replica.tree.get(p).map(|n| &n.sha) {
             continue;
         }
         if push.entries.len() >= MAX_ENTRIES_PER_RECORD || push.payload.len() >= RECORD_PAYLOAD_MAX {
