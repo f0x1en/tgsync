@@ -143,6 +143,15 @@ export default class TgsyncPlugin extends Plugin {
       this.registerEvent(this.app.vault.on(ev as "modify", (f) => this.edited(f.path)));
     }
     this.registerDomEvent(window, "focus", () => this.autoSync());
+    // phones: Android may stop the app in the background, before the wait after an edit ends (or mid-upload: the next start finishes it)
+    this.registerDomEvent(window.document, "visibilitychange", () => {
+      if (window.document.visibilityState === "hidden") {
+        if (this.editTimer === null) return;
+        window.clearTimeout(this.editTimer);
+        this.editTimer = null;
+      }
+      this.autoSync();
+    });
     this.app.workspace.onLayoutReady(() => { this.schedule(); this.autoSync(); void this.firstRun(); });
   }
 
@@ -205,6 +214,7 @@ export default class TgsyncPlugin extends Plugin {
     // shortcut: a person's edit within 2 s of our own write to that file waits for the next look (30 s); compare content if that is too slow
     if (path.endsWith(TMP_SUFFIX) || Date.now() - (this.wrote.get(path) ?? 0) < 2_000) return;
     if (this.editTimer !== null) window.clearTimeout(this.editTimer);
+    if (Platform.isMobile && window.document.visibilityState === "hidden") { this.editTimer = null; this.autoSync(); return; } // saved while leaving
     this.editTimer = window.setTimeout(() => { this.editTimer = null; this.autoSync(); }, this.editDelay);
   }
 

@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, Setting, menus, modals, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Platform, Setting, menus, modals, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { HistoryModal } from "../src/ui.ts";
@@ -26,6 +26,7 @@ import { decodeInvite } from "../host/src/protocol.ts";
 import { rolesFor } from "../src/setup.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
+const page = (globalThis as any).document = { visibilityState: "visible" };
 const tmp = mkdtempSync(join(tmpdir(), "tgsync-plugin-"));
 process.env.TGSYNC_SANDBOX = join(tmp, "sb"); // keys and the "Telegram group" live in the sandbox
 delete process.env.TGSYNC_HOME;
@@ -53,7 +54,7 @@ async function start(folder: string, settings: object = {}) {
 /** Two plugins (alice's, bob's), syncing every kind of file; `fn` runs with both; both are closed after. */
 async function both(fn: (a: any, b: any) => Promise<void>) {
   const a = await start(A, { account: "alice", folders: ["."], skip: [] }), b = await start(B, { account: "bob", folders: ["."], skip: [] });
-  try { await fn(a, b); } finally { await a.onunload(); await b.onunload(); }
+  try { await fn(a, b); } finally { await a.running; await b.running; await a.onunload(); await b.onunload(); }
 }
 
 /** A Sync activity pane open in `p`'s workspace: the plugin redraws it by itself. */
@@ -263,6 +264,28 @@ test("the same problem is told once, not at every sync; Sync now tells it again;
     assert.deepEqual([told(), lines()], [1, 2]);
     unlinkSync(link);
     await b.sync(false);
+  });
+});
+
+test("the app goes to the background: a waiting edit is sent at once; back again: a look for others' changes", async () => {
+  await both(async (_a, b) => {
+    let runs = 0;
+    b.autoSync = () => { runs++; };
+    b.editDelay = 60_000;
+    const go = (to: string) => { page.visibilityState = to; b.dom.visibilitychange(); };
+    try {
+      go("hidden");
+      assert.equal(runs, 0, "nothing waits");
+      go("visible");
+      assert.equal(runs, 1);
+      for (const h of b.edits) h({ path: "leaving.md" });
+      go("hidden");
+      assert.equal(runs, 2);
+      assert.equal(b.editTimer, null, "not sent a second time");
+      Platform.isMobile = true; // Obsidian saves the last words only now: Android may stop the app before any wait ends
+      b.edits[0]({ path: "leaving.md" });
+      assert.equal(runs, 3);
+    } finally { Platform.isMobile = false; page.visibilityState = "visible"; b.stopTimers(); }
   });
 });
 

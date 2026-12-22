@@ -47,7 +47,8 @@ export class Plugin {
   registerEvent() {}
   registerView() {}
   registerObsidianProtocolHandler() {}
-  registerDomEvent() {}
+  dom: Record<string, () => void> = {};
+  registerDomEvent(_el: unknown, ev: string, f: () => void) { this.dom[ev] = f; }
   registerInterval(n: number) { return n; }
   async loadData() { return this.data; }
   async saveData(d: unknown) { this.data = d; }
