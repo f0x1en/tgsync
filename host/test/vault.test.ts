@@ -903,6 +903,18 @@ test("typed in a file while its new version downloads: what was typed stays, and
   await cleanup();
 });
 
+test("typed on after an upload that merged with someone's edit, before the merged note came down: still one note", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "one\ntwo\nthree\n"); await sync(a); await sync(b);
+  await a.write("n.md", "one\nalice\ntwo\nthree\n"); await sync(a);
+  await b.write("n.md", "one\ntwo\nthree\nbob\n");
+  await b.vault.pushChanges(); // merged in the vault; bob's file is still his own
+  await b.write("n.md", "one\ntwo\nthree\nbob typed on\n");
+  for (const v of [b, a, b]) assert.deepEqual((await sync(v)).conflicts, []);
+  for (const v of [a, b]) assert.deepEqual([await v.read("n.md"), await v.files()], ["one\nalice\ntwo\nthree\nbob typed on\n", ["n.md"]]);
+  await cleanup();
+});
+
 test("a file saved again as it was does not hold up its new version", async () => {
   const { a, b, cleanup } = await pair();
   await a.write("n.md", "old\n"); await sync(a); await sync(b);

@@ -359,7 +359,9 @@ start a new doc.
 **Replay** (in log order, after the record checks of sections 9 and 12):
 1. Import the update into doc `doc` (create it if new). A bad update skips the entry. Documents are
    kept even when their file is deleted.
-2. The node gets `sha` = SHA-256 of the doc's text after the import, `doc` = the doc id.
+2. The node gets `sha` = SHA-256 of the doc's text after the import, `doc` = the doc id. If the entry's
+   `sha` is another one (others edited too), also remember the version its writer had under that sha: it is
+   the `base` of the writer's next edit if they type on before the merged text reaches their file.
 3. Place it: if the doc already sits at another path (a conflict copy), it stays there. Else, if
    the path has no node or a node of the same doc, set it there (an edit beats a delete). If the
    path holds a plain file (no doc) whose sha is the entry's `base`, the note takes it over (e.g. a

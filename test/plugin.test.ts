@@ -1097,21 +1097,27 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
 test("Obsidian killed while a file is replaced on a phone: the old or the new version is there, never none", async () => {
   const R = join(tmp, "killed"), at = (n: string) => join(R, n);
   mkdirSync(R);
-  const data = (t: string) => new TextEncoder().encode(t), text = async (f: AdapterFiles) => new TextDecoder().decode(await f.read("n.md"));
-  for (let steps = 0; steps < 4; steps++) { // killed before change 0, 1, … of the disk
+  const data = (t: string) => new TextEncoder().encode(t), text = async (f: AdapterFiles, n = "n.md") => new TextDecoder().decode(await f.read(n));
+  // a note is written over in place, a hidden file is swapped
+  for (const name of ["n.md", ".state"]) for (let steps = 0; steps < 4; steps++) { // killed before change 0, 1, … of the disk
     for (const look of ["stat", "read", "list"] as const) {
-      writeFileSync(at("n.md"), "old");
+      writeFileSync(at(name), "old");
       const dies: any = new PhoneAdapter(R);
       let left = steps;
       for (const k of ["writeBinary", "rename", "remove"]) {
         const f = dies[k].bind(dies);
-        dies[k] = async (...a: any[]) => { if (left-- <= 0) throw new Error("killed"); return f(...a); };
+        dies[k] = async (...a: any[]) => {
+          if (left-- > 0) return f(...a);
+          if (k === "writeBinary" && a[0] === name) writeFileSync(at(name), "n"); // half written
+          throw new Error("killed");
+        };
       }
-      await assert.rejects(new AdapterFiles(dies).write("n.md", data("new"), 1000), /killed/);
+      await assert.rejects(new AdapterFiles(dies).write(name, data("new"), 1000), /killed/);
       const f = new AdapterFiles(new PhoneAdapter(R) as any);
-      if (look === "stat") assert.equal((await f.stat("n.md"))?.type, "file");
-      if (look === "list") assert.ok((await f.list("")).files.includes("n.md"));
-      assert.equal(await text(f), steps < 3 ? "old" : "new", `${steps} changes, ${look}`);
+      if (look === "stat") assert.equal((await f.stat(name))?.type, "file");
+      if (look === "list") assert.ok((await f.list("")).files.includes(name));
+      if (name === "n.md") await f.list(""); // every sync lists the folder first
+      assert.equal(await text(f, name), steps < (name === "n.md" ? 2 : 3) ? "old" : "new", `${name}, ${steps} changes, ${look}`);
       await f.list("");
       assert.deepEqual(readdirSync(R).filter((n) => n.includes(".done")), []);
       for (const n of readdirSync(R)) unlinkSync(at(n));
@@ -1122,6 +1128,12 @@ test("Obsidian killed while a file is replaced on a phone: the old or the new ve
   const [, st, seen, files] = await Promise.all([f.write("n.md", data("new"), 2000), f.stat("n.md"), text(f), f.list("")]); // looked at meanwhile
   assert.ok(st && ["old", "new"].includes(seen) && files);
   assert.deepEqual([await text(f), readdirSync(R)], ["new", ["n.md"]]);
+  const gone: string[] = [], ob: any = new PhoneAdapter(R), rm = ob.remove.bind(ob), mv = ob.rename.bind(ob);
+  ob.remove = (p: string) => { gone.push(p); return rm(p); };
+  ob.rename = (p: string, q: string) => { gone.push(p); return mv(p, q); };
+  await new AdapterFiles(ob).write("n.md", data("newer"), 3000);
+  assert.ok(!gone.includes("n.md"), "the note never goes away: Obsidian would close it");
+  assert.deepEqual([await text(f), (await f.stat("n.md"))!.mtime], ["newer", 3000]);
 });
 
 /** Obsidian's app, as far as the Keychain goes: secrets in `keychain`, local storage in `local`, encrypted or not. */

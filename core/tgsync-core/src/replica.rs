@@ -227,18 +227,23 @@ impl Replica {
         if doc.is_empty() || doc.len() > 64 || e.get("blob")?.get("payload_msg").is_some() {
             return None;
         }
-        let text = match self.texts.import(doc, inline_bytes(e, payload)?) {
+        let update = inline_bytes(e, payload)?;
+        let text = match self.texts.import(doc, update) {
             Ok(t) => t,
             Err(err) => {
                 rep.problems.push((id, format!("{path}: {err}")));
                 return None;
             }
         };
+        let sha = sha_hex(&text);
+        if let Some(theirs) = e.get("sha").and_then(Value::as_str).filter(|s| *s != sha) {
+            self.texts.remember_writer(doc, update, theirs);
+        }
         let mtime = e.get("mtime").and_then(Value::as_f64).unwrap_or(ts);
         let applied = self.tree.apply_text(
             &path,
             doc,
-            &sha_hex(&text),
+            &sha,
             text.len() as i64,
             mtime,
             e.get("base").and_then(Value::as_str),

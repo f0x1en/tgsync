@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use loro::{ExportMode, Frontiers, LoroDoc, UpdateOptions};
+use loro::{ExportMode, Frontiers, LoroDoc, UpdateOptions, ID};
 use sha2::{Digest, Sha256};
 
 use crate::{Error, Result};
@@ -339,6 +339,25 @@ impl Texts {
         self.versions.insert((doc.to_owned(), sha.clone()), d.oplog_frontiers().encode());
         self.remember_version(doc, sha);
         Ok(text)
+    }
+
+    /// Replay: `update` (imported already) was made while others edited too, so the text its writer had (sha `sha`) is
+    /// not the merged one. Keep it as a version: the writer may type on before the merged text comes down.
+    pub fn remember_writer(&mut self, doc: &str, update: &[u8], sha: &str) {
+        let Some(d) = self.docs.get(doc) else { return };
+        let Ok(meta) = LoroDoc::decode_import_blob_meta(update, false) else {
+            return;
+        };
+        // One update is one peer's operations: its last one stands for the writer's whole version.
+        let Some((peer, end)) = meta.partial_end_vv.iter().next().filter(|(_, end)| **end > 0) else {
+            return;
+        };
+        let f = Frontiers::from_id(ID::new(*peer, *end - 1));
+        // The entry only claims `sha`: check it.
+        if d.fork_at(&f).is_ok_and(|w| sha_hex(&w.get_text(TEXT).to_string()) == sha) {
+            self.versions.insert((doc.to_owned(), sha.to_owned()), f.encode());
+            self.remember_version(doc, sha.to_owned());
+        }
     }
 
     /// Writer: the update that turns the version we last synced (`doc` at text sha `base`) into

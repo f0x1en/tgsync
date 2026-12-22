@@ -29,16 +29,22 @@ export class AdapterFiles implements Files {
       const name = f.slice(0, -DONE.length), path = dir ? `${dir}/${name}` : name;
       if (this.busy.has(path)) continue;
       files.delete(f);
-      if (files.has(name)) await this.a.remove(path + DONE); // cut off before the old one went: it still counts
-      else { await this.finish(path); files.add(name); }
+      await this.finish(path);
+      files.add(name);
     }
     return { files: [...files], dirs: r.folders.map(nameOf) };
   }
 
-  /** Obsidian was killed between the two steps of a replace: the new version takes its place now. */
+  /** Obsidian was killed during a replace: the new version takes its place now, if the old one is gone or half
+   *  written over (then it is the start of the new one). Else the old one still counts. */
   private async finish(path: string): Promise<void> {
     if (this.busy.has(path)) return this.busy.get(path);
-    if (!(await this.a.exists(path)) && await this.a.exists(path + DONE)) await this.a.rename(path + DONE, path);
+    const done = path + DONE;
+    if (!(await this.a.exists(done))) return;
+    if (!(await this.a.exists(path))) return this.a.rename(done, path);
+    const now = new Uint8Array(await this.a.readBinary(path)), next = await this.a.readBinary(done), all = new Uint8Array(next);
+    if (now.length < all.length && now.every((b, i) => b === all[i])) await this.a.writeBinary(path, next);
+    await this.a.remove(done);
   }
 
   async stat(path: string): Promise<Stat | null> {
@@ -64,16 +70,21 @@ export class AdapterFiles implements Files {
     if (d && !(await this.a.exists(d))) await this.a.mkdir(d);
   }
 
-  /** The adapter's rename does not replace an existing file: remove it first. The new version is marked as
-   *  complete before that, so if Obsidian is killed in between, the next look finds it (else: a deleted file). */
-  private replace(tmp: string, path: string): Promise<void> {
+  /** The adapter's rename does not replace an existing file. The new version is marked as complete first, so if
+   *  Obsidian is killed in between, the next look finds it. A file Obsidian shows is written over in place: if it
+   *  went away, even for a moment, Obsidian would close the open note. */
+  private replace(tmp: string, path: string, mtime?: number): Promise<void> {
     const run = (async () => {
       if (!(await this.a.exists(path))) return this.a.rename(tmp, path);
       const done = path + DONE;
       if (await this.a.exists(done)) await this.a.remove(done);
       await this.a.rename(tmp, done);
-      await this.a.remove(path);
-      await this.a.rename(done, path);
+      if (/(^|\/)\./.test(path)) { // hidden from Obsidian (our state, settings)
+        await this.a.remove(path);
+        return this.a.rename(done, path);
+      }
+      await this.a.writeBinary(path, await this.a.readBinary(done), mtime === undefined ? undefined : { mtime });
+      await this.a.remove(done);
     })().finally(() => this.busy.delete(path));
     this.busy.set(path, run.catch(() => {}));
     return run;
@@ -95,7 +106,7 @@ export class AdapterFiles implements Files {
     await this.parent(path);
     try {
       await this.a.writeBinary(tmp, buf(data), { mtime });
-      await this.replace(tmp, path);
+      await this.replace(tmp, path, mtime);
     } catch (e) {
       await this.a.remove(tmp).catch(() => {});
       throw e;
