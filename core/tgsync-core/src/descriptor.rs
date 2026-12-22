@@ -286,9 +286,15 @@ pub fn parse(data: &[u8]) -> Result<Value> {
 /// Is `data`, a descriptor of a version we do not know, really from this vault: its id, and signed (as in v2)
 /// by one of `admins`? Else anyone in the group could stop everyone's sync by posting a high version number.
 pub fn newer_is_real(data: &[u8], vault_id: Option<&str>, admins: &[String]) -> bool {
-    let Ok(d) = serde_json::from_slice::<Value>(data) else { return false };
+    let Ok(d) = serde_json::from_slice::<Value>(data) else {
+        return false;
+    };
     let ours = vault_id.is_none() || d.get("vault_id").and_then(Value::as_str) == vault_id;
-    ours && d.get("signer").and_then(Value::as_str).is_some_and(|s| admins.iter().any(|a| a == s)) && check_sig(&d).is_ok()
+    ours && d
+        .get("signer")
+        .and_then(Value::as_str)
+        .is_some_and(|s| admins.iter().any(|a| a == s))
+        && check_sig(&d).is_ok()
 }
 
 fn b64d(v: &Value) -> Result<Vec<u8>> {
@@ -314,7 +320,12 @@ fn check_sig(d: &Value) -> Result<()> {
 /// The ids listed in the clear must be exactly the roster's members: the role rules are checked on the ids, so a
 /// roster that says something else could swap a member (an owner too) for another key.
 fn check_ids(d: &Value, members: &[Member]) -> Result<()> {
-    let clear: BTreeSet<&str> = d["members"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
+    let clear: BTreeSet<&str> = d["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["id"].as_str())
+        .collect();
     let ids: Vec<String> = members.iter().map(Member::id).collect();
     if clear != ids.iter().map(String::as_str).collect() {
         return Err(err("the listed members do not match the roster"));
@@ -597,7 +608,9 @@ pub fn inspect(data: &[u8], ring: &KeyRing, expected_vault_id: Option<&str>, pre
     if digest != sha(&body) {
         return Err(err("descriptor proof does not match body"));
     }
-    let same_key = ring.key(epoch).is_ok_and(|k| d["keycheck"].as_str() == Some(keycheck(k, vault_id, epoch).as_str()));
+    let same_key = ring
+        .key(epoch)
+        .is_ok_and(|k| d["keycheck"].as_str() == Some(keycheck(k, vault_id, epoch).as_str()));
     if !same_key {
         // Signed by an admin, the first with a new key, and it is not the key we hold.
         let first = v2 && prev.is_some_and(|p| p.epoch < epoch);

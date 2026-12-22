@@ -561,7 +561,11 @@ impl Replica {
                                 self.authors.insert(rec.author.clone(), rec.seq.max(prev));
                                 // Ours, and not a replay of a record we already handled: send it again.
                                 if rec.author == self.me.id() {
-                                    let fate = if why == STALE && rec.seq > prev { Fate::Stale } else { Fate::Skipped };
+                                    let fate = if why == STALE && rec.seq > prev {
+                                        Fate::Stale
+                                    } else {
+                                        Fate::Skipped
+                                    };
                                     if fate == Fate::Stale {
                                         rep.resend.extend(resend_of(&rec));
                                     }

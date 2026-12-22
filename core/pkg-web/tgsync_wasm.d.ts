@@ -7,10 +7,15 @@ export class Engine {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * The vault was written to this folder at least once.
+     */
+    active(): boolean;
+    /**
      * Add a member with a role (owner, admin, editor or viewer) in one descriptor.
      */
     addMemberAs(recipient: string, name: string, signer: string | null | undefined, role: string, created: number, seed: Uint8Array | number[]): Uint8Array;
     addMember(recipient: string, name: string, signer: string | null | undefined, created: number, seed: Uint8Array | number[]): Uint8Array;
+    addShard(name: string, data: Uint8Array | number[]): void;
     beginPass(): void;
     blocked(): boolean;
     cursor(): number;
@@ -47,6 +52,10 @@ export class Engine {
      * `role`: owner, admin, editor or viewer.
      */
     members(): string;
+    /**
+     * After `load`: the shards to give back with `addShard` before anything else.
+     */
+    missingShards(): string[];
     /**
      * Our member id.
      */
@@ -97,6 +106,11 @@ export class Engine {
     recordPayload(record: Uint8Array | number[]): Uint8Array;
     removeMember(target: string, created: number, seed: Uint8Array | number[]): Uint8Array;
     removed(): boolean;
+    /**
+     * [`Engine::save`] without the notes: those are the files `shards()` names, each with content `shard(name)`.
+     * Write the new ones first, then this, then delete the ones no longer named.
+     */
+    saveMain(): Uint8Array;
     save(): Uint8Array;
     sealChunk(file_id: string, index: number, count: number, data: Uint8Array | number[], seed: Uint8Array | number[]): Uint8Array;
     /**
@@ -114,6 +128,8 @@ export class Engine {
      */
     setRole(target: string, role: string, created: number, seed: Uint8Array | number[]): Uint8Array;
     setSentSeq(seq: number): void;
+    shard(name: string): Uint8Array;
+    shards(): string[];
     /**
      * JSON `{path: sha}` of what was last synced.
      */
@@ -181,8 +197,10 @@ export interface InitOutput {
     readonly decodeJoinRequest: (a: number, b: number, c: number) => void;
     readonly encodeInvite: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly encodeJoinRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly engine_active: (a: number) => number;
     readonly engine_addMember: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly engine_addMemberAs: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
+    readonly engine_addShard: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_beginPass: (a: number) => void;
     readonly engine_blocked: (a: number) => number;
     readonly engine_cursor: (a: number) => number;
@@ -195,6 +213,7 @@ export interface InitOutput {
     readonly engine_load: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly engine_materialized: (a: number, b: number, c: number, d: number) => void;
     readonly engine_members: (a: number, b: number) => void;
+    readonly engine_missingShards: (a: number, b: number) => void;
     readonly engine_myId: (a: number, b: number) => void;
     readonly engine_needsUpdate: (a: number) => number;
     readonly engine_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
@@ -209,11 +228,14 @@ export interface InitOutput {
     readonly engine_removeMember: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_removed: (a: number) => number;
     readonly engine_save: (a: number, b: number) => void;
+    readonly engine_saveMain: (a: number, b: number) => void;
     readonly engine_sealChunk: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly engine_sealRecord: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_sentSeq: (a: number) => number;
     readonly engine_setRole: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly engine_setSentSeq: (a: number, b: number, c: number) => void;
+    readonly engine_shard: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_shards: (a: number, b: number) => void;
     readonly engine_synced: (a: number, b: number) => void;
     readonly engine_text: (a: number, b: number, c: number, d: number) => void;
     readonly engine_textAt: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

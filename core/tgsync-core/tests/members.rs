@@ -2,7 +2,9 @@
 //! Member operations (tgsync_core::members) end to end through replicas.
 
 use age::secrecy::ExposeSecret;
-use tgsync_core::descriptor::Identity;
+use base64::Engine;
+use ed25519_dalek::{Signer, SigningKey};
+use tgsync_core::descriptor::{canon, Identity};
 use tgsync_core::members;
 use tgsync_core::replica::{Replica, Report};
 
@@ -11,6 +13,15 @@ fn person(k: u8) -> Identity {
     let mut p = Identity::new(id.to_string().expose_secret(), &id.to_public().to_string());
     p.signing = Some([k; 32]);
     p
+}
+
+/// Of a version this tgsync does not know, signed by `by`.
+fn newer_descriptor(by: &Identity) -> Vec<u8> {
+    let mut d = serde_json::json!({"v": 4, "vault_id": "00112233aabbccdd", "signer": by.signer()});
+    let msg = [b"tgsync/desc/v2".as_slice(), canon(&d).as_bytes()].concat();
+    let sig = SigningKey::from_bytes(by.signing.as_ref().unwrap()).sign(&msg);
+    d["sig"] = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()).into();
+    canon(&d).into_bytes()
 }
 
 struct Group(Vec<(i64, char, Vec<u8>)>, u8);
@@ -435,9 +446,16 @@ fn roles_viewers_cannot_write_admins_switch_only_editors_and_viewers() {
     assert_eq!(members::role_of(&rb, b.signer().as_deref()), Role::Owner);
     assert!(ra.read_only());
 
+    // Not signed by an admin, or no descriptor at all: skipped, sync goes on.
+    g.post(br#"{"v":4,"vault_id":"00112233aabbccdd"}"#.to_vec());
+    g.post(b"{}".to_vec());
+    g.post(newer_descriptor(&person(9)));
+    let rep = g.pull(&mut rb);
+    assert!(!rb.needs_update() && rb.cursor == g.0.len() as i64, "{:?}", rep.problems);
+
     // A descriptor from a newer tgsync: stop there, read nothing after it, say to update.
     let cursor = rb.cursor;
-    g.post(br#"{"v":4,"vault_id":"00112233aabbccdd"}"#.to_vec());
+    g.post(newer_descriptor(&b));
     let rep = g.pull(&mut rb);
     assert!(rb.needs_update() && rb.cursor == cursor, "{:?}", rep.problems);
     assert!(rep.problems[0].1.contains("Update tgsync"));

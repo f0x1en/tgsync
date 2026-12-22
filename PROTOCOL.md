@@ -99,6 +99,10 @@ Says who the members are and gives each of them the vault keys. Canonical JSON:
    - with the keys from this descriptor, if we hold no keys yet (joining: trust on first use;
      the invite's fingerprint is the out-of-band check).
 7. Add the keys to the ring, open the roster: that list is now the member list.
+8. Vaults with admins (section 11): the ids in `members` must be exactly the ids of the roster's members.
+   Joining (we held no keys): the descriptor must also be valid in the membership history (section 12), and
+   no earlier descriptor signed by an admin may have changed the key to one these keys lack. Else reject it
+   and forget its keys. A `v: 1` vault has no admins, so there is nothing to check there.
 
 Creating a vault: random 8-byte vault id (hex), epoch 1 key, a descriptor with the creator as only member.
 Adding a member: same keys, roster + new member, `proof_epoch = epoch`.
@@ -168,6 +172,8 @@ Windows; Python and the TypeScript engine compare them exactly.)
 **Conflict copy name** for `path` written by `author` (member id) at `ts`:
 `<dir>/<stem> (conflict <author[:6]> <YYYY-MM-DD HHMM in UTC of ts>)<ext>`, where ext is the last
 `.xxx` of the file name (none if no dot, and a leading dot does not count, as Python `splitext`).
+If the whole path is then longer than 240 characters, the end of `<stem>` is cut (and spaces at the cut
+removed) until it fits, so that the copy can be uploaded again.
 If that name is taken (lowercase comparison, section 9), use `author[:5] + "2"`, then `"3"`, ... in place of `author[:6]`.
 
 **Ignore rules** (gitignore syntax, not synced): the built-in list in `ts/src/paths.ts`
@@ -205,14 +211,21 @@ For each message after the last processed id:
 
 **Materialize** (write the tree to disk): write each file whose disk content differs from the tree,
 unless the disk copy has local edits not yet pushed (then leave it; the next push sorts it out).
-Delete files that left the tree (only if unchanged locally). Create folder nodes; remove folders that
+Delete files that left the tree (only if unchanged locally); one whose name differs only in case from a
+file to write is deleted first, since both names are one file on macOS, Windows and Android. Create folder nodes; remove folders that
 left the tree if empty. When removing a file leaves empty parent folders, remove them too, but never
 a folder that is a folder node. Write files via a temporary name (`<name>.tgsync-tmp`) and rename.
 
 **Push** (local -> group): compare disk with what was last synced: changed or new files -> `put`
 (with `base`), missing files -> `delete`, new empty folders -> `mkdir`, missing synced folders -> `rmdir`.
+When only the case of a name changed, its `delete` goes before the new name's `put`.
 If the tree already holds a node with the same sha, re-use its blob (section 5). Send chunks, then
 records. Then pull again: a put that lost a race appears as a conflict copy.
+
+**Our own records** (Rust core): a client keeps the SHA-256 of each record it posts until it reads the
+record back. Applied, but the reply to the upload was lost: its files count as synced. Skipped (another
+device with the same key took the `seq`, or we were made a viewer): its files do not count as synced, so
+they stay on disk, and the next push sends them if we may write. Sealed with a replaced key: section 12.
 
 ## 10. Versions
 
@@ -276,7 +289,10 @@ owner may let someone in as owner or admin), and **set role**: owners any role f
 owner is refused); a plain admin switches editors and viewers, and may take a lower role themselves.
 
 A descriptor whose `v` a client does not know (above 3) stops its sync there: nothing after it is read,
-and the client says "This vault uses a newer tgsync. Update tgsync" instead of skipping it. (Clients
+and the client says "This vault uses a newer tgsync. Update tgsync" instead of skipping it. This counts
+only with our `vault_id` and a `signer` and `sig` as in `v: 2`, by a current admin (so later versions must
+keep these fields); others are skipped. In a vault without admins every version above 3 stops the sync. A
+descriptor with no `v`, or one that is not a positive integer, is malformed. (Clients
 before `v: 3` do skip a `v: 3` descriptor, as "unsupported descriptor version", and keep syncing with
 the roster they had: they do not see people let in later, and they apply viewers' records. Everyone
 must update; newer clients still read the records older clients write.)
@@ -310,7 +326,12 @@ epoch key), so every client builds the same history.
   by a viewer (read-only member): skipped"). A viewer's own client does not write records.
 - sealed with an epoch below the entry's epoch: skip, but count its `seq` (problem "record sealed with a
   key that was already replaced"). If we are its author, upload its entries again with the next push:
-  same content (read from the old record, which we can still open) and same `base`. Nothing is lost.
+  same content (read from the old record, which we can still open) and same `base`. Nothing is lost. An
+  entry whose blob names a `payload_msg` keeps that blob. Another device with the same key leaves these
+  records to the one that posted them; a client that joins afresh takes all of its author's.
+
+**Known limit.** The keys wrapped for a member (`wrapped`) can only be opened by that member, so other
+clients cannot check them: an admin can post a descriptor whose keys one member, an owner too, cannot use.
 
 ## 13. Text notes merged with Loro (Rust core only)
 
@@ -330,7 +351,7 @@ The inline bytes are a Loro update (`export(updates since the writer's base vers
 operations of this edit. `payload_msg` is not allowed (text always travels in its own record).
 
 **Writer.** Fork the doc at the version whose text has sha `base`, set a peer id unique to this update
-(derived from author, seq and entry index), replace the text with the new text (Loro `update`, a
+(derived from author, a fresh random id, seq and entry index), replace the text with the new text (Loro `update`, a
 character diff), export the new operations. No known base (a new note, or the base cannot be found):
 start a new doc.
 

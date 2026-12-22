@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The engine, two people on an in-memory group with real folders (ported from tests/test_sync.py).
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -442,8 +442,17 @@ test("a join request from my own Telegram account is marked; people are let in w
 });
 
 test("a descriptor from a newer tgsync stops the sync with 'Update tgsync'", async () => {
-  const { b, ch, cleanup } = await pair();
-  await ch.transport().send(KIND.descriptor, new TextEncoder().encode('{"v":4}'));
+  const { a, b, ch, cleanup } = await pair();
+  const post = (d: string) => ch.transport().send(KIND.descriptor, new TextEncoder().encode(d));
+  await post("{}");
+  await post('{"v":4}');
+  await b.vault.pullChanges(); // not from an admin: skipped
+
+  const { me, vaultId } = a.vault;
+  const d = { signer: w.signerOf(me.signing!), v: 4, vault_id: vaultId };
+  const key = createPrivateKey({ key: Buffer.from("302e020100300506032b657004220420" + me.signing, "hex"), format: "der", type: "pkcs8" });
+  const sig = sign(null, Buffer.from("tgsync/desc/v2" + JSON.stringify(d)), key).toString("base64");
+  await post(JSON.stringify({ sig, ...d }));
   await assert.rejects(b.vault.pullChanges(), /newer tgsync, so syncing stopped\. Update tgsync/);
   await cleanup();
 });

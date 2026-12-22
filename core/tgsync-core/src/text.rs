@@ -213,7 +213,10 @@ impl Texts {
 
     /// The content of the shard called `name` now.
     pub fn shard(&self, name: &str) -> Result<Vec<u8>> {
-        let n = name.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or_else(|| err("bad shard name"))?;
+        let n = name
+            .get(..2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .ok_or_else(|| err("bad shard name"))?;
         self.shard_bytes(n)
     }
 

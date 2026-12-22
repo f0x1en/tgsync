@@ -253,7 +253,11 @@ pub fn plan_materialize(
         if disk.get(p) == Some(last) {
             // Only the case of the name changed: on macOS, Windows and Android both names are one file, so the
             // old one goes before the new one is written.
-            let list = if written.contains(&p.to_lowercase()) { &mut recased } else { &mut ops };
+            let list = if written.contains(&p.to_lowercase()) {
+                &mut recased
+            } else {
+                &mut ops
+            };
             list.push(if last == DIR {
                 DiskOp::Rmdir { path: p.clone() }
             } else {

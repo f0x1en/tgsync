@@ -106,7 +106,11 @@ impl Vault {
         self.sent.retain(|s| s.posted); // an earlier try that no pull has shown never arrived
         self.sent.push(Sent {
             hash: Sha256::digest(&body).into(),
-            done: push.done.iter().map(|(p, sha)| (p.clone(), sha.clone(), self.synced.get(p).cloned())).collect(),
+            done: push
+                .done
+                .iter()
+                .map(|(p, sha)| (p.clone(), sha.clone(), self.synced.get(p).cloned()))
+                .collect(),
             resent: push.resent,
             posted: false,
         });
@@ -143,7 +147,8 @@ impl Vault {
         let mut again = vec![];
         for o in &rep.own {
             let Some(at) = self.sent.iter().position(|s| s.hash == o.hash) else {
-                if o.fate == Fate::Stale && self.old_state {
+                // A fresh vault (we were removed and let in again) does not know what it sent before: take all.
+                if o.fate == Fate::Stale && (self.old_state || !self.replica.active) {
                     self.resend.extend(o.entries.iter().cloned());
                 }
                 continue; // another device's with our key, or one we settled before
@@ -205,7 +210,11 @@ impl Vault {
     fn save_with(&self, replica: Value) -> Result<Vec<u8>> {
         use base64::Engine;
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-        let sent: Vec<Value> = self.sent.iter().map(|s| json!([hex::encode(s.hash), s.done, s.resent, s.posted])).collect();
+        let sent: Vec<Value> = self
+            .sent
+            .iter()
+            .map(|s| json!([hex::encode(s.hash), s.done, s.resent, s.posted]))
+            .collect();
         let resend: Vec<Value> = self.resend.iter().map(|r| json!([r.entry, b64(&r.bytes)])).collect();
         Ok(
             serde_json::to_vec(&json!({"v": 1, "replica": replica, "synced": self.synced, "resend": resend,
