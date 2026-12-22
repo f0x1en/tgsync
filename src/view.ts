@@ -8,7 +8,7 @@ export const SYNC_VIEW = "tgsync-activity";
 
 export class SyncView extends ItemView {
   /** The pane's parts, made once: updated in place, so a focused button stays focused while files move. */
-  private els: Record<"head" | "said" | "status" | "path" | "speed" | "buttons" | "why" | "logHead" | "log", HTMLElement> & { bar: HTMLProgressElement } | null = null;
+  private els: Record<"head" | "said" | "status" | "path" | "speed" | "buttons" | "logHead" | "log", HTMLElement> & { bar: HTMLProgressElement } | null = null;
   /** Which buttons are drawn, and what was last said to screen readers (each said once). */
   private drawn = "";
   private told = "";
@@ -36,7 +36,6 @@ export class SyncView extends ItemView {
       path: el.createDiv({ cls: "tgsync-now" }),
       speed: el.createDiv({ cls: "tgsync-speed" }),
       buttons: el.createDiv({ cls: "tgsync-buttons" }),
-      why: el.createDiv({ cls: "tgsync-speed" }),
       logHead: el.createEl("h6", { text: "Last synced" }),
       log: el.createDiv({ cls: "tgsync-log" }),
     };
@@ -72,8 +71,6 @@ export class SyncView extends ItemView {
         (bs.find((b) => b.textContent === had) ?? bs[0])?.focus();
       }
     }
-    e.why.setText(fast ? "Speed up: ignores tgsync's slow-down until this sync ends. If Telegram is still strict, it makes this account wait longer." : "");
-    e.why.toggle(fast);
     const done = p.activity.slice(-50).reverse(); // the Sync log's last lines: what each sync really did
     e.logHead.toggle(done.length > 0);
     e.log.empty();
@@ -83,10 +80,10 @@ export class SyncView extends ItemView {
   /** One line: how fast, and why. */
   private speed(): string {
     const p = this.plugin, pace = p.pace(), f = pace.now(), wait = Math.ceil((pace.until - Date.now()) / 1000);
-    const how = p.paused ? "Paused: nothing moves until you resume."
+    const how = p.paused ? "Paused."
       : pace.fast ? "Sped up until this sync ends."
-      : f > 1 ? `Automatic: ${Math.round(f * 10) / 10}x slower, because Telegram asked this account to slow down.`
-      : "Automatic: normal speed.";
-    return how + (wait > 0 ? ` Telegram makes this account wait ${wait} s more; nothing can skip that.` : "");
+      : f > 1 ? `${Math.round(f * 10) / 10}x slower: Telegram asked to slow down.`
+      : "Normal speed.";
+    return how + (wait > 0 ? ` Telegram wait: ${wait} s.` : "");
   }
 }

@@ -39,3 +39,25 @@
 .tgsync-versions-item.is-active { background-color: var(--interactive-accent); color: var(--text-on-accent); }
 .is-mobile .tgsync-panes { grid-template-columns: 1fr; }
 .is-mobile .tgsync-versions-list { max-height: 30vh; }
+
+/* Motion: things answer on the click, Telegram works behind; none of it under reduced motion */
+@keyframes tgsync-spin { to { transform: rotate(360deg); } }
+
+@keyframes tgsync-in { from { opacity: 0; transform: translateY(2px); } }
+
+@keyframes tgsync-pulse { 50% { opacity: 0.5; } }
+/* a button whose action runs: a small spinner after its word */
+button.tgsync-busy::after { content: ""; width: 0.9em; height: 0.9em; margin-inline-start: var(--size-4-2); border: 2px solid currentcolor; border-right-color: transparent; border-radius: 50%; animation: tgsync-spin 0.7s linear infinite; }
+/* the status bar while syncing or checking */
+.tgsync-working { animation: tgsync-pulse 1.6s ease-in-out infinite; }
+/* what is still loading */
+.tgsync-loading { color: var(--text-muted); animation: tgsync-pulse 1.2s ease-in-out infinite; }
+/* new content in the history panes fades in */
+.tgsync-versions-view > *, .tgsync-panes > .tgsync-versions-list { animation: tgsync-in 120ms ease-out; }
+/* a member being removed */
+.tgsync-going { opacity: 0.4; transition: opacity 150ms ease-out; pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tgsync-busy::after, .tgsync-working, .tgsync-loading, .tgsync-versions-view > *, .tgsync-panes > .tgsync-versions-list { animation: none; }
+  .tgsync-going { transition: none; }
+}

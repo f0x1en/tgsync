@@ -188,7 +188,7 @@ records as needed -> `pull()`. `status`: `fetchChanges()` -> `status()` + `incom
 * Fixed test vectors (`spec/vectors.json`, from the original Python version) checked by the TypeScript and Rust code; unit
   tests for the core; the host's tests on an in-memory group; the plugin's tests (two people, each
   with the plugin, on a sandbox group); a live two-account test on real Telegram (`make live`); CI
-  on Linux, Windows and macOS, plus a WebAssembly build smoke test.
+  on Linux and Windows, plus a WebAssembly build smoke test.
 
 Measured on one laptop core (`cargo run --release -p tgsync-sim --bin bench`): sealing/opening
 32 MiB chunks 924/1247 MB/s; replaying 2000 signed records (50 000 files) 0.33 s; saving/loading

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 export const notices: string[] = [];
-export class Notice { constructor(msg: string) { notices.push(msg); } }
+export class Notice { constructor(msg: string) { notices.push(msg); } hide() {} }
 export const Platform = { isMobile: false };
 export class FileSystemAdapter {
   constructor(private base: string) {} getBasePath() { return this.base; }
@@ -72,7 +72,7 @@ export class Menu { items: MenuItem[] = []; addItem(f: (i: MenuItem) => void) { 
 export const modals: Modal[] = [];
 export class Modal { titleEl = new El(); contentEl = new El(); modalEl = new El(); constructor(public app: any) {} open() { modals.push(this); } close() { modals.splice(modals.indexOf(this), 1); this.onClose(); } onClose() {} }
 export class FuzzySuggestModal extends Modal { setPlaceholder() {} }
-export class ButtonComponent { buttonEl = { isConnected: false, focus() {}, doc: { activeElement: null, body: {} } }; constructor(private el?: El) {} setButtonText(t: string) { const e: any = this.el?.createEl("button", { text: t, cls: "button" }); if (e && this.f) e.click = this.f; return this; } private f?: () => unknown; setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
+export class ButtonComponent { buttonEl = { isConnected: false, focus() {}, addClass() {}, removeClass() {}, doc: { activeElement: null, body: {} } }; constructor(private el?: El) {} setButtonText(t: string) { const e: any = this.el?.createEl("button", { text: t, cls: "button" }); if (e && this.f) e.click = this.f; return this; } private f?: () => unknown; setCta() { return this; } setTooltip() { return this; } setDestructive() { return this; } disabled = false; setDisabled(d: boolean) { this.disabled = d; return this; }
   onClick(f: () => unknown) { this.f = f; const e = this.el?.kids.at(-1); if (e) (e as any).click = f; return this; } }
 export class ItemView { contentEl = new El(); constructor(public leaf: unknown) {} registerInterval(n: number) { return n; } }
 export type WorkspaceLeaf = any;

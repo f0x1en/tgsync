@@ -17,5 +17,4 @@ export function qrCanvas(c: HTMLCanvasElement, text: string, px = 6, label = "QR
 }
 
 /** Where to scan it, the same words in the plugin and on web. */
-export const QR_HOW = "Open Telegram on your phone: Settings → Devices → Link Desktop Device, and scan this. " +
-  "No phone number or code needed.";
+export const QR_HOW = "Telegram on your phone: Settings → Devices → Link Desktop Device, then scan.";

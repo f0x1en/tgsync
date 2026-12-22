@@ -5,12 +5,12 @@ import { configDir as vaultConfigDir, defaultIgnore } from "../host/src/paths.ts
 
 /** Kinds of files a device can leave out (Selective sync). Notes, canvases and bases always sync. */
 export const KINDS = {
-  images: { name: "Images", desc: "png, jpg, gif, svg, webp, heic…", rules: ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.svg", "*.webp", "*.avif", "*.heic"] },
-  audio: { name: "Audio", desc: "mp3, wav, m4a, ogg, flac…", rules: ["*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac", "*.3gp"] },
-  video: { name: "Videos", desc: "mp4, mov, mkv, webm…", rules: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.ogv"] },
-  pdf: { name: "PDFs", desc: "", rules: ["*.pdf"] },
-  other: { name: "Other types", desc: "zip, docx, exe… anything with an extension not a note, canvas, base or kind above", rules: [] },
-  noext: { name: "Files with no extension", desc: "Makefile, LICENSE, Dockerfile…", rules: [] },
+  images: { name: "Images", rules: ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp", "*.svg", "*.webp", "*.avif", "*.heic"] },
+  audio: { name: "Audio", rules: ["*.mp3", "*.wav", "*.m4a", "*.ogg", "*.flac", "*.3gp"] },
+  video: { name: "Videos", rules: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.ogv"] },
+  pdf: { name: "PDFs", rules: ["*.pdf"] },
+  other: { name: "Other types", rules: [] },
+  noext: { name: "Files with no extension", rules: [] },
 } as const;
 
 export type Kind = keyof typeof KINDS;
