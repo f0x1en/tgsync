@@ -146,7 +146,10 @@ export default class TgsyncPlugin extends Plugin {
     // phones: Android may stop the app in the background, before the wait after an edit ends (or mid-upload: the next start finishes it)
     this.registerDomEvent(window.document, "visibilitychange", () => {
       if (window.document.visibilityState === "hidden") {
-        if (this.editTimer === null) return;
+        if (this.editTimer === null) {
+          if (Platform.isMobile) void this.saveEditors().catch(() => {}); // the last words may not be on disk yet: saving them calls edited(), which syncs
+          return;
+        }
         window.clearTimeout(this.editTimer);
         this.editTimer = null;
       }

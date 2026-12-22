@@ -285,6 +285,9 @@ test("the app goes to the background: a waiting edit is sent at once; back again
       Platform.isMobile = true; // Obsidian saves the last words only now: Android may stop the app before any wait ends
       b.edits[0]({ path: "leaving.md" });
       assert.equal(runs, 3);
+      const saved = editor.saved; // typed and left before Obsidian's own save: no edit is known yet
+      go("hidden");
+      assert.equal(editor.saved, saved + 1);
     } finally { Platform.isMobile = false; page.visibilityState = "visible"; b.stopTimers(); }
   });
 });
