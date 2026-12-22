@@ -448,6 +448,7 @@ export default class TgsyncPlugin extends Plugin {
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
+    for (const s of [...pushed.merged, ...pulled.merged]) this.note(s);
     for (const s of problems) this.note(s);
   }
 

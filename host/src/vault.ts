@@ -9,6 +9,7 @@ import { KeyRing } from "./crypto.ts";
 import { DEFAULT_CHUNK, INLINE_MAX, KIND, openChunk, sealChunk, type Identity, type JoinRequest, type Member, type Role } from "./protocol.ts";
 import { OfflineError, type Message, type Transport } from "./transport.ts";
 import { w } from "./core.ts";
+import { union } from "./union.ts";
 
 export const BIG_FILE = 8 * 1024 * 1024; // files at least this big get a heads-up while moving
 const HASH_PIECE = 4 * 1024 * 1024;
@@ -47,10 +48,12 @@ export interface Report {
   conflicts: [string, string][];
   skipped: string[];
   problems: string[];
+  /** Notes made on two devices that became one (for the log). */
+  merged: string[];
 }
 
 export const newReport = (): Report => ({
-  pushed: 0, pushed_paths: [], applied_remote: 0, written: [], deleted: [], conflicts: [], skipped: [], problems: [],
+  pushed: 0, pushed_paths: [], applied_remote: 0, written: [], deleted: [], conflicts: [], skipped: [], problems: [], merged: [],
 });
 
 /** A local change not uploaded yet. */
@@ -72,6 +75,8 @@ interface Local {
   problems: [number | null, string][];
   /** Big-file uploads not yet in a posted record, to resume after an interruption. */
   uploads?: { [path: string]: Upload };
+  /** Notes others made since the last finished download, not written here yet. */
+  arrived?: string[];
 }
 
 /** What a big-file upload has posted so far. `parts`: sha256 (hex) of each posted chunk's plain bytes. */
@@ -334,6 +339,7 @@ export class Vault {
    *  filled in as things happen, so the caller has what was done even if this throws. */
   async pull(rep = newReport()): Promise<Report> {
     let fed = 0;
+    const joining = this.engine.cursor() === 0;
     for (let pass = 0; pass < 2; pass++) {
       this.engine.beginPass();
       for await (const m of this.transport.iterAfter(this.engine.cursor())) {
@@ -345,6 +351,16 @@ export class Vault {
       if (!(this.engine.blocked() && this.engine.hasKeys())) break;
     }
     const r = parse<Pulled>(this.engine.finishPull());
+    if (!joining && r.applied.some((a) => a[4][0] === "text")) { // joining: every note is old, not made just now
+      const there = new Set<string>(), made = new Set(this.state.d.arrived);
+      const row = (op: string, path: string, copy: string | null) => { if (op === "delete") there.delete(path); else there.add(copy ?? path); };
+      for (const [, , , , op, path, copy] of this.state.d.log) row(op, path, copy);
+      for (const [, , , , [op, path, copy]] of r.applied) {
+        if (op === "text" && !there.has(path)) made.add(path);
+        row(op, path, copy);
+      }
+      this.state.d.arrived = [...made];
+    }
     for (const [id, i, ts, who, [op, path, copy]] of r.applied) {
       rep.applied_remote++;
       this.state.d.log.push([id, i, ts, who, op === "text" ? "put" : op, path, copy]);
@@ -445,6 +461,30 @@ export class Vault {
   }
 
   // ------------------------------------------------------------------- push
+  /** A new note here that someone else made too since the last sync (both from one template, say): the file gets the
+   *  lines of both and counts as made from the vault's, so it stays one note. */
+  private async joinNew(rep: Report): Promise<void> {
+    if (this.readOnly || !this.state.d.arrived) return;
+    const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
+    for (const p of this.state.d.arrived) {
+      if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
+      const theirs = this.engine.text(p);
+      if (theirs === undefined) continue;
+      await this.gate();
+      await this.beforeWrite(p);
+      const st = await this.files.stat(p);
+      if (st?.type !== "file" || st.size > INLINE_MAX) continue;
+      let mine: string;
+      try { mine = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await this.files.read(p)); } catch { continue; } // both files stay
+      if (mine === theirs) continue;
+      const u = union(theirs, mine), data = enc.encode(u?.text), now = await this.files.stat(p);
+      if (!u || data.length > INLINE_MAX || now?.size !== st.size || now.mtime !== st.mtime) continue; // both files stay
+      if (u.text !== mine) await this.files.write(p, data, Date.now());
+      await this.onNewest([p]);
+      rep.merged.push(`${p}: made on two devices, now one note${u.dropped.map(([k, v]) => `; property "${k}": the vault's stays, dropped "${v}"`).join("")}`);
+    }
+  }
+
   /** Upload a big file as sealed chunks; returns its blob for the record. */
   /** Upload a big file as sealed chunks; returns its blob for the record. An upload cut off earlier
    *  (same size, mtime, chunk size and key) continues: posted chunks whose bytes are unchanged are kept. */
@@ -701,6 +741,7 @@ export class Vault {
       this.engine.materialized(JSON.stringify(synced));
       await this.saveEngine();
     }
+    if (!cut && !offline) delete this.state.d.arrived;
     await this.state.save();
     if (cut) throw cut;
     if (offline) throw offline; // what was written is saved; the next pull does the rest
@@ -727,6 +768,7 @@ export class Vault {
     return this.exclusive(async () => {
       await this.pull(rep); // log only: needed to know the vault state
       this.checkMember();
+      await this.joinNew(rep);
       await this.push(rep, chunkSize);
       if (rep.pushed) await this.pull(rep);
       return rep;

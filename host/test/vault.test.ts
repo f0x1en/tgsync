@@ -16,6 +16,7 @@ import { DEVICE_IGNORE_FILE, ENGINE_FILE, NOTES_DIR, Vault } from "../src/vault.
 import { deviceIgnore } from "../../src/choices.ts";
 import { w } from "../src/core.ts";
 import { KIND } from "../src/protocol.ts";
+import { union } from "../src/union.ts";
 
 const V = JSON.parse(readFileSync(new URL("../../spec/vectors.json", import.meta.url), "utf8"));
 
@@ -796,7 +797,7 @@ async function trio() {
   await mkdir(c.root);
   await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
   c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport(), a.vault.vaultId!);
-  return { a, b, c, cleanup };
+  return { a, b, c, ch, cleanup };
 }
 const allText = async (p: Peer) => (await Promise.all((await p.files()).filter((f) => f.endsWith(".md")).map((f) => p.read(f)))).join("\n");
 
@@ -835,6 +836,68 @@ test("nothing lost: the same new note made on two devices", async () => {
   }
   assert.deepEqual(await a.files(), await b.files());
   await cleanup();
+});
+
+test("the same new note from one template on two offline devices: one note, shared lines once, every line kept", async () => {
+  const { a, b, cleanup } = await pair();
+  const day = (mood: string, line: string) => `---\ntags: daily\nmood: ${mood}\n${line ? "bob: yes\n" : ""}---\n# Today\n\n## Log\n${line || "alice's morning\n"}`;
+  await a.write("Daily/1.md", day("good", "")); await b.write("Daily/1.md", day("bad", "bob's evening\n"));
+  await sync(a);
+  await b.vault.pendingRequests(); // the plugin looks for requests first: that reads the log too
+  const r = await b.vault.pushChanges();
+  assert.deepEqual([r.conflicts, r.merged], [[], ['Daily/1.md: made on two devices, now one note; property "mood": the vault\'s stays, dropped "mood: bad"']]);
+  await b.vault.pullChanges(); await sync(a);
+  const want = "---\ntags: daily\nmood: good\nbob: yes\n---\n# Today\n\n## Log\nalice's morning\nbob's evening\n";
+  for (const p of [a, b]) assert.deepEqual([await p.files(), await p.read("Daily/1.md")], [["Daily/1.md"], want]);
+  await a.write("Daily/1.md", want + "later\n"); await sync(a); // and goes on as one note
+  await b.write("Daily/1.md", want.replace("# Today", "# Monday")); await sync(b); await sync(a);
+  for (const p of [a, b]) assert.deepEqual([await p.files(), await p.read("Daily/1.md")], [["Daily/1.md"], want.replace("# Today", "# Monday") + "later\n"]);
+  await cleanup();
+});
+
+test("the same new note, typed in while it becomes one: what was typed is in it", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("n.md", "alice\n"); await b.write("n.md", "bob\n");
+  await sync(a);
+  b.vault.beforeWrite = async (p) => { b.vault.beforeWrite = async () => {}; await b.write(p, "bob\ntyped\n"); };
+  assert.deepEqual((await sync(b)).conflicts, []); await sync(a);
+  for (const p of [a, b]) assert.deepEqual([await p.files(), await p.read("n.md")], [["n.md"], "alice\nbob\ntyped\n"]);
+  await cleanup();
+});
+
+test("an old copy of a note keeps both files (joining, a folder picked later): lines deleted long ago do not come back", async () => {
+  const { a, b, ch, cleanup } = await trio();
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore([], [], [], [], ".obsidian"));
+  b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, b.vault.transport);
+  await a.write("n.md", "one\ndeleted long ago\n"); await sync(a); await sync(b);
+  await b.write("n.md", "one\ndeleted long ago\nbob\n");
+  await a.write("n.md", "one\n"); await sync(a);
+  const d = new Peer(join(dirname(a.root), "dave")), id = await newIdentity();
+  await mkdir(d.root);
+  await d.write("n.md", "one\ndeleted long ago\ndave\n");
+  await a.vault.addMember(id.recipient, "dave", w.signerOf(id.signing));
+  d.vault = await Vault.join(new NodeFiles(d.root), id, ch.transport(), a.vault.vaultId!);
+  await sync(d);
+  assert.deepEqual([await d.read("n.md"), (await d.files()).length], ["one\n", 2]);
+  await a.write("n.md", "one\nnew\n"); await sync(a); // this edit comes down in the same sync as bob's pick
+  await b.write(DEVICE_IGNORE_FILE, deviceIgnore(["."], [], [], [], ".obsidian"));
+  b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, b.vault.transport);
+  await sync(b);
+  assert.deepEqual([await b.read("n.md"), (await b.files()).length], ["one\nnew\n", 3]);
+  await cleanup();
+});
+
+test("union of two texts", () => {
+  const t = (a: string, b: string) => union(a, b)!.text;
+  assert.equal(t("a", "b"), "a\nb");
+  assert.equal(t("a\nb", "a\nb\nc\n"), "a\nb\nc\n");
+  assert.equal(t("", "b"), "b");
+  assert.equal(t("a\n", ""), "a\n");
+  assert.equal(t("---\nk: 1\n---", "text"), "---\nk: 1\n---\ntext");
+  assert.equal(t("text\n", "---\nk: 1\n---\ntext\n"), "---\nk: 1\n---\ntext\n");
+  assert.equal(t("---\n---\n", "---\ntags:\n  - x\n---\n"), "---\ntags:\n  - x\n---\n");
+  const u = union("---\ntags:\n  - x\n---\n", "---\ntags:\n  - y\n---\n")!;
+  assert.deepEqual([u.text, u.dropped], ["---\ntags:\n  - x\n---\n", [["tags", "tags:\n  - y"]]]);
 });
 
 test("nothing lost: a device offline for a while edits a note the others changed many times", async () => {
