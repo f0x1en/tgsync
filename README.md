@@ -48,7 +48,8 @@ Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
   with HKDF-derived subkeys for content, Ed25519 signatures on records and membership descriptors.
   Removing a member rotates the key; replays are ignored, dropped messages reported, tampering rejected.
 - **Conflict-free merging.** Text notes merge with [Loro](https://loro.dev) (a CRDT), so concurrent edits
-  converge on every replica; other files keep both versions.
+  converge on every replica; other files keep both versions. A note renamed on one device is renamed on
+  the others; the same new note made on two devices (a daily note) becomes one.
 - **Deterministic simulation testing.** `core/tgsync-sim` runs N clients against a fake Telegram group
   with injected faults. A seed picks every action and fault, so any failure replays exactly; after each
   run every replica must hold the same tree and every disk must match it.

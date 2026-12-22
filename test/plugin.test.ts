@@ -289,6 +289,21 @@ test("the app goes to the background: a waiting edit is sent at once; back again
   });
 });
 
+test("a note renamed in Obsidian, twice, is renamed on the other device; its log says so", async () => {
+  await both(async (a, b) => {
+    writeFileSync(join(A, "name-1.md"), "text\n");
+    await a.sync(false); await b.sync(false);
+    const mv = (from: string, to: string) => { renameSync(join(A, from), join(A, to)); a.edits.at(-1)({ path: to }, from); };
+    mv("name-1.md", "name-2.md"); mv("name-2.md", "name-3.md");
+    writeFileSync(join(A, "name-3.md"), "text\nmore\n");
+    a.stopTimers();
+    await a.sync(false); await b.sync(false);
+    assert.ok(b.activity.some(([, t]: [number, string]) => t === "Renamed name-1.md to name-3.md (renamed on another device)"));
+    assert.equal(readFileSync(join(B, "name-3.md"), "utf8"), "text\nmore\n");
+    assert.ok(!existsSync(join(B, "name-1.md")));
+  });
+});
+
 test("both changed one file: both versions kept and the user is told; notes merge", async () => {
   await both(async (a, b) => {
     writeFileSync(join(A, "plan.md"), "plan\n");
@@ -791,6 +806,7 @@ test("a refused request is not asked about again, but can still be let in", asyn
     assert.ok(!a.pending.length && !/waiting to join/.test(a.bars[0].text));
     const again = await start(A, a.settings); // after a restart too
     const group = again.tab.getSettingDefinitions().find((d: any) => d.heading === "Refused");
+    await again.host.exclusive(async () => {}); // the settings load the members: done before alice's own plugin uses the folder
     await again.onunload();
     const mine = a.refused.find((r: any) => r.recipient === asked[0].recipient);
     assert.ok(group.visible && group.items.some((i: any) => i.name.includes(mine.code)), "listed in the settings");
@@ -1176,6 +1192,14 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
   assert.equal(readFileSync(join(D, "sub", "a.md"), "utf8"), merged);
   assert.equal(readFileSync(join(P, "sub", "a.md"), "utf8"), merged, "the phone file is replaced in place");
   assert.deepEqual([...readFileSync(join(D, "pics", "p.bin"))], [1, 2, 3]);
+
+  mkdirSync(join(D, "new"));
+  renameSync(join(D, "sub", "a.md"), join(D, "new", "b.md"));
+  await sync(desk);
+  assert.deepEqual((await sync(phone)).renamed, [["sub/a.md", "new/b.md"]], "renamed on the phone, not deleted and made again");
+  assert.equal(readFileSync(join(P, "new", "b.md"), "utf8"), merged);
+  renameSync(join(P, "new", "b.md"), join(P, "sub", "a.md"));
+  await sync(phone); await sync(desk);
 
   unlinkSync(join(D, "big.bin"));
   unlinkSync(join(D, "sub", "a.md"));

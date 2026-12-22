@@ -5,7 +5,7 @@
 //! update (only the new operations). Replay imports updates in log order, so every replica holds the
 //! same documents: concurrent edits of one note merge instead of making a conflict copy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use loro::{ExportMode, Frontiers, LoroDoc, UpdateOptions, ID};
 use sha2::{Digest, Sha256};
@@ -36,9 +36,9 @@ pub struct Texts {
     /// Saved snapshot (base64) per doc, until the doc changes: saving a vault of thousands of notes
     /// re-exports only the notes that changed.
     saved: std::cell::RefCell<BTreeMap<String, String>>,
-    /// doc -> (path of the entry that started it, path it was last placed at). Writers only use it
-    /// to find a note's doc after it moved or was deleted; replay does not depend on it.
-    paths: BTreeMap<String, (String, String)>,
+    /// doc -> every path it was sent for or placed at. Only used to find a note's doc after it moved or was
+    /// deleted, and to see where a note went; replay does not depend on it.
+    paths: BTreeMap<String, BTreeSet<String>>,
     /// Per doc, the shas in `versions` from oldest to newest (at most `MAX_VERSIONS`).
     order: BTreeMap<String, std::collections::VecDeque<String>>,
     /// Name of each saved shard, until a note in it changes.
@@ -140,22 +140,29 @@ impl Texts {
 
     /// Replay placed `doc` (from an entry for `entry_path`) at `at`.
     pub fn placed(&mut self, doc: &str, entry_path: &str, at: &str) {
-        let e = self
-            .paths
-            .entry(doc.to_owned())
-            .or_insert_with(|| (entry_path.to_owned(), at.to_owned()));
-        e.1 = at.to_owned();
+        let e = self.paths.entry(doc.to_owned()).or_default();
+        e.extend([entry_path.to_owned(), at.to_owned()]);
+    }
+
+    /// Was the note `doc` ever at `path`?
+    pub fn was_at(&self, doc: &str, path: &str) -> bool {
+        self.paths.get(doc).is_some_and(|ps| ps.contains(path))
+    }
+
+    /// The text shas of the versions kept of `doc`, newest first.
+    pub fn version_shas(&self, doc: &str) -> impl Iterator<Item = &String> {
+        self.order.get(doc).into_iter().flat_map(|q| q.iter().rev())
     }
 
     /// The doc of the note that was at `path` with text sha `sha`, after it moved (a conflict copy of
-    /// `path`) or was deleted. Only docs that started at, or last were at, `path` count: two notes
+    /// `path`, a rename) or was deleted. Only docs that were at `path` count: two notes
     /// with the same text (e.g. both empty) are different notes.
     pub fn doc_with_version_at(&self, sha: &str, path: &str) -> Option<String> {
         self.versions
             .keys()
             .filter(|(_, s)| s == sha)
             .map(|(d, _)| d)
-            .find(|d| self.paths.get(*d).is_some_and(|(origin, last)| origin == path || last == path))
+            .find(|d| self.was_at(d, path))
             .cloned()
     }
 
@@ -266,7 +273,7 @@ impl Texts {
                     .map(|f| serde_json::json!([d, s, b64(f)]))
             })
             .collect();
-        let paths: Vec<_> = self.paths.iter().map(|(d, (o, l))| serde_json::json!([d, o, l])).collect();
+        let paths: Vec<Vec<&String>> = self.paths.iter().map(|(d, ps)| std::iter::once(d).chain(ps).collect()).collect();
         serde_json::json!({"versions": versions, "paths": paths})
     }
 
@@ -280,8 +287,9 @@ impl Texts {
         };
         let mut t = Texts::default();
         for p in v.get("paths").and_then(|x| x.as_array()).into_iter().flatten() {
-            if let (Some(d), Some(o), Some(l)) = (p[0].as_str(), p[1].as_str(), p[2].as_str()) {
-                t.paths.insert(d.to_owned(), (o.to_owned(), l.to_owned()));
+            let mut names = p.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned));
+            if let Some(d) = names.next() {
+                t.paths.insert(d, names.collect());
             }
         }
         match v.get("shards").and_then(|x| x.as_array()) {

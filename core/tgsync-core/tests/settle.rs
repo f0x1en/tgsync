@@ -13,7 +13,7 @@ use tgsync_core::descriptor::{self, Identity, Member, Signing};
 use tgsync_core::oplog::decode_record;
 use tgsync_core::paths;
 use tgsync_core::replica::Report;
-use tgsync_core::sync::LocalFile;
+use tgsync_core::sync::{DiskOp, LocalFile};
 use tgsync_core::vault::Vault;
 
 const ID: &str = "a1b2c3d4e5f60718";
@@ -370,4 +370,116 @@ fn notes_saved_in_shards_come_back() {
     g.sync(&mut back, &d);
     let now = back.replica.texts.shard_names().unwrap();
     assert_eq!(now.iter().filter(|n| !names.contains(n)).count(), 1);
+}
+
+/// Alice and Bob in one vault, both with `files`.
+fn two(g: &mut Group, files: &Disk) -> (Vault, Vault) {
+    let (alice, bob) = (person(1), person(2));
+    let mut b = vault_of(g, &alice, &bob);
+    let mut a = Vault::new(alice, None);
+    g.sync(&mut a, &Disk::new());
+    g.push(&mut a, files, true);
+    g.sync(&mut a, files);
+    g.sync(&mut b, files);
+    (a, b)
+}
+
+fn renamed(files: &[(&str, &str)], names: &[(&str, &str)]) -> Disk {
+    let mut d = disk(files);
+    for (from, to) in names {
+        d.get_mut(*to).unwrap().from = Some(from.to_string());
+    }
+    d
+}
+
+fn plan(v: &Vault, on_disk: &Disk) -> Vec<String> {
+    let (ops, _) = v.plan_materialize(&shas(on_disk));
+    let show = |o: &DiskOp| match o {
+        DiskOp::Move { from, to } => format!("move {from} {to}"),
+        DiskOp::Write { path, text, .. } => format!("write {path} {:?}", text.as_deref().unwrap_or("")),
+        DiskOp::Delete { path } => format!("delete {path}"),
+        _ => "folder".into(),
+    };
+    ops.iter().map(show).collect()
+}
+
+fn notes(v: &Vault) -> Vec<(String, String)> {
+    let r = &v.replica;
+    r.tree.nodes.keys().map(|p| (p.clone(), r.text(p).unwrap())).collect()
+}
+
+fn note(p: &str, t: &str) -> (String, String) {
+    (p.into(), t.into())
+}
+
+#[test]
+fn a_renamed_note_is_the_same_note_at_the_new_path() {
+    let mut g = Group::default();
+    let old = disk(&[("e1.md", ""), ("e2.md", ""), ("old.md", "one\n")]);
+    let (mut a, mut b) = two(&mut g, &old);
+    let doc = |v: &Vault, p: &str| v.replica.tree.get(p).unwrap().doc.clone();
+    let was = doc(&a, "old.md");
+    let new = renamed(
+        &[("f2.md", ""), ("f1.md", ""), ("sub/new.md", "one\n")],
+        &[("old.md", "sub/new.md"), ("e1.md", "f1.md"), ("e2.md", "f2.md")],
+    );
+    g.push(&mut a, &new, true);
+    g.sync(&mut a, &new);
+    assert!(nothing_to_send(&a, &new));
+    assert_eq!(doc(&a, "sub/new.md"), was);
+    g.pull(&mut b);
+    let ops = plan(&b, &old);
+    assert_eq!(ops[..3], ["move e1.md f1.md", "move e2.md f2.md", "move old.md sub/new.md"]);
+    assert!(!ops.iter().any(|o| o.starts_with("delete")), "{ops:?}");
+
+    // Bob, still at the old path, edits: his edit follows the note, also after a second rename and a restart.
+    let again = renamed(
+        &[("f2.md", ""), ("f1.md", ""), ("last.md", "zero\none\n")],
+        &[("sub/new.md", "last.md")],
+    );
+    g.push(&mut a, &again, true);
+    g.pull(&mut b);
+    let mut b = Vault::load(b.replica.me.clone(), &b.save().unwrap()).unwrap();
+    g.push(&mut b, &disk(&[("e1.md", ""), ("e2.md", ""), ("old.md", "one\nbob\n")]), true);
+    g.pull(&mut a);
+    let want = [note("f1.md", ""), note("f2.md", ""), note("last.md", "zero\none\nbob\n")];
+    assert_eq!(notes(&a), want);
+}
+
+#[test]
+fn an_edit_that_came_before_the_rename_keeps_the_old_name_and_everything_written() {
+    let mut g = Group::default();
+    let old = disk(&[("old.md", "one\n")]);
+    let (mut a, mut b) = two(&mut g, &old);
+    g.push(&mut b, &disk(&[("old.md", "one\nbob\n")]), true);
+    let new = renamed(&[("new.md", "alice\none\n")], &[("old.md", "new.md")]);
+    g.push(&mut a, &new, true);
+    g.pull(&mut a);
+    assert_eq!(notes(&a), [note("old.md", "alice\none\nbob\n")]);
+    assert_eq!(plan(&a, &new), ["move new.md old.md", "write old.md \"alice\\none\\nbob\\n\""]);
+}
+
+#[test]
+fn many_renames_go_out_in_full_records_with_each_delete_beside_its_note() {
+    let mut g = Group::default();
+    let names: Vec<(String, String)> = (0..300).map(|i| (format!("a/{i}.md"), format!("b/{i}.md"))).collect();
+    let text = |i: usize| format!("note {i}\n");
+    let at = |new: bool| -> Disk {
+        let f = |(i, (o, n)): (usize, &(String, String))| {
+            let p = if new { n } else { o };
+            let mut f = LocalFile::from_bytes(p, text(i).into_bytes(), 1.0);
+            f.from = new.then(|| o.clone());
+            (p.clone(), f)
+        };
+        names.iter().enumerate().map(f).collect()
+    };
+    let (mut a, mut b) = two(&mut g, &at(false));
+    g.push(&mut a, &at(true), true);
+    g.pull(&mut b);
+    assert_eq!(b.replica.tree.nodes.len(), 300, "no note is gone between two records");
+    g.push(&mut a, &at(true), true);
+    g.sync(&mut a, &at(true));
+    assert!(nothing_to_send(&a, &at(true)));
+    g.pull(&mut b);
+    assert_eq!(plan(&b, &at(false)).iter().filter(|o| o.starts_with("move")).count(), 300);
 }

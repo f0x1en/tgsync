@@ -266,14 +266,19 @@ impl Replica {
     /// `new_text`. `new_doc` (16 random hex) is used if this starts a new note; `peer` must be unique
     /// per update (e.g. derived from our id, the record seq and the entry index).
     pub fn prepare_text(&self, path: &str, base: Option<&str>, new_text: &str, new_doc: &str, peer: u64) -> crate::Result<TextEdit> {
+        let doc = base.and_then(|b| self.doc_of(path, b));
+        self.texts.prepare(doc.as_deref(), base, new_text, new_doc, peer)
+    }
+
+    /// The doc of the note we last synced at `path` with text sha `base`, if we still have that version.
+    pub fn doc_of(&self, path: &str, base: &str) -> Option<String> {
         let doc = self
             .tree
             .get(path)
             .and_then(|n| n.doc.clone())
-            .filter(|d| base.is_some_and(|b| self.texts.has_version(d, b)));
-        // The note may have moved (conflict copy) or been deleted since: find its doc by version and path.
-        let doc = doc.or_else(|| base.and_then(|b| self.texts.doc_with_version_at(b, path)));
-        self.texts.prepare(doc.as_deref(), base, new_text, new_doc, peer)
+            .filter(|d| self.texts.has_version(d, base));
+        // The note may have moved (conflict copy, rename) or been deleted since: find its doc by version and path.
+        doc.or_else(|| self.texts.doc_with_version_at(base, path))
     }
 
     /// Move descriptors from `pending` into the history once we hold keys to check them.

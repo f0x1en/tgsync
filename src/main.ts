@@ -140,7 +140,7 @@ export default class TgsyncPlugin extends Plugin {
       this.openSettings();
     });
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
-      this.registerEvent(this.app.vault.on(ev as "modify", (f) => this.edited(f.path)));
+      this.registerEvent(this.app.vault.on(ev as "modify", (f, old?: string) => { if (old) this.renamed(f.path, old); this.edited(f.path); }));
     }
     this.registerDomEvent(window, "focus", () => this.autoSync());
     // phones: Android may stop the app in the background, before the wait after an edit ends (or mid-upload: the next start finishes it)
@@ -209,6 +209,13 @@ export default class TgsyncPlugin extends Plugin {
 
   /** What tgsync wrote or removed itself, and when: Obsidian reports those as edits too. */
   private wrote = new Map<string, number>();
+
+  /** Told to the next upload, so the others rename their file too, instead of a delete and a new one. */
+  private renamed(path: string, old: string): void {
+    const m = this.host!.renamed, to = path.normalize("NFC"), was = old.normalize("NFC"), first = m.get(was) ?? was;
+    m.delete(was);
+    if (first !== to) m.set(to, first);
+  }
 
   private edited(path: string): void {
     // shortcut: a person's edit within 2 s of our own write to that file waits for the next look (30 s); compare content if that is too slow
@@ -446,6 +453,7 @@ export default class TgsyncPlugin extends Plugin {
   private record(pushed: Report, pulled: Report, problems: string[]): void {
     for (const p of pushed.pushed_paths) this.note(this.app.vault.getAbstractFileByPath(p) ? `Uploaded ${p}` : `Deleted ${p} (the others get the delete)`);
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
+    for (const [p, to] of pulled.renamed) this.note(`Renamed ${p} to ${to} (renamed on another device)`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
     for (const s of [...pushed.merged, ...pulled.merged]) this.note(s);
@@ -539,7 +547,7 @@ export default class TgsyncPlugin extends Plugin {
     }
     for (const s of problems) new Notice(`tgsync: ${s.replace(/^\w+: /, "")}`, 15_000);
     if (loud) {
-      const n = pushed.pushed_paths.length, m = pulled.written.length + pulled.deleted.length;
+      const n = pushed.pushed_paths.length, m = pulled.written.length + pulled.deleted.length + pulled.renamed.length;
       new Notice(`tgsync: ${n || m ? [n && `${n} uploaded`, m && `${m} downloaded`].filter(Boolean).join(", ") : "everything is up to date"}`);
     }
   }

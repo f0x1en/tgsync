@@ -356,6 +356,14 @@ operations of this edit. `payload_msg` is not allowed (text always travels in it
 character diff), export the new operations. No known base (a new note, or the base cannot be found):
 start a new doc.
 
+**Renamed note:** `delete` at the old path, then `text` at the new path with the **same `doc`** and the old path's `base`, in
+one record (several renames: all deletes first). The update may hold no operations. So an edit made meanwhile at the old path
+lands in the renamed note. If that edit is earlier in the log, the `delete` is ignored and the note stays at the old path,
+with both edits (step 3 below). Readers need nothing new for this.
+
+**Materialize:** a note file unchanged since the last sync, whose path left the tree, and whose doc (it was at that path, and
+has the synced text as a version) is now at a path with no file: rename the file, then write the new text if it differs.
+
 **Replay** (in log order, after the record checks of sections 9 and 12):
 1. Import the update into doc `doc` (create it if new). A bad update skips the entry. Documents are
    kept even when their file is deleted.

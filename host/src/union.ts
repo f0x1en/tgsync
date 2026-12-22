@@ -8,7 +8,7 @@ const PROPS = /^---\r?\n([\s\S]*?\n)?---[ \t]*(?:\r?\n|$)/;
 function props(block: string): Map<string, string> {
   const out = new Map<string, string>();
   let key = "";
-  for (const line of block.split(/(?<=\n)/)) {
+  for (const line of block.match(/[^\n]*\n/g) ?? []) {
     key = /^([^\s#-][^:]*):/.exec(line)?.[1] ?? key;
     out.set(key, (out.get(key) ?? "") + line);
   }

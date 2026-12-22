@@ -118,6 +118,13 @@ export class AdapterFiles implements Files {
     await this.a.remove(path);
   }
 
+  /** An open note stays open (its tab follows), and links to it are not rewritten here: the others' edits of those come by themselves. */
+  async move(from: string, to: string): Promise<void> {
+    if (await this.a.exists(to)) throw new Error("the new name is taken");
+    await this.parent(to);
+    await this.a.rename(from, to);
+  }
+
   mkdir(path: string): Promise<void> { return this.a.mkdir(path); }
 
   async rmdirIfEmpty(path: string): Promise<boolean> {

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::oplog::{INLINE_MAX, MAX_ENTRIES_PER_RECORD, RECORD_PAYLOAD_MAX};
 use crate::replica::{Replica, Resend};
-use crate::text::is_text_path;
+use crate::text::{is_text_path, TextEdit};
 use crate::tree::DIR;
 use crate::Result;
 
@@ -21,6 +21,8 @@ pub struct LocalFile {
     pub size: u64,
     pub mtime: f64,
     pub content: Content,
+    /// A note that was renamed since the last sync: the path it had then.
+    pub from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,7 +50,13 @@ impl LocalFile {
         } else {
             Content::Small(bytes)
         };
-        LocalFile { sha, size, mtime, content }
+        LocalFile {
+            sha,
+            size,
+            mtime,
+            content,
+            from: None,
+        }
     }
 }
 
@@ -116,9 +124,13 @@ pub fn plan_push(
     let new_names: BTreeSet<String> = disk.keys().filter(|p| !synced.contains_key(*p)).map(|p| p.to_lowercase()).collect();
     let recased = |p: &&String| !disk.contains_key(*p) && new_names.contains(&p.to_lowercase());
     let (first, rest): (Vec<&String>, Vec<&String>) = paths.into_iter().partition(recased);
+    let (moved, full) = plan_moves(replica, disk, synced, seq, new_doc, &mut push)?;
+    if full {
+        return Ok(push); // the other renames next: apart, their deletes would go alone
+    }
     for p in first.into_iter().chain(rest) {
         let (now, then) = (disk.get(p), synced.get(p));
-        if now.map(|f| &f.sha) == then {
+        if now.map(|f| &f.sha) == then || moved.contains(p) {
             continue;
         }
         // New to this device, but the vault has just this already (our saved state was lost, or two people added the
@@ -159,9 +171,7 @@ pub fn plan_push(
                     let fresh = new_doc();
                     let peer = text_peer(&format!("{me}:{fresh}"), seq, push.entries.len());
                     let edit = replica.prepare_text(p, base.as_deref(), text, &fresh, peer)?;
-                    let inline = push.inline(&edit.update);
-                    json!({"op": "text", "path": p, "doc": edit.doc, "sha": f.sha, "size": f.size,
-                           "mtime": f.mtime, "base": base, "blob": {"inline": inline}})
+                    text_entry(&mut push, p, f, &edit, base.as_deref())
                 }
                 other => {
                     // Content the group already has (a rename, move or copy): re-use its blob.
@@ -189,6 +199,65 @@ pub fn plan_push(
     Ok(push)
 }
 
+fn text_entry(push: &mut Push, path: &str, f: &LocalFile, edit: &TextEdit, base: Option<&str>) -> Value {
+    let inline = push.inline(&edit.update);
+    json!({"op": "text", "path": path, "doc": edit.doc, "sha": f.sha, "size": f.size, "mtime": f.mtime, "base": base,
+           "blob": {"inline": inline}})
+}
+
+/// Renamed notes (`LocalFile::from`): a delete at the old path, then the same doc at the new one, in one record. So an
+/// edit someone else makes at the old path meanwhile follows the note. All deletes go first (a new name may be
+/// another's old one). A rename that cannot go this way is left to `plan_push`: a delete and a new note.
+/// -> the paths dealt with; is the record full, with renames left?
+fn plan_moves(
+    replica: &Replica,
+    disk: &BTreeMap<String, LocalFile>,
+    synced: &BTreeMap<String, String>,
+    seq: u64,
+    new_doc: &mut dyn FnMut() -> String,
+    push: &mut Push,
+) -> Result<(BTreeSet<String>, bool)> {
+    let (mut moved, mut texts, mut full) = (BTreeSet::new(), vec![], false);
+    if replica.admins.is_none() || disk.values().all(|f| f.from.is_none()) {
+        return Ok((moved, full));
+    }
+    let gone: Vec<(String, &String)> = synced
+        .keys()
+        .filter(|p| !disk.contains_key(*p))
+        .map(|p| (p.to_lowercase(), p))
+        .collect();
+    let gone_as: BTreeMap<String, &String> = gone.into_iter().collect();
+    let me = replica.me.id();
+    for (p, f) in disk {
+        let (Some(from), Content::Text(text)) = (&f.from, &f.content) else {
+            continue;
+        };
+        let Some(base) = synced.get(from).filter(|s| *s != DIR) else {
+            continue;
+        };
+        if disk.contains_key(from) || synced.contains_key(p) || moved.contains(from) || replica.doc_of(from, base).is_none() {
+            continue;
+        }
+        // The vault has just this file there already, or a third name that differs only in case goes away too.
+        if replica.tree.get(p).is_some_and(|n| n.sha == f.sha) || gone_as.get(&p.to_lowercase()).is_some_and(|q| *q != from) {
+            continue;
+        }
+        if push.entries.len() + texts.len() + 2 > MAX_ENTRIES_PER_RECORD || push.payload.len() >= RECORD_PAYLOAD_MAX {
+            full = true;
+            break;
+        }
+        let fresh = new_doc();
+        let peer = text_peer(&format!("{me}:{fresh}"), seq, push.entries.len());
+        let edit = replica.prepare_text(from, Some(base), text, &fresh, peer)?;
+        texts.push(text_entry(push, p, f, &edit, Some(base)));
+        push.entries.push(json!({"op": "delete", "path": from, "base": base}));
+        push.done.extend([(from.clone(), None), (p.clone(), Some(f.sha.clone()))]);
+        moved.extend([from.clone(), p.clone()]);
+    }
+    push.entries.append(&mut texts);
+    Ok((moved, full))
+}
+
 fn file_id(sha: &str) -> String {
     sha[..16.min(sha.len())].to_string()
 }
@@ -204,6 +273,12 @@ pub enum DiskOp {
         mtime: f64,
         text: Option<String>,
         blob: Map<String, Value>,
+    },
+    /// A note someone renamed (the file is unchanged here): rename the file. A `Write` for `to` always follows, for when
+    /// the text changed too; it has nothing to do if not.
+    Move {
+        from: String,
+        to: String,
     },
     /// Delete the file (it was unchanged since the last sync).
     Delete {
@@ -250,12 +325,13 @@ pub fn plan_materialize(
             out.insert(n.path.clone(), n.sha.clone());
         }
     }
+    let moves = moved_notes(replica, disk, synced);
     let mut recased = vec![];
     for (p, last) in synced {
         if replica.tree.get(p).is_some() {
             continue;
         }
-        if disk.get(p) == Some(last) {
+        if disk.get(p) == Some(last) && !moves.contains_key(p) {
             // Only the case of the name changed: on macOS, Windows and Android both names are one file, so the
             // old one goes before the new one is written.
             let list = if written.contains(&p.to_lowercase()) {
@@ -271,6 +347,42 @@ pub fn plan_materialize(
         }
         out.remove(p);
     }
-    recased.append(&mut ops);
-    (recased, out)
+    let mut all: Vec<DiskOp> = moves.into_iter().map(|(from, to)| DiskOp::Move { from, to }).collect();
+    all.append(&mut recased);
+    all.append(&mut ops);
+    (all, out)
+}
+
+/// Notes unchanged here that are at another path in the tree now, where there is nothing yet: old path -> new path.
+/// (Only another case of the same name: a delete and a write, see above.)
+fn moved_notes(replica: &Replica, disk: &BTreeMap<String, String>, synced: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut left: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
+    for (p, last) in synced {
+        if last != DIR && disk.get(p) == Some(last) && replica.tree.get(p).is_none() && is_text_path(p) {
+            left.entry(last).or_default().push(p);
+        }
+    }
+    let mut out = BTreeMap::new();
+    if left.is_empty() {
+        return out;
+    }
+    let taken: BTreeSet<String> = disk.keys().map(|p| p.to_lowercase()).collect();
+    for n in replica.tree.nodes.values() {
+        let Some(doc) = n.doc.as_deref().filter(|_| !synced.contains_key(&n.path)) else {
+            continue;
+        };
+        if taken.contains(&n.path.to_lowercase()) {
+            continue;
+        }
+        let from = replica
+            .texts
+            .version_shas(doc)
+            .filter_map(|sha| left.get(sha))
+            .flatten()
+            .find(|p| replica.texts.was_at(doc, p) && !out.contains_key(**p));
+        if let Some(p) = from {
+            out.insert((*p).clone(), n.path.clone());
+        }
+    }
+    out
 }

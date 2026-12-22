@@ -23,10 +23,11 @@ export class VaultHost {
   private queue: Promise<unknown> = Promise.resolve();
   private recent: Vault | null = null; // as the last finished job left it: no job touches it again
   private news: (() => void) | null = null;
-  /** Passed on to every vault opened here (Vault.progress, Vault.gate, Vault.beforeWrite). */
+  /** Passed on to every vault opened here (Vault.progress, Vault.gate, Vault.beforeWrite, Vault.renamed). */
   progress: Vault["progress"] = () => {};
   gate: Vault["gate"] = async () => {};
   beforeWrite: Vault["beforeWrite"] = async () => {};
+  renamed: Vault["renamed"] = new Map();
   private halted = false;
   private wake = () => {};
   /** A person's actions waiting for the folder (`use(fn, true)`), and whether one runs now. */
@@ -121,6 +122,7 @@ export class VaultHost {
       const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
       v.progress = this.progress;
       v.beforeWrite = this.beforeWrite;
+      v.renamed = this.renamed;
       const yields = () => this.urgent > 0 && !this.acting; // a person's action never waits for a sync's files
       v.gate = async () => { // stop() ends the run at its next file, even while paused; a person's action does not wait for the pause to end
         if (!this.halted && !this.acting && !yields()) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);

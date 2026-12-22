@@ -80,12 +80,13 @@ export class Engine {
     pastNames(): string;
     /**
      * `disk_json`: `{path: sha}` of the folder now. Returns JSON ops:
-     * `[{"op": "write", "path", "sha", "mtime", "text"?, "blob"}, {"op": "delete" | "mkdir" | "rmdir", "path"}]`.
+     * `[{"op": "write", "path", "sha", "mtime", "text"?, "blob"}, {"op": "move", "from", "path"}, {"op": "delete" | "mkdir" | "rmdir", "path"}]`.
      */
     planMaterialize(disk_json: string): string;
     /**
      * Plan the next record from the folder listing `disk_json`:
-     * `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true}}`.
+     * `{path: {"sha", "size", "mtime", "text"?: string, "bytes"?: b64, "blob"?: object, "dir"?: true, "keep"?: true, "from"?: string}}`.
+     * `from`: a renamed note's path at the last sync (not in the listing itself any more).
      * `keep`: unchanged since the last sync (same sha as `synced()`), so no content is needed.
      * Returns JSON `{"seq", "entries", "done"}` or nothing (`undefined` in JS) if there is nothing to send.
      * `disk_json` null: plan the next record from the same listing (after `pushed`), so a push of
