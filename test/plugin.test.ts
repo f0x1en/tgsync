@@ -84,7 +84,10 @@ test("alice starts a vault in Obsidian; bob asks to join, is let in with one cli
     await a.setup.create();
     assert.ok(a.host.cfg(), "the vault is set up");
     await a.sync(false);
-    const w = await b.setup.join(await a.setup.invite());
+    const inv = await a.setup.invite();
+    assert.equal(await a.setup.invite(), inv, "the next invite, made from this device's copy at once, is the same");
+    assert.deepEqual((await a.setup.membersNow()).members, (await a.setup.members()).members, "members at once = members from Telegram");
+    const w = await b.setup.join(inv);
     assert.match(w?.code ?? "", /^[0-9a-f]{4}-[0-9a-f]{4}$/, "waiting, with the code alice sees beside his name");
     await b.sync(false);
     assert.equal(b.state, "waiting");

@@ -842,7 +842,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
 
   private members(): SettingDefinition[] {
     const p = this.plugin, t = this.team;
-    if (!this.teamAsked) { this.teamAsked = true; void this.loadTeam(); } // once per opening; the last ones show meanwhile
+    if (!this.teamAsked) {
+      this.teamAsked = true; // once per opening; the last ones show meanwhile
+      if (t === null) void p.setup.membersNow().then((now) => { if (this.team === null) { this.team = now; this.update(); } }, () => {}); // this device's copy, at once
+      void this.loadTeam();
+    }
     if (t === null) return [row("Members", "Loading…", () => {}, ["members"])];
     if (typeof t === "string") return [row("Could not load members", t, (r) => r.addButton((b) => {
       b.setButtonText(this.teamLoad ? "Loading…" : "Try again").setDisabled(!!this.teamLoad).onClick(() => this.reloadTeam());

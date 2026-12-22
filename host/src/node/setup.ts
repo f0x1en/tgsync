@@ -49,7 +49,7 @@ export async function openGroup(ref: string, tg: TelegramClient | null, peer?: s
 
 /** The invite line for a vault we are a member of (never one without a key fingerprint). `api`: the
  *  inviter's Telegram API key, so a new device only logs in (the person invited uses it to reach Telegram). */
-function inviteFor(v: Vault, link: string, api: [number, string] | null): string {
+export function inviteFor(v: Vault, link: string, api: [number, string] | null): string {
   const fp = v.fingerprint();
   if (v.removed || !v.hasKeys || !v.vaultId || !fp) throw new SetupError("This folder has no vault keys (were you removed?), so it cannot invite anyone.");
   return encodeInvite({ link, vaultId: v.vaultId, fingerprint: fp, api });

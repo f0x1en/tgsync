@@ -6,7 +6,7 @@ import { makeBackup, readBackup, restoreBackup, type BackupVault } from "../host
 import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
 import type { VaultHost } from "../host/src/node/host.ts";
 import {
-  CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteLine, joinStep, openGroup,
+  CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteFor, inviteLine, joinStep, openGroup,
 } from "../host/src/node/setup.ts";
 import {
   connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, telegramMe, type LoginPrompts,
@@ -57,6 +57,17 @@ export const letInRoles = (me: Role): Role[] =>
 export const firstRole = (r: Ask): Role => (r.fromMe && letInRoles(r.myRole).includes(r.myRole) ? r.myRole : "editor");
 /** "Name (abcd-1234)". */
 export const named = (name: string, code: string) => `${name || "Someone"} (${code})`;
+
+/** Who is in vault `v`, as shown. */
+const team = (v: Vault) => ({
+  admin: v.isAdmin,
+  owner: v.isOwner,
+  readOnly: v.readOnly,
+  members: v.members.map((m) => ({
+    id: m.id!, name: named(m.name, w.shortCode(m.recipient)), admin: !!m.admin, owner: !!m.owner,
+    role: m.role ?? "editor", you: m.recipient === v.me.recipient,
+  })),
+});
 
 export class VaultSetup {
   /** `account`: the tgsync account named in this vault's settings ("" = the usual one). */
@@ -230,8 +241,10 @@ export class VaultSetup {
   /** The invite line to send a friend (shown by the settings tab). */
   invite(): Promise<string> {
     const c = loadCreds(this.profile());
-    const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API;
-    return this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
+    const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API, link = this.host.cfg()!.invite;
+    const fresh = () => this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
+    // the group link is kept and the fingerprint is the first key's: this device's copy makes the same invite, at once
+    return link ? this.host.peek(async (v) => inviteFor(v, link, api)).catch(fresh) : fresh();
   }
 
   /** The invite as a link to send: it opens the web join page, which can hand it to Obsidian. */
@@ -257,16 +270,12 @@ export class VaultSetup {
 
   /** Members (as the group says now), and people waiting to be let in (only admins can let them in). */
   members() {
-    return this.host.use(async (v) => (await v.pull(), {
-      admin: v.isAdmin,
-      owner: v.isOwner,
-      readOnly: v.readOnly,
-      members: v.members.map((m) => ({
-        id: m.id!, name: named(m.name, w.shortCode(m.recipient)), admin: !!m.admin, owner: !!m.owner,
-        role: m.role ?? "editor", you: m.recipient === v.me.recipient,
-      })),
-      waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : [],
-    }));
+    return this.host.use(async (v) => (await v.pull(), { ...team(v), waiting: v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : [] }));
+  }
+
+  /** Members as of the last sync, at once (nothing asked of Telegram; no one waiting is known). */
+  membersNow() {
+    return this.host.peek(async (v) => ({ ...team(v), waiting: [] as Ask[] }));
   }
 
   /** As of the last sync: your name in this vault, and every file in it (kept by `remember`). */
