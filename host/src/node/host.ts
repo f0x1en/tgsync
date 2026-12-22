@@ -13,6 +13,8 @@ import { TelegramTransport, connect, resolveChat, savedPeer } from "./telegram.t
 
 /** A run ended by stop() (Stop syncing): not a problem to show. */
 export class Stopped extends Error {}
+/** A run left off at its next file because a person's action waits (it runs again after). */
+export class Yielded extends Error {}
 
 export class VaultHost {
   private tg: TelegramClient | null = null;
@@ -26,6 +28,9 @@ export class VaultHost {
   gate: Vault["gate"] = async () => {};
   private halted = false;
   private wake = () => {};
+  /** A person's actions waiting for the folder (`use(fn, true)`), and whether one runs now. */
+  private urgent = 0;
+  private acting = false;
   readonly files: Files;
 
   constructor(readonly dir: string) { this.files = platform().files(dir); }
@@ -76,8 +81,15 @@ export class VaultHost {
 
   /** Run `fn` on the vault, under the folder lock (LockBusy if another program holds it). A lost
    *  connection is dropped, so the next call connects again. */
-  use<T>(fn: (v: Vault) => Promise<T>): Promise<T> {
-    return this.exclusive(() => this.useNow(fn));
+  use<T>(fn: (v: Vault) => Promise<T>, urgent = false): Promise<T> {
+    if (!urgent) return this.exclusive(() => this.useNow(fn));
+    this.urgent++; // a running sync leaves off at its next file (Yielded), so this goes next
+    this.wake();
+    return this.exclusive(async () => {
+      this.urgent--;
+      this.acting = true;
+      try { return await this.useNow(fn); } finally { this.acting = false; }
+    });
   }
 
   /** Run a read-only `fn` at once, not after a running sync: on the vault as the last finished job left
@@ -107,9 +119,11 @@ export class VaultHost {
       const tr = await this.transport(cfg);
       const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
       v.progress = this.progress;
+      const yields = () => this.urgent > 0 && !this.acting; // a person's action never waits for a sync's files
       v.gate = async () => { // stop() ends the run at its next file, even while paused
-        if (!this.halted) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
+        if (!this.halted && !yields()) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
         if (this.halted) throw new Stopped("Stopped.");
+        if (yields()) throw new Yielded("a person's action goes first");
       };
       const out = await fn(v);
       this.recent = v;
