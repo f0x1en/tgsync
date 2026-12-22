@@ -193,12 +193,55 @@ test("an edit is uploaded by itself a moment later", async () => {
     const sync = b.sync.bind(b);
     b.sync = (loud: boolean) => { const r = sync(loud); started.push(r); return r; };
     writeFileSync(join(B, "typed.md"), "typed in Obsidian\n");
-    for (const h of b.edits) h(); // Obsidian reports the change
+    for (const h of b.edits) h({ path: "typed.md" }); // Obsidian reports the change
     await new Promise((r) => setTimeout(r, 150));
     assert.ok(started.length > 0, "the edit started a sync by itself");
     await Promise.all(started);
     await a.sync(false);
     assert.equal(readFileSync(join(A, "typed.md"), "utf8"), "typed in Obsidian\n");
+  });
+});
+
+test("an automatic sync shows \"syncing\" only while a file moves; by hand it shows on the click", async () => {
+  await both(async (a, b) => {
+    await a.sync(false); await b.sync(false);
+    const states: string[] = [], show = b.show.bind(b);
+    b.show = (s: string) => { states.push(s); show(s); };
+    await b.sync(false);
+    assert.equal(b.state, "synced", b.lastError);
+    assert.ok(!states.includes("syncing"), `nothing moved: ${states}`);
+    writeFileSync(join(A, "moves.md"), "one\n");
+    await a.sync(false);
+    await b.sync(false);
+    assert.ok(states.includes("syncing"), "a file came down");
+    assert.equal(b.state, "synced");
+    states.length = 0;
+    const run = b.sync(true);
+    assert.deepEqual(states, ["syncing"]);
+    await run;
+    // files this device does not sync are looked at each time, but do not move
+    writeFileSync(join(B, ".tgsync", "ignore"), "moves.md\nleft-out.md\n");
+    writeFileSync(join(A, "left-out.md"), "not for bob\n");
+    await a.sync(false); await b.sync(false);
+    states.length = 0;
+    await b.sync(false);
+    assert.ok(!states.includes("syncing"), `left out here: ${states}`);
+    await b.writeChoices();
+    await b.sync(false);
+  });
+});
+
+test("a file tgsync writes starts no second sync; a person's edit does", async () => {
+  await both(async (a, b) => {
+    mkdirSync(join(A, "new-dir"), { recursive: true });
+    writeFileSync(join(A, "new-dir", "down.md"), "from alice\n");
+    await a.sync(false); await b.sync(false);
+    const event = (path: string) => { for (const h of b.edits) h({ path }); return b.editTimer !== null; };
+    assert.equal(event("new-dir/down.md"), false, "just downloaded");
+    assert.equal(event("new-dir"), false, "its new folder");
+    assert.equal(event("x.md.tgsync-tmp"), false, "a file being written");
+    assert.equal(event("mine.md"), true);
+    b.stopTimers();
   });
 });
 

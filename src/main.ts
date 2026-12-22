@@ -14,7 +14,7 @@ import { phonePlatform } from "./mobile.ts";
 import { LOG_FILE, VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
 import { AcceptModal, HistoryModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
-import { setConfigDir } from "../host/src/paths.ts";
+import { TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
 
 interface Settings extends Advanced {
   refused: string[]; // join requests refused (their keys): not asked again, until let in from the settings
@@ -126,7 +126,10 @@ export default class TgsyncPlugin extends Plugin {
     this.host.onNews(() => this.autoSync());
     this.host.progress = (verb, done, total, path) => this.showProgress(verb, done, total, path); // another device changed something: fetch it now, not at the next look
     this.host.gate = () => this.unpaused ?? Promise.resolve();
-    this.host.beforeWrite = (path) => this.saveEditors(path);
+    this.host.beforeWrite = async (path) => {
+      await this.saveEditors(path);
+      for (let p = path; p; p = p.slice(0, Math.max(0, p.lastIndexOf("/")))) this.wrote.set(p, Date.now()); // its folders too: they may be new
+    };
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
     this.show(this.state);
@@ -137,7 +140,7 @@ export default class TgsyncPlugin extends Plugin {
       this.openSettings();
     });
     for (const ev of ["modify", "create", "delete", "rename"] as const) {
-      this.registerEvent(this.app.vault.on(ev as "modify", () => this.edited()));
+      this.registerEvent(this.app.vault.on(ev as "modify", (f) => this.edited(f.path)));
     }
     this.registerDomEvent(window, "focus", () => this.autoSync());
     this.app.workspace.onLayoutReady(() => { this.schedule(); this.autoSync(); void this.firstRun(); });
@@ -195,7 +198,12 @@ export default class TgsyncPlugin extends Plugin {
     if (this.state === "paused") this.show("checking"); // resuming proves nothing: the next sync says
   }
 
-  private edited(): void {
+  /** What tgsync wrote or removed itself, and when: Obsidian reports those as edits too. */
+  private wrote = new Map<string, number>();
+
+  private edited(path: string): void {
+    // shortcut: a person's edit within 2 s of our own write to that file waits for the next look (30 s); compare content if that is too slow
+    if (path.endsWith(TMP_SUFFIX) || Date.now() - (this.wrote.get(path) ?? 0) < 2_000) return;
     if (this.editTimer !== null) window.clearTimeout(this.editTimer);
     this.editTimer = window.setTimeout(() => { this.editTimer = null; this.autoSync(); }, this.editDelay);
   }
@@ -312,6 +320,7 @@ export default class TgsyncPlugin extends Plugin {
   /** A big upload or download (the first sync, say): "Uploading 120 / 3400 files". Small ones show nothing extra. */
   private showProgress(verb: string, done: number, total: number, path: string): void {
     this.progressNow = { verb, done, total, path };
+    if (this.running && !this.paused && this.state !== "syncing") this.show("syncing"); // a file really moves
     this.drawActivity();
     if (total < 20 || this.paused) return;
     const text = `${verb} ${done} / ${total} files`;
@@ -327,7 +336,7 @@ export default class TgsyncPlugin extends Plugin {
   /** Upload yours, then download others'. One at a time; a request during a run runs once more after it. */
   sync(loud: boolean): Promise<void> {
     if (this.paused && loud) this.resume(); // "Sync now" by hand ends a pause
-    if (loud && !this.running && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") { this.clicked = this.state; this.show("syncing"); } // on the click, not after the first step
+    if (loud && this.host?.cfg() && !this.setup.isWaiting() && this.state !== "removed") { if (!this.running) this.clicked = this.state; this.show("syncing"); } // on the click, not after the first step
     if (this.running) { this.again = true; return this.running; }
     this.running = (async () => {
       do {
@@ -351,7 +360,9 @@ export default class TgsyncPlugin extends Plugin {
     // a run that does not finish proves nothing new: "synced" (an edit may wait) and "syncing" (just let in) become "checking"
     const was = this.clicked ?? this.state, before = was === "synced" || was === "syncing" ? "checking" : was;
     this.clicked = null;
-    this.show(this.paused ? "paused" : "syncing");
+    if (this.paused) this.show("paused");
+    else if (loud) this.show("syncing");
+    else if (was === "not set up" || was === "waiting") this.show("checking"); // else as it was, until a file moves (showProgress)
     const pushed = newReport(), pulled = newReport(); // filled in as it goes: a sync cut off tells what it did too
     try {
       await this.lookForRequests(); // first: a request shows in seconds, not after the files (at most every askEvery())

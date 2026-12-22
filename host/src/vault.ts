@@ -644,17 +644,18 @@ export class Vault {
       if (!was || await this.hashFile(was.raw) !== was.sha) throw new ChangedHere(); // saved again as it was: fine
     };
     let offline: OfflineError | null = null, cut: Error | null = null;
+    const total = plan.ops.filter((op) => !this.ignores(op.path) && !unreadable.has(op.path)).length;
     let done = 0;
     for (const op of plan.ops) {
       if (!cut) try { await this.gate(); } catch (e) { cut = e as Error; } // stopped, or a person's action first: save what is done, as offline
       if (offline || cut) { undo(op.path); continue; } // not done: stays as it was, for the next pull
-      this.progress("Downloading", done++, plan.ops.length, op.path);
       if (this.ignores(op.path)) { undo(op.path); continue; } // ignored here: this device keeps its own (say the tgsync plugin)
       if (unreadable.has(op.path)) { // never write over (or delete) a file we could not read
         rep.skipped.push(`${op.path}: could not read your copy; left alone`);
         undo(op.path);
         continue;
       }
+      this.progress("Downloading", done++, total, op.path);
       try {
         if (op.op === "write") {
           await this.writeFile(onDisk(op.path), op.sha, op.mtime, op.text, op.blob, () => unchanged(op.path));
@@ -668,9 +669,11 @@ export class Vault {
           rep.deleted.push(op.path);
           await this.pruneEmpty(parentOf(onDisk(op.path)), tree);
         } else if (op.op === "mkdir") {
+          await this.beforeWrite(op.path);
           await this.files.mkdir(op.path);
           rep.written.push(op.path + "/");
         } else if (op.op === "rmdir") {
+          await this.beforeWrite(onDisk(op.path));
           if (await this.files.rmdirIfEmpty(onDisk(op.path))) {
             rep.deleted.push(op.path + "/");
             await this.pruneEmpty(parentOf(onDisk(op.path)), tree);
