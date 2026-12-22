@@ -58,3 +58,12 @@ and a notice names the fix. The work goes from the bottom up: first the reason t
 ## Open question
 
 - Start with step 1 (actions go before sync) or with steps 3 to 5 (instant screens and motion, visible at once)?
+
+## Status (2026-12-22)
+
+- Steps 3 to 5: done (PR #41). Restore, Bring back, Undo all and Let in wait in their window by choice.
+- Step 2: done (7afd0a8). Members and Invite from this device first.
+- Step 6: pane log and Add folder done (e1313b5). Skeleton rows skipped: lists now come from this device in milliseconds.
+- Step 1: done (PR #44). A cut download now saves what it wrote (review finding).
+- Also: text cut to what is needed, let-in window, waiting list kept across restarts.
+- Step 7: the user tests on PC and phone, then 0.4.0.
