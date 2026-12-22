@@ -3,7 +3,7 @@
 // use Obsidian with the plugin, each with their own tgsync account (the Account setting).
 // `npm test` bundles this file with `obsidian` aliased to ./obsidian-stub.ts.
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -242,6 +242,27 @@ test("a file tgsync writes starts no second sync; a person's edit does", async (
     assert.equal(event("x.md.tgsync-tmp"), false, "a file being written");
     assert.equal(event("mine.md"), true);
     b.stopTimers();
+  });
+});
+
+test("the same problem is told once, not at every sync; Sync now tells it again; back after it was gone: told again", async () => {
+  await both(async (_a, b) => {
+    const link = join(B, "link.md"), told = () => notices.splice(0).filter((n) => n.includes("link.md")).length;
+    const lines = () => b.activity.filter(([, t]: [number, string]) => t.startsWith("Skipped: link.md")).length;
+    symlinkSync(join(tmp, "nowhere"), link);
+    notices.length = 0;
+    for (let i = 0; i < 3; i++) { await b.sync(false); writeFileSync(join(B, "between.md"), `${i}\n`); }
+    assert.equal(b.state, "synced", b.lastError);
+    assert.deepEqual([told(), lines()], [1, 1]);
+    await b.sync(true);
+    assert.deepEqual([told(), lines()], [1, 1], "by hand: a notice, no new log line");
+    unlinkSync(link);
+    await b.sync(false);
+    symlinkSync(join(tmp, "nowhere"), link);
+    await b.sync(false);
+    assert.deepEqual([told(), lines()], [1, 2]);
+    unlinkSync(link);
+    await b.sync(false);
   });
 });
 
@@ -995,6 +1016,12 @@ test("roles: owners give any role, an admin cannot touch the owner, a viewer's c
     assert.ok(b.readOnly);
     await a.sync(false);
     assert.ok(!existsSync(join(A, "by-viewer.md")), "a viewer's change is not uploaded");
+    writeFileSync(join(B, "welcome.md"), "bob's own line\n" + readFileSync(join(B, "welcome.md"), "utf8"));
+    writeFileSync(join(A, "welcome.md"), readFileSync(join(A, "welcome.md"), "utf8") + "more\n");
+    await a.sync(false);
+    notices.length = 0;
+    await b.sync(false); await b.sync(false); await b.sync(false);
+    assert.deepEqual(notices.filter((n) => n.includes("welcome.md")), ["tgsync: welcome.md: you changed it and so did someone else; you are a viewer, so your change stays on this device only"]);
     await a.setup.setRole(bob.id, "owner");
     assert.ok((await b.setup.members()).owner, "two owners");
     await b.sync(false);

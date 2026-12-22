@@ -376,16 +376,18 @@ export default class TgsyncPlugin extends Plugin {
           this.readOnly = v.readOnly;
         } finally { this.asked ||= v.asks > 0; }
       });
-      this.tell(pushed, pulled, loud);
-      this.record(pushed, pulled);
+      const { all, fresh } = this.problems(pushed, pulled, true);
+      this.tell(pushed, pulled, loud ? all : fresh, loud);
+      this.record(pushed, pulled, fresh);
       this.warnObsidianSync();
       this.lastSync = Date.now();
       this.show(this.paused ? "paused" : "synced"); // paused during the last file: still paused
       await this.lookForRequests();
     } catch (e) {
       pushed.skipped.length = pulled.skipped.length = 0; // the next sync finds these again
-      this.tell(pushed, pulled, false);
-      this.record(pushed, pulled);
+      const { fresh } = this.problems(pushed, pulled, false);
+      this.tell(pushed, pulled, fresh, false);
+      this.record(pushed, pulled, fresh);
       if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known
       if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Disconnect: leave() takes it from here
       if (e instanceof Yielded) { // a person's action runs now; this sync goes on after it
@@ -399,6 +401,17 @@ export default class TgsyncPlugin extends Plugin {
       this.note(`Problem: ${this.lastError}`);
       if (loud) new Notice(`tgsync: ${this.lastError}`, 10_000);
     }
+  }
+
+  /** The problem lines of the last finished sync: told once, not at every sync. */
+  private seen = new Set<string>();
+
+  /** What a sync skipped and its problems, each once (push and pull both find them); `fresh`: not told yet. */
+  private problems(pushed: Report, pulled: Report, finished: boolean): { all: string[]; fresh: string[] } {
+    const all = [...new Set([...[...pushed.skipped, ...pulled.skipped].map((s) => `Skipped: ${s}`), ...[...pushed.problems, ...pulled.problems].map((s) => `Problem: ${s}`)])];
+    const fresh = all.filter((s) => !this.seen.has(s));
+    this.seen = new Set(finished ? all : [...this.seen, ...all]); // gone, then back: told again
+    return { all, fresh };
   }
 
   private note(text: string): void {
@@ -420,13 +433,12 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   /** One line per file a sync touched, for the Sync activity pane. */
-  private record(pushed: Report, pulled: Report): void {
+  private record(pushed: Report, pulled: Report, problems: string[]): void {
     for (const p of pushed.pushed_paths) this.note(this.app.vault.getAbstractFileByPath(p) ? `Uploaded ${p}` : `Deleted ${p} (the others get the delete)`);
     for (const p of pulled.written) this.note(`Downloaded ${p}`);
     for (const p of pulled.deleted) this.note(`Deleted ${p} (deleted on another device)`);
     for (const [p, copy] of [...pushed.conflicts, ...pulled.conflicts]) this.note(`Changed on two devices at once: ${p}; the other version is ${copy}`);
-    for (const s of [...pushed.skipped, ...pulled.skipped]) this.note(`Skipped: ${s}`);
-    for (const s of [...pushed.problems, ...pulled.problems]) this.note(`Problem: ${s}`);
+    for (const s of problems) this.note(s);
   }
 
   /** Not set up: if this vault asked to join, see whether we were let in (then download). -> set up now? */
@@ -510,11 +522,11 @@ export default class TgsyncPlugin extends Plugin {
   }
 
   /** Only what needs the user's attention; quiet otherwise (like Obsidian Sync). */
-  private tell(pushed: Report, pulled: Report, loud: boolean): void {
+  private tell(pushed: Report, pulled: Report, problems: string[], loud: boolean): void {
     for (const [path, copy] of [...pushed.conflicts, ...pulled.conflicts]) {
       new Notice(`tgsync: ${path} was changed on two devices at once. Both versions are kept: the other one is "${copy}".`, 15_000);
     }
-    for (const s of [...pushed.skipped, ...pulled.skipped, ...pushed.problems, ...pulled.problems]) new Notice(`tgsync: ${s}`, 15_000);
+    for (const s of problems) new Notice(`tgsync: ${s.replace(/^\w+: /, "")}`, 15_000);
     if (loud) {
       const n = pushed.pushed_paths.length, m = pulled.written.length + pulled.deleted.length;
       new Notice(`tgsync: ${n || m ? [n && `${n} uploaded`, m && `${m} downloaded`].filter(Boolean).join(", ") : "everything is up to date"}`);

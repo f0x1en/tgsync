@@ -689,12 +689,12 @@ export class Vault {
     for (const [p, n] of Object.entries(tree)) {
       const mine = shas[p];
       if (n.sha !== "dir" && mine !== undefined && mine !== n.sha && mine !== before[p] && before[p] !== n.sha) {
-        rep.skipped.push(`${p}: you changed it and so did someone else; the next sync keeps both versions`);
+        rep.skipped.push(`${p}: you changed it and so did someone else; ${this.readOnly ? "you are a viewer, so your change stays on this device only" : "the next sync keeps both versions"}`);
       }
     }
     for (const [p, last] of Object.entries(before)) {
       if (!tree[p] && last !== "dir" && shas[p] !== undefined && shas[p] !== last) {
-        rep.skipped.push(`${p}: deleted by someone else, but you changed it; kept (the next sync shares it again)`);
+        rep.skipped.push(`${p}: deleted by someone else, but you changed it; kept ${this.readOnly ? "on this device only (you are a viewer)" : "(the next sync shares it again)"}`);
       }
     }
     if (plan.ops.length || !this.engine.active() || JSON.stringify(synced) !== JSON.stringify(before)) { // else nothing to save
