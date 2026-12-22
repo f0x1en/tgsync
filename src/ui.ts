@@ -573,17 +573,15 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const s = this.plugin.setup;
     return {
       type: "group", heading: "You were removed from this vault", items: [
-        row("Ask to join again", "", (r) => r
+        row("", "", (r) => r // two ways out, side by side: back into this vault, or set this one up anew (files stay)
           .addButton((b) => b.setButtonText("Ask to join again").setCta().onClick(() => busy(b, async () => {
             await s.rejoin();
             this.update();
-          }))), ["removed", "join", "rejoin"]),
-        row("Disconnect here", "", (r) => r
-          .addButton((b) => b.setButtonText("Disconnect").onClick(() => busy(b, async () => {
+          })))
+          .addButton((b) => b.setButtonText("Start over").onClick(() => busy(b, async () => {
             await s.leave();
-            new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
-          }))), ["removed", "leave"]),
+          }))), ["removed", "join", "rejoin", "leave", "start over"]),
       ],
     };
   }
