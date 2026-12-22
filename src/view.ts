@@ -12,6 +12,8 @@ export class SyncView extends ItemView {
   /** Which buttons are drawn, and what was last said to screen readers (each said once). */
   private drawn = "";
   private told = "";
+  /** The Sync log lines drawn (count and newest time): redrawn only when they change, not at each file. */
+  private logged = "";
 
   constructor(leaf: WorkspaceLeaf, private plugin: TgsyncPlugin) { super(leaf); }
 
@@ -71,6 +73,9 @@ export class SyncView extends ItemView {
         (bs.find((b) => b.textContent === had) ?? bs[0])?.focus();
       }
     }
+    const key = `${p.activity.length}:${p.activity.at(-1)?.[0] ?? ""}`;
+    if (key === this.logged) return;
+    this.logged = key;
     const done = p.activity.slice(-50).reverse(); // the Sync log's last lines: what each sync really did
     e.logHead.toggle(done.length > 0);
     e.log.empty();

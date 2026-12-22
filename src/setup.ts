@@ -287,9 +287,9 @@ export class VaultSetup {
   }
 
   /** As of the last sync, nothing asked of Telegram: your name in this vault, and every file in it. Before the first
-   *  sync since Obsidian started: read from the vault (that connects). */
+   *  sync since Obsidian started: read from the vault's files. */
   known(): Promise<{ me: string; paths: string[] }> {
-    return this.last ? Promise.resolve(this.last) : this.host.use(async (v) => { this.remember(v); return this.last!; });
+    return this.last ? Promise.resolve(this.last) : this.host.peek(async (v) => { this.remember(v); return this.last!; });
   }
 
   /** Remove a member (by member id): the vault key changes, so they cannot read anything new. */
