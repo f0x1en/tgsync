@@ -61,7 +61,7 @@ Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
 - **Tested at every layer.** Rust unit tests and shared test vectors, TypeScript tests for the plugin and
   host, browser storage and sync tests, and an end-to-end run of two people in headless Firefox that checks
   its screens with axe-core for accessibility problems. CI runs `cargo test`, 2000 simulation seeds,
-  clippy and rustfmt, the TypeScript tests on Linux, Windows and macOS, the browser tests, and a check
+  clippy and rustfmt, the TypeScript tests on Linux and Windows, the browser tests, and a check
   that the committed WebAssembly build matches its source.
 
 ## How it works
