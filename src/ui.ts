@@ -559,7 +559,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           r.addButton((b) => b.setButtonText("Cancel").onClick(() => {
             s.cancelJoin();
             new Notice("tgsync: no longer asking to join.");
-            this.update();
+            this.go("join"); // the invite still filled in
           }));
         }),
       ],
@@ -597,8 +597,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             s.checkInvite(invite); // a typo is told now, before logging in
             const w = await s.joinNew(invite, p.settings, loginPrompts(this.app));
             if (w) new Notice(`tgsync: asked to join (your code: ${w.code}). You are in as soon as the vault's owner lets you in.`);
-            else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); }
-            this.invite = "";
+            else { new Notice("tgsync: joined. Your vault is in sync."); p.schedule(); this.invite = ""; } // waiting: kept for Cancel
             this.update();
           })));
           r.settingEl.addClass("tgsync-wide");

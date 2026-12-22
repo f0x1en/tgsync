@@ -737,11 +737,15 @@ test("joining: a typo is told before logging in; one request for two taps; nothi
       await Promise.all([r.join(), r.join()]);
       assert.ok(logins === 1 && asks === 1 && b.setup.isWaiting(), "logged in, asked once, also for two taps");
       assert.deepEqual(b.tab.getSettingDefinitions().map((g: any) => g.heading), ["Waiting to be let in"]);
+      await b.finishJoin(true); // a later look whether let in
+      assert.equal(asks, 1, "a look whether let in asks no more");
 
-      b.setup.cancelJoin(); // already logged in: the next try skips the login
-      b.tab.go("join");
+      const cancel = new Setting(); // Cancel: back to Join, the invite still there; already logged in, so no new login
+      b.tab.getSettingDefinitions()[0].items[0].render(cancel);
+      button(cancel.controlEl, "Cancel").click();
+      assert.ok(!b.setup.isWaiting());
       r = draw();
-      r.field.change(line);
+      assert.equal(r.field.value, line, "the invite still filled in");
       await r.join();
       assert.ok(logins === 1 && asks === 2 && b.setup.isWaiting(), "asked again without a new login");
 

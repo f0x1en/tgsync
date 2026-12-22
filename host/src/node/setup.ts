@@ -109,9 +109,9 @@ export async function joinStep(a: {
   }
   const found = await Vault.discover(tr, ident);
   if (!found.has(inv.vaultId)) {
-    const who = await a.who();
-    await Vault.postJoinRequest(tr, ident, inv.vaultId, who);
-    const m = mem();
+    const m = mem(), who = await a.who(), had = m.joins?.[inv.vaultId];
+    // asked already from here: the request stays in the group, so only look whether let in
+    if (had?.folder !== folder || had.profile !== a.profile) await Vault.postJoinRequest(tr, ident, inv.vaultId, who);
     (m.joins ??= {})[inv.vaultId] = { code: a.code, profile: a.profile, folder };
     memSave(m);
     return { state: "waiting", who, code: w.shortCode(ident.recipient), id: ident.id };
