@@ -2,8 +2,8 @@
 // The group, as the engine sees it: an ordered list of (id, kind, bytes). Telegram, the sandbox
 // folder and the in-memory fake below all implement this.
 
-/** `mine`: posted from the Telegram account this device is logged in with. */
-export interface Message { id: number; kind: string; mine?: boolean }
+/** `mine`: posted from the Telegram account this device is logged in with. `size`: of its body, in bytes, if known. */
+export interface Message { id: number; kind: string; mine?: boolean; size?: number }
 
 export interface Transport {
   send(kind: string, data: Uint8Array): Promise<number>;
@@ -40,7 +40,7 @@ export class FakeChannel {
         const ids = [...this.messages.keys()].filter((i) => i > afterId).sort((a, b) => a - b);
         const msgs = this.messages, senders = this.senders;
         return (async function* () {
-          for (const id of ids) yield { id, kind: msgs.get(id)![0], mine: !!account && senders.get(id) === account };
+          for (const id of ids) yield { id, kind: msgs.get(id)![0], size: msgs.get(id)![1].length, mine: !!account && senders.get(id) === account };
         })();
       },
       fetch: async (id) => {

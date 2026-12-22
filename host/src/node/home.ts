@@ -88,7 +88,7 @@ export async function initIdentity(profile: string): Promise<Identity> {
 
 // Join requests this device sent (invite line, account, folder): the folder finishes joining by
 // itself once let in.
-export interface Remembered { joins?: { [vaultId: string]: { code: string; profile: string; folder: string } } }
+export interface Remembered { joins?: { [vaultId: string]: { code: string; profile: string; folder: string; msg?: number /* the request's message id */ } } }
 
 export function mem(): Remembered {
   try { return JSON.parse(platform().store.get("remembered.json") ?? "{}") as Remembered; } catch { return {}; }

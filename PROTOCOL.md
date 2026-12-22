@@ -218,6 +218,7 @@ a folder that is a folder node. Write files via a temporary name (`<name>.tgsync
 
 **Push** (local -> group): compare disk with what was last synced: changed or new files -> `put`
 (with `base`), missing files -> `delete`, new empty folders -> `mkdir`, missing synced folders -> `rmdir`.
+A file never synced here whose content the tree already has at that path is not sent.
 When only the case of a name changed, its `delete` goes before the new name's `put`.
 If the tree already holds a node with the same sha, re-use its blob (section 5). Send chunks, then
 records. Then pull again: a put that lost a race appears as a conflict copy.

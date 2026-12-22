@@ -121,6 +121,11 @@ pub fn plan_push(
         if now.map(|f| &f.sha) == then {
             continue;
         }
+        // New to this device, but the vault has just this already (our saved state was lost, or two people added the
+        // same note): a second note at the same path would become a conflict copy.
+        if then.is_none() && now.map(|f| &f.sha) == replica.tree.get(p).map(|n| &n.sha) {
+            continue;
+        }
         if push.entries.len() >= MAX_ENTRIES_PER_RECORD || push.payload.len() >= RECORD_PAYLOAD_MAX {
             break; // the rest goes in the next record
         }

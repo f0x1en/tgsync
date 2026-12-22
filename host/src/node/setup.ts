@@ -7,7 +7,7 @@ import { INTERNAL_DIR } from "../paths.ts";
 import { platform } from "../platform.ts";
 import { encodeInvite, type Identity, type Invite } from "../protocol.ts";
 import type { Transport } from "../transport.ts";
-import { ENGINE_FILE, LOCAL_FILE, Vault, type Report } from "../vault.ts";
+import { ENGINE_FILE, NOTES_DIR, Vault, stateFiles, type Report } from "../vault.ts";
 import { initIdentity, isSandboxLink, loadIdentity, mem, memSave } from "./home.ts";
 import { TelegramTransport, exportInvite, resolveChat, savedPeer } from "./telegram.ts";
 import type { TelegramClient } from "@mtcute/core/client.js";
@@ -110,9 +110,10 @@ export async function joinStep(a: {
   const found = await Vault.discover(tr, ident);
   if (!found.has(inv.vaultId)) {
     const m = mem(), who = await a.who(), had = m.joins?.[inv.vaultId];
-    // asked already from here: the request stays in the group, so only look whether let in
-    if (had?.folder !== folder || had.profile !== a.profile) await Vault.postJoinRequest(tr, ident, inv.vaultId, who);
-    (m.joins ??= {})[inv.vaultId] = { code: a.code, profile: a.profile, folder };
+    // asked already from here: while that request waits in the group, only look whether let in
+    const asked = had?.folder === folder && had.profile === a.profile && had.msg && await Vault.stillAsking(tr, ident, inv.vaultId, had.msg);
+    const msg = asked ? had.msg : await Vault.postJoinRequest(tr, ident, inv.vaultId, who);
+    (m.joins ??= {})[inv.vaultId] = { code: a.code, profile: a.profile, folder, msg };
     memSave(m);
     return { state: "waiting", who, code: w.shortCode(ident.recipient), id: ident.id };
   }
@@ -121,9 +122,9 @@ export async function joinStep(a: {
   }
   const stamp = Math.floor(Date.now() / 1000);
   if (rejoin) { // start the vault state fresh; the old one is kept next to it, files stay
-    for (const f of [ENGINE_FILE, LOCAL_FILE]) {
-      if (!(await a.files.stat(f))) continue;
-      await a.files.write(`${f}.removed-${stamp}`, await a.files.read(f), Date.now());
+    for (const f of await stateFiles(a.files)) {
+      const aside = f.startsWith(`${NOTES_DIR}/`) ? f.replace(NOTES_DIR, `${NOTES_DIR}.removed-${stamp}`) : `${f}.removed-${stamp}`;
+      await a.files.write(aside, await a.files.read(f), Date.now());
       await a.files.remove(f);
     }
   }

@@ -23,9 +23,10 @@ export class VaultHost {
   private queue: Promise<unknown> = Promise.resolve();
   private recent: Vault | null = null; // as the last finished job left it: no job touches it again
   private news: (() => void) | null = null;
-  /** Passed on to every vault opened here (Vault.progress, Vault.gate). */
+  /** Passed on to every vault opened here (Vault.progress, Vault.gate, Vault.beforeWrite). */
   progress: Vault["progress"] = () => {};
   gate: Vault["gate"] = async () => {};
+  beforeWrite: Vault["beforeWrite"] = async () => {};
   private halted = false;
   private wake = () => {};
   /** A person's actions waiting for the folder (`use(fn, true)`), and whether one runs now. */
@@ -119,9 +120,10 @@ export class VaultHost {
       const tr = await this.transport(cfg);
       const v = await Vault.open(this.files, await loadIdentity(cfg.profile ?? "default"), tr);
       v.progress = this.progress;
+      v.beforeWrite = this.beforeWrite;
       const yields = () => this.urgent > 0 && !this.acting; // a person's action never waits for a sync's files
-      v.gate = async () => { // stop() ends the run at its next file, even while paused
-        if (!this.halted && !yields()) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
+      v.gate = async () => { // stop() ends the run at its next file, even while paused; a person's action does not wait for the pause to end
+        if (!this.halted && !this.acting && !yields()) await Promise.race([this.gate(), new Promise<void>((r) => { this.wake = r; })]);
         if (this.halted) throw new Stopped("Stopped.");
         if (yields()) throw new Yielded("a person's action goes first");
       };

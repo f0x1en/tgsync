@@ -345,7 +345,7 @@ export class TelegramTransport implements Transport {
         const kind = parseCaption(m.text);
         if (kind && m.media?.type === "document") {
           this.seen.set(m.id, m);
-          yield { id: m.id, kind, mine: m.isOutgoing };
+          yield { id: m.id, kind, mine: m.isOutgoing, size: m.media.fileSize };
         }
       }
     }
