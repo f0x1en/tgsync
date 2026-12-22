@@ -557,12 +557,12 @@ export class Vault {
     const synced = plan.synced;
     const onDisk = (p: string) => files.get(p)?.raw ?? p; // the file's own name (Unicode form) if it exists
     const undo = (p: string) => { if (before[p] === undefined) delete synced[p]; else synced[p] = before[p]; };
-    let offline: OfflineError | null = null;
+    let offline: OfflineError | null = null, cut: Error | null = null;
     let done = 0;
     for (const op of plan.ops) {
-      await this.gate();
+      if (!cut) try { await this.gate(); } catch (e) { cut = e as Error; } // stopped, or a person's action first: save what is done, as offline
+      if (offline || cut) { undo(op.path); continue; } // not done: stays as it was, for the next pull
       this.progress("Downloading", done++, plan.ops.length, op.path);
-      if (offline) { undo(op.path); continue; } // not done: stays as it was, for the next pull
       if (this.ignores(op.path)) { undo(op.path); continue; } // ignored here: this device keeps its own (say the tgsync plugin)
       if (unreadable.has(op.path)) { // never write over (or delete) a file we could not read
         rep.skipped.push(`${op.path}: could not read your copy; left alone`);
@@ -609,6 +609,7 @@ export class Vault {
     this.engine.materialized(JSON.stringify(synced));
     await this.saveEngine();
     await this.state.save();
+    if (cut) throw cut;
     if (offline) throw offline; // what was written is saved; the next pull does the rest
   }
 

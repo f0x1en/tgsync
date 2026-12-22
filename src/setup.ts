@@ -242,7 +242,7 @@ export class VaultSetup {
   invite(): Promise<string> {
     const c = loadCreds(this.profile());
     const api: [number, string] | null = c ? [c.api_id, c.api_hash] : SHARED_API, link = this.host.cfg()!.invite;
-    const fresh = () => this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api));
+    const fresh = () => this.host.use((v) => inviteLine(v, this.host.cfg()!, (c) => this.host.saveCfg(c), api), true);
     // the group link is kept and the fingerprint is the first key's: this device's copy makes the same invite, at once
     return link ? this.host.peek(async (v) => inviteFor(v, link, api)).catch(fresh) : fresh();
   }
@@ -293,9 +293,9 @@ export class VaultSetup {
   }
 
   /** Remove a member (by member id): the vault key changes, so they cannot read anything new. */
-  remove(id: string): Promise<void> { return this.host.use((v) => v.removeMember(id)); }
+  remove(id: string): Promise<void> { return this.host.use((v) => v.removeMember(id), true); }
   /** Give a member (by member id) a role; yourself included (a lower one). */
-  setRole(id: string, role: Role): Promise<void> { return this.host.use((v) => v.setRole(id, role)); }
+  setRole(id: string, role: Role): Promise<void> { return this.host.use((v) => v.setRole(id, role), true); }
 
   /** Uploaded versions of a file, newest first (rev, when, who). `fresh`: ask Telegram for news first; else what
    *  this device knows, at once. */
@@ -311,7 +311,7 @@ export class VaultSetup {
 
   /** Bring back version `rev` of `path`; what is there now is uploaded first, so it stays in the history. */
   restore(path: string, rev: string): Promise<void> {
-    return this.host.use(async (v) => { await v.pushChanges(); await v.restoreVersion(path, rev); });
+    return this.host.use(async (v) => { await v.pushChanges(); await v.restoreVersion(path, rev); }, true);
   }
 
   /** Version `rev` of `path` and the file as it is now, as text (null: not a text file, or gone). */
@@ -347,11 +347,11 @@ export class VaultSetup {
    *  What is there now is uploaded first, so it stays in the history. */
   /** Take back member `id`'s changes since `since` (seconds; 0: ever); see VaultHost undoAuthor. */
   undoMember(id: string, since: number, dry: boolean, only: string[] | null = null) {
-    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.undoAuthor(id, since, dry, only); });
+    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.undoAuthor(id, since, dry, only); }, true);
   }
 
   restoreTo(prefix: string, rev: string, dry: boolean) {
-    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.restoreTo(prefix.trim(), rev, dry); });
+    return this.host.use(async (v) => { if (!dry) await v.pushChanges(); return v.restoreTo(prefix.trim(), rev, dry); }, true);
   }
 
   /** Let `req` in with `role` (read again first: it may be gone, or found to be posted with two signing keys). */
@@ -360,6 +360,6 @@ export class VaultSetup {
       const now = (await v.pendingRequests()).find((r) => r.recipient === req.recipient);
       if (!now) throw new SetupError(`${req.name || "This person"} is no longer waiting (already let in?).`);
       await v.acceptRequest(now, role);
-    });
+    }, true);
   }
 }

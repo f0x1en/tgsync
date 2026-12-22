@@ -624,6 +624,43 @@ test("the settings page and a sync at the same moment: both finish (no 'another 
   });
 });
 
+test("a person's action goes before a running sync: the sync leaves off at its next file, then sends the rest", async () => {
+  await both(async (a) => {
+    for (let i = 0; i < 30; i++) writeFileSync(join(A, `first-${i}.md`), `${i}\n`);
+    const sent: string[] = [], show = a.host.progress, gate = a.host.gate;
+    a.host.gate = () => new Promise((ok) => setTimeout(ok, 20)); // as slow as Telegram: 20 ms a file
+    a.host.progress = (verb: string, done: number, total: number, path: string) => { sent.push(path); show(verb, done, total, path); };
+    let ended = false;
+    const run = a.sync(false).then(() => { ended = true; });
+    await until(() => sent.length >= 2);
+    await a.host.use(async () => {}, true); // as Restore, Let in, a role change
+    assert.equal(ended, false, "the action did not wait for the sync's 30 files");
+    await run;
+    a.host.progress = show;
+    a.host.gate = gate;
+    assert.equal(a.state, "synced", a.lastError);
+    assert.deepEqual(await a.host.use((v: any) => v.pendingChanges()), [], "then the sync sent the rest");
+  });
+});
+
+test("a download cut for a person's action keeps what it wrote: nothing downloaded is sent back up", async () => {
+  await both(async (a, b) => {
+    for (let i = 0; i < 30; i++) writeFileSync(join(A, `down-${i}.md`), `${i}\n`);
+    await a.sync(false);
+    const got: string[] = [], show = b.host.progress, gate = b.host.gate;
+    b.host.progress = (verb: string, done: number, total: number, path: string) => { got.push(path); show(verb, done, total, path); };
+    b.host.gate = () => new Promise((ok) => setTimeout(ok, 20));
+    const run = b.sync(false);
+    await until(() => got.length >= 5);
+    await b.host.use(async () => {}, true);
+    await run;
+    b.host.progress = show;
+    b.host.gate = gate;
+    assert.equal(readFileSync(join(B, "down-29.md"), "utf8"), "29\n", "all came down");
+    assert.ok(!b.activity.some(([, t]: [number, string]) => /^Uploaded down-/.test(t)), "none went back up as b's change");
+  });
+});
+
 test("Obsidian's own Sync is never changed; in use in a synced vault: one warning", async () => {
   await both(async (a) => {
     const sync = (vaultId: string | null) => ({ enabled: true, instance: { vaultId }, disable() { this.enabled = false; } });
