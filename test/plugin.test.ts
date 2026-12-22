@@ -633,8 +633,10 @@ test("a person's action goes before a running sync: the sync leaves off at its n
     let ended = false;
     const run = a.sync(false).then(() => { ended = true; });
     await until(() => sent.length >= 2);
-    await a.host.use(async () => {}, true); // as Restore, Let in, a role change
+    let shown: unknown = "unset";
+    await a.host.use(async () => { shown = a.progressNow; }, true); // as Restore, Let in, a role change
     assert.equal(ended, false, "the action did not wait for the sync's 30 files");
+    assert.equal(shown, null, "while the action ran, no file of the left-off sync was shown");
     await run;
     a.host.progress = show;
     a.host.gate = gate;

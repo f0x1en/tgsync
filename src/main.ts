@@ -362,7 +362,12 @@ export default class TgsyncPlugin extends Plugin {
     } catch (e) {
       if (e instanceof LockBusy) { this.show(before); this.again = false; return; } // a terminal run is busy: next time; nothing new is known
       if (e instanceof Stopped) { this.show("not set up"); this.again = false; return; } // Disconnect: leave() takes it from here
-      if (e instanceof Yielded) { this.again = true; return; } // a person's action runs now; this sync goes on after it
+      if (e instanceof Yielded) { // a person's action runs now; this sync goes on after it
+        this.again = true;
+        this.progressNow = null; // not the left-off file while the action runs
+        this.progressNotice?.hide(); this.progressNotice = null;
+        return;
+      }
       this.lastError = (e as Error).message || String(e);
       this.show(e instanceof OfflineError || /reach Telegram/i.test(this.lastError) ? "offline" : /you were removed/.test(this.lastError) ? "removed" : "error");
       this.note(`Problem: ${this.lastError}`);
