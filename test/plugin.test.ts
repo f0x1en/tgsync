@@ -304,6 +304,20 @@ test("a note renamed in Obsidian, twice, is renamed on the other device; its log
   });
 });
 
+test("Obsidian starts: the notes sync first, then it looks who asked to join", async () => {
+  await both(async (a) => {
+    const did: string[] = [], open = a.host.use.bind(a.host);
+    a.host.use = (f: any, urgent?: boolean) => open(async (v: any) => {
+      const push = v.pushChanges.bind(v), look = v.pendingRequests.bind(v);
+      v.pushChanges = (...x: any[]) => { did.push("notes"); return push(...x); };
+      v.pendingRequests = () => { did.push("requests"); return look(); };
+      return f(v);
+    }, urgent);
+    await a.sync(false);
+    assert.deepEqual(did, ["notes", "requests"]);
+  });
+});
+
 test("both changed one file: both versions kept and the user is told; notes merge", async () => {
   await both(async (a, b) => {
     writeFileSync(join(A, "plan.md"), "plan\n");

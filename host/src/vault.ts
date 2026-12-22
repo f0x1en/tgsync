@@ -77,6 +77,8 @@ interface Local {
   problems: [number | null, string][];
   /** Big-file uploads not yet in a posted record, to resume after an interruption. */
   uploads?: { [path: string]: Upload };
+  /** Join requests read so far, up to message `to`: each look reads only newer ones (they come down one by one, slowly). */
+  requests?: { to: number; found: JoinRequest[] };
   /** Notes others made since the last finished download, not written here yet. */
   arrived?: string[];
 }
@@ -140,10 +142,6 @@ class LocalState {
     if (this.d.problems.length > 200) this.d.problems.splice(0, this.d.problems.length - 200);
   }
 }
-
-/** Join requests read so far, per vault and device, for this program's life: each look reads only newer messages,
- *  not the whole group again. */
-const requestsRead = new Map<string, { to: number; found: Map<string, JoinRequest> }>();
 
 export class Vault {
   members: Member[] = [];
@@ -1164,10 +1162,11 @@ export class Vault {
     await this.pull();
     const have = new Set(this.members.map((m) => m.recipient));
     const open = (r: JoinRequest) => !have.has(r.recipient) && r.msgId > this.engine.lastListed(r.recipient);
-    const key = `${this.vaultId}/${this.me.recipient}`, seen = requestsRead.get(key) ?? { to: 0, found: new Map<string, JoinRequest>() };
-    requestsRead.set(key, seen);
+    const seen = this.state.d.requests ??= { to: 0, found: [] };
+    let read = 0;
     for await (const m of this.transport.iterAfter(seen.to)) {
       if (m.kind === KIND.join) {
+        if (++read % 10 === 0) await this.state.save(); // cut off (a phone stops the app): goes on from here
         let r: Joining | null = null;
         try { r = parse<Joining>(w.decodeJoinRequest(await bodyOf(this.transport, m))); } catch (e) {
           if (e instanceof OfflineError) throw e; // not "no requests"; read again from here next time
@@ -1175,14 +1174,16 @@ export class Vault {
         if (r && r.vault_id === this.vaultId) {
           // Requests are not authenticated: anyone could post one with someone else's key and their own
           // signing key. Two requests for one key with different signing keys: accept neither.
-          const prev = seen.found.get(r.recipient), live = prev && open(prev) ? prev : null;
+          const prev = seen.found.find((x) => x.recipient === r.recipient), live = prev && open(prev) ? prev : null;
           const conflict = !!live && (live.conflict || (live.signer ?? null) !== (r.signer ?? null));
-          seen.found.set(r.recipient, { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine });
+          seen.found = [...seen.found.filter((x) => x !== prev), { vaultId: r.vault_id, recipient: r.recipient, name: r.name, msgId: m.id, signer: r.signer, conflict, fromMe: !!m.mine }];
         }
       }
       seen.to = m.id;
     }
-    return [...seen.found.values()].filter(open).sort((a, b) => a.msgId - b.msgId);
+    seen.found = seen.found.filter(open); // dealt with: never open again
+    await this.state.save();
+    return [...seen.found].sort((a, b) => a.msgId - b.msgId);
   }
 
   /** Let in someone who asked to join, with a role (typing their code is the confirmation). */

@@ -382,7 +382,7 @@ export default class TgsyncPlugin extends Plugin {
     else if (was === "not set up" || was === "waiting") this.show("checking"); // else as it was, until a file moves (showProgress)
     const pushed = newReport(), pulled = newReport(); // filled in as it goes: a sync cut off tells what it did too
     try {
-      await this.lookForRequests(); // first: a request shows in seconds, not after the files (at most every askEvery())
+      if (this.lastAsk) await this.lookForRequests(); // before the files: a request shows in seconds. Not when Obsidian just started: the notes first
       await this.saveEditors();
       await this.host!.use(async (v) => {
         try {

@@ -426,6 +426,12 @@ test("join requests: a second look reads only newer messages, and still checks n
   await Vault.postJoinRequest(ch.transport(), { ...carol, signing: mallory.signing }, a.vault.vaultId!, "carol");
   assert.deepEqual((await a.vault.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", true]]);
   assert.ok(from.length && from.every((id) => id > 0), "never from the group's start again");
+  // Obsidian started again: what was read before is still known
+  const again = await Vault.open(new NodeFiles(a.root), a.vault.me, tr), fetched: number[] = [], get = tr.fetch.bind(tr);
+  tr.fetch = (id: number) => { fetched.push(id); return get(id); };
+  from.length = 0;
+  assert.deepEqual((await again.pendingRequests()).map((r) => [r.name, r.conflict]), [["carol", true]]);
+  assert.ok(from.length && from.every((id) => id > 0) && !fetched.length, `after a restart too: ${from}, ${fetched}`);
   await cleanup();
 });
 
