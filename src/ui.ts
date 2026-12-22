@@ -578,6 +578,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           })))
           .addButton((b) => b.setButtonText("Start over").onClick(() => busy(b, async () => {
             await s.leave();
+            this.plugin.setPending([]); // this vault's requests are not this device's business now
             this.update();
           }))), ["removed", "join", "rejoin", "leave", "start over"]),
       ],
@@ -706,6 +707,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
             if (!await confirm(this.app, "Disconnect this vault?", "Your files stay here. Others are not affected.", "Disconnect")) return;
             await s.leave();
+            p.setPending([]);
             new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
           }))), ["remote vault", "disconnect", "leave", "unlink", "stop syncing"]),
@@ -826,9 +828,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin;
     return this.teamLoad ??= p.setup.members().then((t) => {
       this.team = t;
-      p.pending = t.waiting.filter((r) => !p.settings.refused.includes(r.recipient)); // fresher than the last sync's look
       p.readOnly = t.readOnly; // so is our role: the status row and bar say viewer at once
-      p.show(p.state);
+      p.setPending(t.waiting); // fresher than the last sync's look
     }, (e) => { this.team = (e as Error).message; })
       .finally(() => { this.teamLoad = null; this.update(); });
   }

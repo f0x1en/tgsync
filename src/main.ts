@@ -22,9 +22,10 @@ interface Settings extends Advanced {
   skipFolders: string[]; // folders inside those that this device does not sync
   skip: string[]; // kinds of files this device does not sync (choices.ts KINDS)
   config: string[]; // the parts of the Obsidian settings this device syncs (choices.ts CONFIG; none at first)
+  asks: Ask[]; // join requests waiting, as last seen: shown at once after a restart, not asked about again
 }
 
-const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], folders: [], skipFolders: [], skip: DEFAULT_SKIP, config: [] };
+const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], folders: [], skipFolders: [], skip: DEFAULT_SKIP, config: [], asks: [] };
 
 /** What the status bar shows. */
 type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
@@ -77,6 +78,7 @@ export default class TgsyncPlugin extends Plugin {
     setConfigDir(this.app.vault.configDir); // the built-in rules (per-device UI state, this plugin) live there
     const saved = await this.loadData() as Partial<Settings> | null;
     this.settings = { ...DEFAULTS, ...saved };
+    this.pending = this.settings.asks;
     if (typeof this.settings.skipFolders === "string") this.settings.skipFolders = (this.settings.skipFolders as string).split(/[\n,]/).map((f) => f.trim()).filter(Boolean); // before 0.3.30: text
     this.bar = this.addStatusBarItem();
     this.bar.addClass("mod-clickable");
@@ -342,6 +344,7 @@ export default class TgsyncPlugin extends Plugin {
     this.clicked = null;
     this.show(this.paused ? "paused" : "syncing");
     try {
+      await this.lookForRequests(false); // first: a request shows in seconds, not after the files (at most every askEvery())
       await this.saveEditors();
       const [pushed, pulled, asks, readOnly] = await this.host!.use(async (v) => {
         if (this.takeConfig) { await v.takeVaultConfig(); this.takeConfig = false; }
@@ -420,8 +423,7 @@ export default class TgsyncPlugin extends Plugin {
       reqs = await this.host!.use(async (v) => (v.isAdmin ? (await v.pendingRequests()).map(withCode(v.role)) : []));
     } catch { return; } // next time
     const known = new Set(this.pending.map((r) => r.recipient));
-    this.pending = reqs.filter((r) => !this.settings.refused.includes(r.recipient));
-    this.show(this.state);
+    this.setPending(reqs);
     for (const r of this.pending) if (!known.has(r.recipient)) this.askAccept(r);
   }
 
@@ -431,8 +433,14 @@ export default class TgsyncPlugin extends Plugin {
 
   /** Let in or refused: no longer waiting. */
   decided(r: Ask): void {
-    this.pending = this.pending.filter((p) => p.recipient !== r.recipient);
+    this.setPending(this.pending.filter((p) => p.recipient !== r.recipient));
+  }
+
+  /** The requests waiting now (but refused ones), shown and kept for the next start. */
+  setPending(reqs: Ask[]): void {
+    this.pending = this.settings.asks = reqs.filter((r) => !this.settings.refused.includes(r.recipient));
     this.show(this.state);
+    void this.save();
   }
 
   async refuse(r: Ask): Promise<void> {
