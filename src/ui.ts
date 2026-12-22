@@ -291,7 +291,8 @@ export class HistoryModal extends Modal {
     if (had) return had;
     const c = this.plugin.setup.change(r.path, r.rev);
     this.changes.set(k, c);
-    c.catch(() => { if (this.changes.get(k) === c) this.changes.delete(k); });
+    const drop = () => { if (this.changes.get(k) === c) this.changes.delete(k); };
+    c.then((x) => { if (x.later) drop(); }, drop);
     return c;
   }
 
@@ -375,41 +376,6 @@ function drawDiff(el: HTMLElement, before: string, after: string): boolean {
   return true;
 }
 
-/** Obsidian Sync's log filters: which rows each shows. */
-const LOG_FILTERS: Record<string, (text: string) => boolean> = {
-  All: () => true,
-  Errors: (t) => t.startsWith("Problem"),
-  Skipped: (t) => t.startsWith("Skipped"),
-  Conflicts: (t) => t.startsWith("Changed on two devices"),
-};
-
-/** What sync did since Obsidian started, newest first; filters and a search box, as in Obsidian Sync's log. */
-export class LogModal extends Modal {
-  constructor(app: App, private plugin: TgsyncPlugin) { super(app); }
-
-  onOpen(): void {
-    this.titleEl.setText("Sync log");
-    const rows = [...this.plugin.activity].reverse();
-    if (!rows.length) { this.contentEl.createEl("p", { text: "Nothing synced yet." }); return; }
-    const bar = this.contentEl.createDiv({ cls: "tgsync-log-filters" });
-    const search = this.contentEl.createEl("input", { type: "search", placeholder: "Search", cls: "tgsync-log-search" });
-    const list = this.contentEl.createDiv({ cls: "tgsync-log" });
-    let filter = "All";
-    const draw = () => {
-      list.empty();
-      const q = search.value.trim().toLowerCase();
-      for (const b of Array.from(bar.children)) b.toggleClass("is-active", b.textContent === filter);
-      for (const [t, text] of rows) {
-        if (!LOG_FILTERS[filter](text) || (q && !text.toLowerCase().includes(q))) continue;
-        list.createDiv({ text: `${new Date(t).toLocaleTimeString()}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
-      }
-    };
-    for (const name of Object.keys(LOG_FILTERS)) bar.createEl("button", { text: name }).onClickEvent(() => { filter = name; draw(); });
-    search.addEventListener("input", draw);
-    draw();
-  }
-}
-
 /** Pick one of these folders. */
 class FolderPicker extends FuzzySuggestModal<string> {
   constructor(app: App, private folders: string[], private pick: (path: string) => void) { super(app); this.setPlaceholder("Folder"); }
@@ -447,7 +413,7 @@ export class AcceptModal extends Modal {
         new Notice(`tgsync: ${who} is in, as ${ROLE_TEXT[role][0].toLowerCase()}. ${r.fromMe ? "That device" : "Their tgsync"} finishes joining by itself.`);
         this.close();
       })))
-      .addButton((b) => b.setButtonText("Refuse").onClick(async () => { await this.plugin.refuse(this.req); this.close(); }));
+      .addButton((b) => b.setButtonText("Refuse").onClick(() => { this.plugin.refuse(this.req); this.close(); }));
   }
 }
 
@@ -489,7 +455,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** What decides which rows show; drawn: as of the last update(). */
   private shape(): string {
     const p = this.plugin, s = p.setup;
-    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", failed(p), p.paused, p.readOnly, s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient)].join();
+    return [!!p.host?.cfg(), s.isWaiting(), p.state === "removed", failed(p), p.paused, p.readOnly, s.loggedIn(), s.needsApiKey(), ...p.pending.map((r) => r.recipient), "", ...p.refused.map((r) => r.recipient)].join();
   }
   private drawn = "";
 
@@ -707,6 +673,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
             if (!await confirm(this.app, "Disconnect this vault?", "Your files stay here. Others are not affected.", "Disconnect")) return;
             await s.leave();
             p.setPending([]);
+            p.activity = [];
             new Notice("tgsync: this vault no longer syncs on this device.");
             this.update();
           }))), ["remote vault", "disconnect", "leave", "unlink", "stop syncing"]),
@@ -737,6 +704,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
           (x) => x.addButton((b) => b.setButtonText("Let in…").setCta().onClick(() => new AcceptModal(this.app, p, r).open())),
           ["waiting", "join request", "let in", "asks to join"])),
     }, {
+      type: "group", heading: "Refused", visible: p.refused.length > 0, items: p.refused.map((r) =>
+        row(named(r.name, r.code), "", (x) => x.addButton((b) => b.setButtonText("Let in…").onClick(() => new AcceptModal(this.app, p, r).open())),
+          ["refused", "join request", "let in"])),
+    }, {
       type: "group", heading: "Selective sync", items: [
         this.folderRow("Synced folders", "folders", "", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
         this.folderRow("Excluded folders", "skipFolders", "", ["exclude", "ignore", "folders", "folders not to sync"]),
@@ -752,8 +723,8 @@ export class TgsyncSettingTab extends PluginSettingTab {
         row("Version history", "", (r) => r
           .addButton((b) => b.setButtonText("View").onClick(() => new HistoryModal(this.app, p).open())),
         ["put things back", "undo changes", "vault history", "versions", "restore", "deleted files", "trash"]),
-        row("Sync log", "", (r) => r
-          .addButton((b) => b.setButtonText("View").onClick(() => new LogModal(this.app, p).open())), ["sync log", "activity"]),
+        row("Sync activity", "", (r) => r
+          .addButton((b) => b.setButtonText("View").onClick(() => { p.closeSettings(); void p.openActivity(); })), ["sync log", "activity", "problems"]),
       ],
     }, {
       type: "group", heading: "Telegram", items: [

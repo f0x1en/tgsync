@@ -12,23 +12,45 @@ import { TMP_SUFFIX } from "../host/src/paths.ts";
 import { LockBusy, type Platform, type Store } from "../host/src/platform.ts";
 
 const buf = (d: Uint8Array): ArrayBuffer => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer;
+/** A new version of a file, complete, while the old one makes way for it (AdapterFiles.replace). */
+const DONE = ".done" + TMP_SUFFIX;
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 /** The vault through Obsidian's DataAdapter (paths are vault-relative with "/", as in Files). */
 export class AdapterFiles implements Files {
+  /** Files being replaced now. */
+  private busy = new Map<string, Promise<void>>();
   constructor(private a: DataAdapter) {}
 
   async list(dir: string) {
-    const r = await this.a.list(dir || "/");
-    return { files: r.files.map(nameOf), dirs: r.folders.map(nameOf) };
+    const r = await this.a.list(dir || "/"), files = new Set(r.files.map(nameOf));
+    for (const f of [...files]) {
+      if (!f.endsWith(DONE)) continue;
+      const name = f.slice(0, -DONE.length), path = dir ? `${dir}/${name}` : name;
+      if (this.busy.has(path)) continue;
+      files.delete(f);
+      if (files.has(name)) await this.a.remove(path + DONE); // cut off before the old one went: it still counts
+      else { await this.finish(path); files.add(name); }
+    }
+    return { files: [...files], dirs: r.folders.map(nameOf) };
+  }
+
+  /** Obsidian was killed between the two steps of a replace: the new version takes its place now. */
+  private async finish(path: string): Promise<void> {
+    if (this.busy.has(path)) return this.busy.get(path);
+    if (!(await this.a.exists(path)) && await this.a.exists(path + DONE)) await this.a.rename(path + DONE, path);
   }
 
   async stat(path: string): Promise<Stat | null> {
-    const s = await this.a.stat(path).catch(() => null);
+    const look = () => this.a.stat(path).catch(() => null);
+    const s = await look() ?? (await this.finish(path), await look());
     return s && { type: s.type === "folder" ? "dir" : "file", size: s.size, mtime: s.mtime };
   }
 
-  async read(path: string): Promise<Uint8Array> { return new Uint8Array(await this.a.readBinary(path)); }
+  async read(path: string): Promise<Uint8Array> {
+    const get = async () => new Uint8Array(await this.a.readBinary(path));
+    return get().catch(async () => { await this.finish(path); return get(); });
+  }
 
   // shortcut: the adapter has no ranged read, so a file is read whole once; fine for notes and photos,
   // upgrade if phones must sync files bigger than their memory.
@@ -42,10 +64,19 @@ export class AdapterFiles implements Files {
     if (d && !(await this.a.exists(d))) await this.a.mkdir(d);
   }
 
-  /** The adapter's rename does not replace an existing file: remove it first. */
-  private async replace(tmp: string, path: string): Promise<void> {
-    if (await this.a.exists(path)) await this.a.remove(path);
-    await this.a.rename(tmp, path);
+  /** The adapter's rename does not replace an existing file: remove it first. The new version is marked as
+   *  complete before that, so if Obsidian is killed in between, the next look finds it (else: a deleted file). */
+  private replace(tmp: string, path: string): Promise<void> {
+    const run = (async () => {
+      if (!(await this.a.exists(path))) return this.a.rename(tmp, path);
+      const done = path + DONE;
+      if (await this.a.exists(done)) await this.a.remove(done);
+      await this.a.rename(tmp, done);
+      await this.a.remove(path);
+      await this.a.rename(done, path);
+    })().finally(() => this.busy.delete(path));
+    this.busy.set(path, run.catch(() => {}));
+    return run;
   }
 
   async writer(path: string): Promise<Writer> {
@@ -71,7 +102,11 @@ export class AdapterFiles implements Files {
     }
   }
 
-  remove(path: string): Promise<void> { return this.a.remove(path); }
+  async remove(path: string): Promise<void> {
+    if (await this.a.exists(path + DONE)) await this.a.remove(path + DONE);
+    await this.a.remove(path);
+  }
+
   mkdir(path: string): Promise<void> { return this.a.mkdir(path); }
 
   async rmdirIfEmpty(path: string): Promise<boolean> {

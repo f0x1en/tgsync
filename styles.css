@@ -1,4 +1,4 @@
-/* tgsync: the Sync log and the compare window */
+/* tgsync: the log and the compare window */
 .tgsync-log { font-size: var(--font-ui-small); user-select: text; }
 .tgsync-diff { white-space: pre-wrap; font-size: var(--font-ui-small); }
 .tgsync-problem, .tgsync-removed { color: var(--text-error); }
@@ -18,13 +18,14 @@
 .tgsync-text { width: 100%; font-family: var(--font-monospace); font-size: var(--font-ui-small); resize: vertical; word-break: break-all; }
 /* Sync activity pane */
 .tgsync-pane progress { width: 100%; }
+.tgsync-pane progress::-webkit-progress-value { transition: width 200ms ease-out; }
 .tgsync-now { font-size: var(--font-ui-small); color: var(--text-muted); word-break: break-all; }
 .tgsync-speed { font-size: var(--font-ui-small); margin: var(--size-4-2) 0; }
 /* said to screen readers only (the pane's state, once per change) */
 .tgsync-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; white-space: nowrap; }
 .tgsync-buttons { display: flex; gap: var(--size-4-2); flex-wrap: wrap; margin-bottom: var(--size-4-3); }
 
-/* Sync log: Obsidian Sync's filter buttons and search box */
+/* the log in the Sync activity pane: Obsidian Sync's filter buttons and search box */
 .tgsync-log-filters { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-bottom: var(--size-4-2); }
 .tgsync-log-filters button.is-active { background-color: var(--interactive-accent); color: var(--text-on-accent); }
 .tgsync-log-search { width: 100%; margin-bottom: var(--size-4-2); }
@@ -59,5 +60,5 @@ button.tgsync-busy::after { content: ""; width: 0.9em; height: 0.9em; margin-inl
 
 @media (prefers-reduced-motion: reduce) {
   .tgsync-busy::after, .tgsync-working, .tgsync-loading, .tgsync-versions-view > *, .tgsync-panes > .tgsync-versions-list { animation: none; }
-  .tgsync-going { transition: none; }
+  .tgsync-going, .tgsync-pane progress::-webkit-progress-value { transition: none; }
 }
