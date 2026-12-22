@@ -464,11 +464,14 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     writeFileSync(join(A, "rec.md"), "two\n");
     await a.sync(false);
     const v: any = new HistoryModal(a.app, a, "rec.md");
-    v.what = "each";
     v.onOpen();
     assert.equal(v.titleEl.text, "Version history");
-    const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
+    const panes = (h: any) => h.contentEl.kids[3].kids; // under the filters, Group edits and the Undo all row
     const items = (h: any) => (panes(h)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
+    await until(() => panes(v)[1]?.kids[1]?.kids.some((k: any) => k.text === "two\n")); // both edits, seconds apart, are one change
+    assert.equal(items(v).length, 1);
+    assert.equal(panes(v)[1].kids[1].kids[0].text, "First version.", "compared with before the first of them");
+    await v.contentEl.kids[1].kids[0].change(false); // Group edits off
     await until(() => items(v).length >= 2);
     const [left, right] = panes(v);
     assert.match(left.kids[0].text, /· 2 changes$/, "one group: today, 2 changes");
@@ -479,11 +482,6 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.deepEqual(menus.at(-1)!.items.map((i) => i.title), ["Go back to here"]);
     items(v).at(-1).clicked({}); // the oldest
     await until(() => right.kids[1]?.kids[0]?.text === "First version.");
-    const one: any = new HistoryModal(a.app, a, "rec.md"); // as it opens: both edits, seconds apart, are one change
-    one.onOpen();
-    await until(() => panes(one)[1]?.kids[1]?.kids.some((k: any) => k.text === "two\n"));
-    assert.equal(items(one).length, 1);
-    assert.equal(panes(one)[1].kids[1].kids[0].text, "First version.", "compared with before the first of them");
     const answer = (yes: string | null) => button(modals.at(-1)!.contentEl, yes ?? "Cancel").click();
     let go = button(right, "Restore").click();
     const q = modals.at(-1)!;
@@ -514,7 +512,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(bobCode, `${bob.id.slice(0, 4)}-${bob.id.slice(4, 8)}`, "name and the short code (PROTOCOL.md section 3)");
     await who.change(bob.id);
     await until(() => items(h).length && items(h).every((k: any) => k.text.includes(` ${bobName} `)));
-    go = (await until(() => button(h.contentEl.kids[1], "Undo all"))).click();
+    go = (await until(() => button(h.contentEl.kids[2], "Undo all"))).click();
     await until(() => modals.length);
     assert.equal(modals.at(-1)!.titleEl.text, `Undo ${bobName}'s changes?`);
     assert.match(modals.at(-1)!.contentEl.kids[0].text, /go(es)? back to before .* changed (it|them): .*rec2\.md.* Syncs to everyone/);
