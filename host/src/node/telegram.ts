@@ -68,7 +68,8 @@ function makeClient(creds: Creds, profile: string): TelegramClient {
     logLevel: env("TGSYNC_DEBUG") ? 4 : 0,
     updates: false,
     // the default middlewares; a flood wait (also a short one mtcute waits out itself) slows the account down
-    network: { middlewares: networkMiddlewares.basic({ floodWaiter: { onBeforeWait: (_ctx, s) => pace.flood(s) } }) },
+    // the file connections stay open 10 min, not 1: the first note after a quiet minute need not connect again
+    network: { inactivityTimeout: 10 * 60_000, middlewares: networkMiddlewares.basic({ floodWaiter: { onBeforeWait: (_ctx, s) => pace.flood(s) } }) },
   });
   const tg = new TelegramClient({ client: base });
   paces.set(tg, pace);
