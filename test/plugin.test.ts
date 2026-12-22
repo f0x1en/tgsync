@@ -643,6 +643,24 @@ test("a person's action goes before a running sync: the sync leaves off at its n
   });
 });
 
+test("a download cut for a person's action keeps what it wrote: nothing downloaded is sent back up", async () => {
+  await both(async (a, b) => {
+    for (let i = 0; i < 30; i++) writeFileSync(join(A, `down-${i}.md`), `${i}\n`);
+    await a.sync(false);
+    const got: string[] = [], show = b.host.progress, gate = b.host.gate;
+    b.host.progress = (verb: string, done: number, total: number, path: string) => { got.push(path); show(verb, done, total, path); };
+    b.host.gate = () => new Promise((ok) => setTimeout(ok, 20));
+    const run = b.sync(false);
+    await until(() => got.length >= 5);
+    await b.host.use(async () => {}, true);
+    await run;
+    b.host.progress = show;
+    b.host.gate = gate;
+    assert.equal(readFileSync(join(B, "down-29.md"), "utf8"), "29\n", "all came down");
+    assert.ok(!b.activity.some(([, t]: [number, string]) => /^Uploaded down-/.test(t)), "none went back up as b's change");
+  });
+});
+
 test("Obsidian's own Sync is never changed; in use in a synced vault: one warning", async () => {
   await both(async (a) => {
     const sync = (vaultId: string | null) => ({ enabled: true, instance: { vaultId }, disable() { this.enabled = false; } });
