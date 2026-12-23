@@ -22,7 +22,7 @@ export class FileSystemAdapter {
 export class MarkdownView { saved = 0; async save() { this.saved++; } }
 export class TFile { constructor(public path: string) {} }
 class El {
-  text = ""; id = ""; classes: string[] = []; kids: El[] = []; hidden = false;
+  text = ""; classes: string[] = []; kids: El[] = []; hidden = false;
   toggle(show: boolean) { this.hidden = !show; }
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}

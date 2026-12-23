@@ -755,11 +755,10 @@ export class TgsyncSettingTab extends PluginSettingTab {
   /** A switch drawn by us, not as a `control`: Obsidian gives those no name for screen readers. */
   private switchRow(name: string, key: string): SettingDefinition {
     return row(name, "", (r) => r.addToggle((t) => {
-      // the keyboard is on the box drawn around the checkbox: the box is the switch (named by id: an aria-label shows a tooltip)
+      // the keyboard is on the box drawn around the checkbox: the box is the switch (named here: Android does not tell a name given by id)
       const box = t.toggleEl, on = (v: boolean) => box.setAttribute("aria-checked", String(v));
-      r.nameEl.id = `tgsync-${key.replace(":", "-")}`;
       box.setAttribute("role", "switch");
-      box.setAttribute("aria-labelledby", r.nameEl.id);
+      box.setAttribute("aria-label", name);
       const input = box.querySelector("input");
       if (input) input.hidden = true; // else read as a second switch, with a state of its own
       on(!!this.getControlValue(key));
