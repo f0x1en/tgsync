@@ -250,7 +250,13 @@ fn plan_moves(
         let peer = text_peer(&format!("{me}:{fresh}"), seq, push.entries.len());
         let edit = replica.prepare_text(from, Some(base), text, &fresh, peer)?;
         texts.push(text_entry(push, p, f, &edit, Some(base)));
-        push.entries.push(json!({"op": "delete", "path": from, "base": base}));
+        // Edited by someone else since: that edit merges, so delete what is there now (else replay ignores the delete).
+        let there = replica
+            .tree
+            .get(from)
+            .filter(|n| n.doc.as_ref() == Some(&edit.doc))
+            .map_or(base, |n| &n.sha);
+        push.entries.push(json!({"op": "delete", "path": from, "base": there}));
         push.done.extend([(from.clone(), None), (p.clone(), Some(f.sha.clone()))]);
         moved.extend([from.clone(), p.clone()]);
     }

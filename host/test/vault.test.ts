@@ -881,6 +881,93 @@ test("renamed and edited, a folder renamed, two names swapped, renamed back, two
   await cleanup();
 });
 
+test("both rename a note to the same name and one edits it, or a download is killed after the rename: removed lines stay removed", async () => {
+  for (const killed of [false, true]) {
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("old.md", "one\ntwo\nthree\n"); await sync(a); await sync(b);
+    await mv(a, "old.md", "new.md"); await a.write("new.md", "one\nTWO changed\n"); await sync(a);
+    if (killed) {
+      const f = b.vault.files as any, write = f.write.bind(f);
+      let dead = false;
+      f.write = async (p: string, ...r: any[]) => { if (dead ||= p === "new.md") throw new Error("killed"); return write(p, ...r); };
+      await b.vault.pullChanges().catch(() => {});
+      assert.deepEqual(await all(b), { "new.md": "one\ntwo\nthree\n" });
+      b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, ch.transport("bob"));
+    } else await mv(b, "old.md", "new.md");
+    for (const p of [b, a, b]) assert.deepEqual((await sync(p)).conflicts, []);
+    const want = { "new.md": "one\nTWO changed\n" };
+    assert.deepEqual([await all(a), await all(b)], [want, want]);
+    await cleanup();
+  }
+});
+
+test("only the case of a name changes, with an edit: the same file on the other device, renamed", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Note.md", "one\n"); await a.write("Pic.png", "p"); await sync(a); await sync(b);
+  const ino = (await stat(join(b.root, "Note.md"))).ino;
+  await mv(a, "Note.md", "note.md"); await a.write("note.md", "one\ntwo\n"); await rename(join(a.root, "Pic.png"), join(a.root, "pic.png")); await sync(a);
+  const moved: number[] = [], move = b.vault.files.move.bind(b.vault.files);
+  b.vault.files.move = async (from, to) => { await move(from, to); moved.push((await stat(join(b.root, to))).ino); };
+  const r = await sync(b);
+  assert.deepEqual([r.renamed.sort(), r.deleted, r.conflicts, r.problems], [[["Note.md", "note.md"], ["Pic.png", "pic.png"]], [], [], []]);
+  assert.ok(moved.includes(ino));
+  assert.deepEqual(await all(b), { "note.md": "one\ntwo\n", "pic.png": "p" });
+  await mv(a, "note.md", "NOTE.md"); await sync(a);
+  b.vault.files.move = async () => { throw new Error("no such rename here"); }; // a disk that cannot: delete and write, as before
+  assert.deepEqual((await sync(b)).problems, []);
+  assert.deepEqual(await all(b), { "NOTE.md": "one\ntwo\n", "pic.png": "p" });
+  assert.equal((await b.vault.pushChanges()).pushed, 0);
+  await cleanup();
+});
+
+test("a killed download, then typing before the next sync: an edit of the version on disk, no doubled lines", async () => {
+  for (const landed of [true, false]) { // killed after the new version was written, or before
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("n.md", "one\n"); await sync(a); await sync(b);
+    await a.write("n.md", "one\nadded\n"); await sync(a);
+    const f = b.vault.files as any, write = f.write.bind(f);
+    let dead = false, wrote = false;
+    f.write = async (p: string, ...r: any[]) => {
+      if (dead ||= landed ? wrote : p === "n.md") throw new Error("killed");
+      wrote ||= p === "n.md";
+      return write(p, ...r);
+    };
+    await b.vault.pullChanges().catch(() => {});
+    assert.equal(await b.read("n.md"), landed ? "one\nadded\n" : "one\n");
+    await b.write("n.md", (await b.read("n.md")) + "mine\n");
+    b.vault = await Vault.open(new NodeFiles(b.root), b.vault.me, ch.transport("bob"));
+    for (const p of [b, a, b]) assert.deepEqual((await sync(p)).conflicts, []);
+    assert.deepEqual((await a.read("n.md")).split("\n").sort(), ["", "added", "mine", "one"]);
+    assert.equal(await b.read("n.md"), await a.read("n.md"));
+    await cleanup();
+  }
+});
+
+test("version history follows a renamed note: earlier versions listed, compared and restored under the new name", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("x.md", "ex 1\n"); await a.write("y.md", "why\n"); await sync(a); await sync(b);
+  await a.write("x.md", "ex 2\n"); await sync(a);
+  await mv(a, "x.md", "t.md"); await sync(a);
+  await mv(a, "y.md", "x.md"); await sync(a); await sync(b); // another note takes the old name
+  await mv(b, "t.md", "sub/new.md"); await b.write("sub/new.md", "ex 3\n"); await sync(b); await sync(a);
+  for (const p of [a, b]) {
+    const texts = [];
+    for (const { rev } of await p.vault.versions("sub/new.md")) texts.push(await p.vault.versionText("sub/new.md", rev));
+    assert.deepEqual(texts, ["ex 3\n", "ex 2\n", "ex 2\n", "ex 1\n"]); // the second: the rename itself
+    const log = await p.vault.log("sub/new.md");
+    assert.deepEqual(log.filter((r) => r.op === "put").map((r) => [r.path, r.now]), [["sub/new.md", undefined], ["t.md", "sub/new.md"], ["x.md", "sub/new.md"], ["x.md", "sub/new.md"]]);
+    const moved = (await p.vault.log("x.md")).find((r) => r.op === "put")!; // why, renamed from y.md
+    assert.equal(await p.vault.versionText("x.md", p.vault.before("x.md", moved.rev)!), "why\n", "not the other note that was x.md");
+  }
+  const old = (await a.vault.versions("sub/new.md")).at(-1)!.rev;
+  await assert.rejects(a.vault.restoreVersion("sub/new.md", (await a.vault.versions("x.md"))[0].rev), /not a version/, "another note's version");
+  assert.deepEqual(await a.vault.restoreTo("sub/new.md", old, true), { restored: ["sub/new.md"], removed: [], failed: [] }, "back to before the rename: not removed");
+  await a.vault.restoreVersion("sub/new.md", old);
+  await sync(a); await sync(b);
+  assert.deepEqual(await all(b), { "sub/new.md": "ex 1\n", "x.md": "why\n" });
+  await cleanup();
+});
+
 test("a rename comes down: typed in meanwhile, cut off before the new text, or the new name taken: one note, nothing lost", async () => {
   for (const what of ["typed before", "typed after", "cut", "taken"]) {
     const { a, b, cleanup } = await pair();
@@ -914,15 +1001,262 @@ test("a note renamed out of the folders a device syncs goes there; renamed into 
   await cleanup();
 });
 
-test("nothing lost: one device renames a note while another edits it", async () => {
+test("one device renames a note while another edits it: the new name, with the edit", async () => {
+  for (const told of [true, false]) {
+    const { a, b, cleanup } = await pair();
+    await a.write("old.md", "first line\n");
+    await sync(a); await sync(b);
+    await b.write("old.md", "first line\nbob's edit\n"); await sync(b);
+    if (told) await mv(a, "old.md", "new.md"); else await rename(join(a.root, "old.md"), join(a.root, "new.md"));
+    await sync(a); await sync(b);
+    const want = { "new.md": "first line\nbob's edit\n" };
+    assert.deepEqual([await all(a), await all(b)], [want, want]);
+    await cleanup();
+  }
+});
+
+/** Run `fn` right before `p`'s next record goes out: after it read the group. */
+function justBefore(p: Peer, fn: () => Promise<unknown>) {
+  const t = p.vault.transport, send = t.send;
+  t.send = async (kind, data) => { if (kind === KIND.record) { t.send = send; await fn(); } return send(kind, data); };
+}
+/** `p` is killed when it reads the group after its next record. */
+function killAfterSend(p: Peer) {
+  const t = p.vault.transport, send = t.send;
+  t.send = async (kind, data) => { const id = await send(kind, data); if (kind === KIND.record) t.iterAfter = () => { throw new Error("killed"); }; return id; };
+}
+const reopen = async (p: Peer, ch: FakeChannel, who: string) => { p.vault = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport(who)); };
+
+test("an edit lands while a rename is being sent: the rename goes out again; not if the note was renamed or deleted too", async () => {
+  for (const what of ["edit", "typed", "renamed on", "killed", "twice", "both rename", "edit, then delete", "new file at the old name"]) {
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("old.md", "one\ntwo\n"); await sync(a); await sync(b);
+    await mv(a, "old.md", "new.md"); await a.write("new.md", "zero\none\ntwo\n");
+    justBefore(a, async () => {
+      if (what === "both rename") await mv(b, "old.md", "his.md"); else await b.write("old.md", "one\ntwo\nbob\n");
+      await b.vault.pushChanges();
+      if (what === "edit, then delete") { await unlink(join(b.root, "old.md")); await b.vault.pushChanges(); }
+      if (what === "typed") await a.write("new.md", "zero\none\ntwo and more\n");
+      if (what === "renamed on") await mv(a, "new.md", "last.md");
+      if (what === "new file at the old name") await a.write("old.md", "another\n");
+      if (what === "twice") justBefore(a, async () => { await b.write("old.md", "one\ntwo\nbob\nagain\n"); await b.vault.pushChanges(); });
+    });
+    if (what === "killed") {
+      killAfterSend(a);
+      await assert.rejects(a.vault.pushChanges(), /killed/);
+      await reopen(a, ch, "alice");
+    }
+    const conflicts = [];
+    for (const p of [a, b, a, b]) conflicts.push(...(await sync(p)).conflicts);
+    const files = await all(a);
+    assert.deepEqual(files, await all(b), what);
+    if (what === "new file at the old name") assert.ok(Object.values(files).join("").includes("another") && Object.values(files).join("").includes("bob"), JSON.stringify(files));
+    else assert.deepEqual([files, conflicts], [{
+      "edit": { "new.md": "zero\none\ntwo\nbob\n" }, "killed": { "new.md": "zero\none\ntwo\nbob\n" },
+      "typed": { "new.md": "zero\none\ntwo and more\nbob\n" }, "renamed on": { "last.md": "zero\none\ntwo\nbob\n" },
+      "twice": { "new.md": "zero\none\ntwo\nbob\nagain\n" }, "both rename": { "his.md": "zero\none\ntwo\n" },
+      "edit, then delete": { "new.md": "zero\none\ntwo\nbob\n" },
+    }[what], []], what);
+    for (const p of [a, b]) assert.deepEqual([p.vault.state.d.sent, (await p.vault.pushChanges()).pushed], [undefined, 0], what);
+    await cleanup();
+  }
+});
+
+test("the same new note uploaded from two devices at once: one note, no copy left", async () => {
+  for (const what of ["both", "typed", "killed", "properties", "same text", "copy edited", "not a note"]) {
+    const { a, b, ch, cleanup } = await pair();
+    const name = what === "not a note" ? "day.txt" : "day.md", head = (m: string) => (what === "properties" ? `---\nmood: ${m}\n---\n` : "");
+    await a.write(name, head("good") + "# Day\nfrom A\n");
+    await b.write(name, what === "same text" ? "# Day\nfrom A\n" : head("bad") + "# Day\nfrom B\n");
+    justBefore(b, async () => {
+      await a.vault.pushChanges();
+      if (what === "typed") await b.write(name, "# Day\nfrom B\ntyped\n");
+    });
+    if (what === "copy edited") { // before b reads the group again
+      const t = b.vault.transport, iter = t.iterAfter;
+      let n = 0;
+      t.iterAfter = (id) => (n++ === 1 ? (async function* () {
+        await a.vault.pullChanges();
+        const copy = (await a.files()).find((f) => f !== name)!;
+        await a.write(copy, (await a.read(copy)) + "edited\n"); await a.vault.pushChanges();
+        yield* iter(id);
+      })() : iter(id));
+    }
+    if (what === "killed") {
+      killAfterSend(b);
+      await assert.rejects(b.vault.pushChanges(), /killed/);
+      await reopen(b, ch, "bob");
+    }
+    const r = await b.vault.pushChanges();
+    await b.vault.pullChanges();
+    for (const p of [a, b, a]) await sync(p);
+    const files = await all(a), text = files[name];
+    assert.deepEqual(files, await all(b), what);
+    if (what === "copy edited" || what === "not a note") {
+      assert.equal(Object.keys(files).length, 2, what);
+      assert.equal(r.conflicts.length, 1, what);
+      assert.ok(Object.values(files).join("").includes(what === "copy edited" ? "from B\nedited" : "from B"), what);
+    } else {
+      assert.deepEqual([Object.keys(files), r.conflicts, r.merged.length, r.pushed_paths], [[name], [], 1, [name]], what);
+      assert.equal(text, head("good") + (what === "same text" ? "# Day\nfrom A\n" : `# Day\nfrom A\nfrom B\n${what === "typed" ? "typed\n" : ""}`), what);
+    }
+    for (const p of [a, b]) assert.deepEqual([p.vault.state.d.sent, (await p.vault.pushChanges()).pushed], [undefined, 0], what);
+    await cleanup();
+  }
+});
+
+test("old copies of notes uploaded from two devices at once, or many at once: both files stay", async () => {
+  for (const [n, year] of [[1, 2020], [21, 0]]) {
+    const { a, b, cleanup } = await pair();
+    for (let i = 0; i < n; i++) for (const [p, t] of [[a, "kept\nremoved long ago\n"], [b, "kept\nnewer\n"]] as const) {
+      await p.write(`f/${i}.md`, t);
+      if (year) await utimes(join(p.root, `f/${i}.md`), new Date(`${year}-01-01`), new Date(`${year}-01-01`));
+    }
+    justBefore(b, () => a.vault.pushChanges());
+    assert.equal((await sync(b)).conflicts.length, n); await sync(a); await sync(b);
+    assert.deepEqual([await all(a), (await a.files()).length], [await all(b), 2 * n]);
+    for (const t of Object.values(await all(a) as Record<string, string>)) assert.ok(!(t.includes("removed") && t.includes("newer")), t);
+    await cleanup();
+  }
+});
+
+test("only the case of a name changes while someone's edit lands, on a disk where both names are one file: renamed", async () => {
   const { a, b, cleanup } = await pair();
-  await a.write("old.md", "first line\n");
-  await sync(a); await sync(b);
-  await rename(join(a.root, "old.md"), join(a.root, "new.md"));
-  await b.write("old.md", "first line\nbob's edit\n");
-  await sync(a); await sync(b); await sync(a);
-  for (const p of [a, b]) assert.ok((await allText(p)).includes("bob's edit"), `${p.root}: ${await p.files()}`);
-  assert.deepEqual(await a.files(), await b.files());
+  await a.write("Note.md", "one\n"); await sync(a); await sync(b);
+  await mv(a, "Note.md", "note.md");
+  const f = a.vault.files, st = f.stat.bind(f);
+  f.stat = (p) => st(p === "Note.md" ? "note.md" : p);
+  justBefore(a, async () => { await b.write("Note.md", "one\nbob\n"); await b.vault.pushChanges(); });
+  await a.vault.pushChanges(); await sync(b);
+  assert.deepEqual(await all(b), { "note.md": "one\nbob\n" });
+  await cleanup();
+});
+
+test("a download killed before it wrote a note, then the same edit made here: the other person's new line stays", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  await a.write("t.md", "- [ ] milk\n- [ ] eggs\n- [ ] bread\n"); await a.write("p.md", "The quick fox."); await sync(a); await sync(b);
+  await a.write("t.md", "- [x] milk\n- [x] eggs\n- [x] bread\n- [ ] call the doctor\n"); await a.write("p.md", "The quick fox. Alice's sentence."); await sync(a);
+  const f = b.vault.files as any, write = f.write.bind(f);
+  let dead = false;
+  f.write = async (p: string, ...r: any[]) => { if (dead ||= p === "t.md") throw new Error("killed"); return write(p, ...r); };
+  await b.vault.pullChanges().catch(() => {});
+  assert.equal(await b.read("p.md"), "The quick fox. Alice's sentence.", "this one was written");
+  await b.write("t.md", "- [x] milk\n- [x] eggs\n- [x] bread\n"); await b.write("p.md", "The quick fox. Alice's sentence. Bob's.");
+  await reopen(b, ch, "bob");
+  for (const p of [b, a, b]) await sync(p);
+  assert.ok((await b.read("t.md")).includes("call the doctor"));
+  assert.equal(await b.read("p.md"), "The quick fox. Alice's sentence. Bob's.", "one paragraph, not doubled");
+  assert.deepEqual(await all(a), await all(b));
+  await cleanup();
+});
+
+/** `p`'s disk takes names that differ only in case for one file (macOS, Windows, Android). */
+function foldCase(p: Peer) {
+  const f = p.vault.files as any;
+  const real = async (q: string) => {
+    let at = "";
+    for (const part of q.split("/")) {
+      const names = await readdir(join(p.root, at)).catch(() => [] as string[]);
+      const name = names.find((n) => n === part) ?? names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part;
+      at = at ? `${at}/${name}` : name;
+    }
+    return at;
+  };
+  for (const m of ["stat", "read", "write", "remove"]) { const g = f[m].bind(f); f[m] = async (q: string, ...r: any[]) => g(await real(q), ...r); }
+}
+
+test("only the case of a name changes, on disks where both names are one file: renamed once, then quiet", async () => {
+  for (const edit of [false, true]) {
+    const { a, b, ch, cleanup } = await pair();
+    foldCase(a); foldCase(b);
+    await a.write("Note.md", "one\n"); await sync(a); await sync(b);
+    await mv(a, "Note.md", "note.md"); if (edit) await b.write("Note.md", "one\nbob\n");
+    for (const p of [a, b, a, b]) await sync(p);
+    const before = ch.sent, want = { "note.md": edit ? "one\nbob\n" : "one\n" };
+    for (const p of [a, b, a, b]) await sync(p);
+    assert.deepEqual([await all(a), await all(b), ch.sent - before], [want, want, 0]);
+    await cleanup();
+  }
+});
+
+test("a download killed before it wrote a note: a tick or a removed line of the other person is not undone", async () => {
+  for (const [old, theirs, mine, has, not] of [
+    ["- [ ] milk\n- [ ] eggs\n- [ ] doctor\n", "- [x] milk\n- [x] eggs\n- [x] doctor\n", "- [x] milk\n- [x] eggs\n- [ ] doctor\n", "- [x] doctor", "- [ ] doctor"],
+    ["a\nb\nshort\n", "a\nb\nthis line is new and long\n", "a\nb\nshort\nthis line is new and long\n", "this line is new", "short"],
+  ]) {
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("t.md", old); await sync(a); await sync(b);
+    await a.write("t.md", theirs); await sync(a);
+    const f = b.vault.files as any, write = f.write.bind(f);
+    let dead = false;
+    f.write = async (p: string, ...r: any[]) => { if (dead ||= p === "t.md") throw new Error("killed"); return write(p, ...r); };
+    await b.vault.pullChanges().catch(() => {});
+    await b.write("t.md", mine); await reopen(b, ch, "bob");
+    for (const p of [b, a, b]) await sync(p);
+    const t = await a.read("t.md");
+    assert.ok(t.includes(has) && !t.includes(not), t);
+    assert.equal(await b.read("t.md"), t);
+    await cleanup();
+  }
+});
+
+test("a new note and a renamed one in one sync; a new note from the template of the one renamed: nothing lost, no copy", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  const head = "# Meeting\n## Who\n## What\n";
+  await a.write("old.md", "one\n"); await a.write("Untitled.md", head + "Alice's notes\n"); await sync(a); await sync(b);
+  await a.write("day.md", "alice\n"); await sync(a); await mv(a, "old.md", "new.md"); await mv(a, "Untitled.md", "Meeting.md"); await sync(a);
+  await b.write("day.md", "bob\n"); await rename(join(b.root, "old.md"), join(b.root, "new.md")); await b.write("new.md", "one\nbob\n");
+  await unlink(join(b.root, "Untitled.md")); await b.write("Meeting.md", head + "Bob's\n");
+  await reopen(b, ch, "bob");
+  for (const p of [b, a, b]) assert.deepEqual((await sync(p)).conflicts, []);
+  const want = { "Meeting.md": head + "Alice's notes\nBob's\n", "day.md": "alice\nbob\n", "new.md": "one\nbob\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
+  await cleanup();
+});
+
+test("a rename not known here any more, and typed in: still the same note; another note deleted before is no match", async () => {
+  for (const what of ["killed", "both, closed", "empty"]) {
+    const { a, b, ch, cleanup } = await pair();
+    const old = what === "empty" ? "" : "one\ntwo\n";
+    await a.write("old.md", old); await sync(a); await sync(b);
+    if (what === "empty") {
+      await unlink(join(a.root, "old.md")); await sync(a); await unlink(join(b.root, "old.md"));
+      await a.write("new.md", ""); await sync(a); await a.write("new.md", "# Day\nfrom A\n"); await sync(a);
+      await b.write("new.md", "# Day\nfrom B\n");
+    } else {
+      await mv(a, "old.md", "new.md");
+      if (what !== "killed") await a.write("new.md", "one\nTWO\n");
+      await sync(a);
+      if (what === "killed") {
+        const f = b.vault.files as any, move = f.move.bind(f), write = f.write.bind(f);
+        let dead = false;
+        f.move = async (x: string, y: string) => { await move(x, y); dead = true; };
+        f.write = async (...r: any[]) => { if (dead) throw new Error("killed"); return write(...r); };
+        await b.vault.pullChanges().catch(() => {});
+      } else await rename(join(b.root, "old.md"), join(b.root, "new.md"));
+      await b.write("new.md", "one\ntwo\nbob\n");
+    }
+    await reopen(b, ch, "bob");
+    for (const p of [b, a, b]) assert.deepEqual((await sync(p)).conflicts, [], what);
+    const want = { "new.md": { "killed": "one\ntwo\nbob\n", "both, closed": "one\nTWO\nbob\n", "empty": "# Day\nfrom A\nfrom B\n" }[what] };
+    assert.deepEqual([await all(a), await all(b)], [want, want], what);
+    await cleanup();
+  }
+});
+
+test("the same new note uploaded from three devices at once: one note", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  const c = new Peer(join(dirname(a.root), "carol")), ic = await newIdentity();
+  await mkdir(c.root);
+  await a.vault.addMember(ic.recipient, "carol", w.signerOf(ic.signing));
+  c.vault = await Vault.join(new NodeFiles(c.root), ic, ch.transport("carol"), a.vault.vaultId!);
+  for (const [p, who] of [[a, "A"], [b, "B"], [c, "C"]] as const) await p.write("day.md", `# Day\nfrom ${who}\n`);
+  justBefore(c, async () => { justBefore(b, () => a.vault.pushChanges()); await b.vault.pushChanges(); });
+  for (const p of [c, b, a, c, b, a]) await sync(p);
+  const files = await all(a);
+  assert.deepEqual([files, files], [await all(b), await all(c)]);
+  assert.deepEqual(Object.keys(files), ["day.md"]);
+  assert.deepEqual(files["day.md"].trim().split("\n").sort(), ["# Day", "from A", "from B", "from C"]);
   await cleanup();
 });
 
@@ -1154,7 +1488,6 @@ test("a sync with nothing new writes nothing", async () => {
 });
 
 const notesOf = async (p: Peer) => (await readdir(join(p.root, NOTES_DIR))).sort();
-const reopen = async (p: Peer, ch: FakeChannel, who: string) => { p.vault = await Vault.open(new NodeFiles(p.root), p.vault.me, ch.transport(who)); };
 
 test("notes are saved apart: one edit writes one of their files; a state of 0.3.31 is taken over", async () => {
   const { a, ch, cleanup } = await pair();

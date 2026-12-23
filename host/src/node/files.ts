@@ -85,7 +85,8 @@ export class NodeFiles implements Files {
   }
 
   async move(from: string, to: string): Promise<void> {
-    if (await this.stat(to)) throw new Error("the new name is taken");
+    const ino = (p: string) => lstat(this.abs(p)).then((s) => s.ino, () => null), there = await ino(to);
+    if (there !== null && !(from.toLowerCase() === to.toLowerCase() && there === await ino(from))) throw new Error("the new name is taken"); // else another case of the same name
     await mkdir(dirname(this.abs(to)), { recursive: true });
     await rename(this.abs(from), this.abs(to));
   }

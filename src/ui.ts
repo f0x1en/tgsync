@@ -144,7 +144,8 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       }
       const item = left.createDiv({ cls: "tgsync-versions-item", text: o.label(r, i), attr: { role: "button", tabindex: "0" } });
       item.onClickEvent(() => {
-        active?.removeClass("is-active"); item.addClass("is-active"); active = item; chosen = o.key(r);
+        active?.removeClass("is-active"); active?.removeAttribute("aria-current");
+        item.addClass("is-active"); item.setAttr("aria-current", "true"); active = item; chosen = o.key(r);
         const ask = ++asked;
         right.empty();
         o.open(r, right, () => ask === asked);
@@ -161,7 +162,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const hour = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-type Row = { rev: string; first?: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null };
+type Row = { rev: string; first?: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null; now?: string };
 const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
 /** `prefix` (a folder or file; "" = the whole vault) holds `p`. */
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
@@ -304,13 +305,14 @@ export class HistoryModal extends Modal {
     const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
     if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
       if (!(await confirm(this.app, "Restore this version?", EVERYONE, "Restore"))) return;
-      await this.plugin.setup.restore(r.path, r.rev);
-      new Notice(`tgsync: ${r.path} is back as of ${when}.`);
+      const at = r.now ?? r.path; // renamed since: the note as it is called now
+      await this.plugin.setup.restore(at, r.rev);
+      new Notice(`tgsync: ${at} is back as of ${when}.`);
       this.close();
       void this.plugin.sync(false);
     })));
     let more = null as HTMLElement | null;
-    head.addExtraButton((b) => { more = b.extraSettingsEl; b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
+    head.addExtraButton((b) => { more = b.extraSettingsEl; more.setAttr("role", "button"); b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
       const box = b.extraSettingsEl.getBoundingClientRect();
       new Menu().addItem((i) => i.setTitle("Go back to here").setIcon("history").onClick(() => {
         this.back(prefix, r.rev, when).catch((e) => { if ((e as Error).message !== "Cancelled.") new Notice(`tgsync: ${(e as Error).message}`, 15_000); });
@@ -546,6 +548,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           })))
           .addButton((b) => b.setButtonText("Start over").onClick(() => busy(b, async () => {
             await s.leave();
+            this.plugin.resume(); // the pause was this vault's
             this.plugin.setPending([]); // this vault's requests are not this device's business now
             this.update();
           }))), ["removed", "join", "rejoin", "leave", "start over"]),
@@ -674,6 +677,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
             if (!await confirm(this.app, "Disconnect this vault?", "Your files stay here. Others are not affected.", "Disconnect")) return;
             await s.leave();
+            p.resume(); // the pause was this vault's
             p.setPending([]);
             p.activity = [];
             new Notice("tgsync: this vault no longer syncs on this device.");
@@ -713,11 +717,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Selective sync", items: [
         this.folderRow("Synced folders", "folders", "", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
         this.folderRow("Excluded folders", "skipFolders", "", ["exclude", "ignore", "folders", "folders not to sync"]),
-        ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, control: { type: "toggle", key: `kind:${k}` } })),
+        ...Object.entries(KINDS).map(([k, c]) => this.switchRow(c.name, `kind:${k}`)),
       ],
     }, {
       type: "group", heading: "Vault configuration sync", items:
-        Object.entries(CONFIG).map(([k, c]): SettingDefinition => ({ name: c.name, control: { type: "toggle", key: `config:${k}` } })),
+        Object.entries(CONFIG).map(([k, c]) => this.switchRow(c.name, `config:${k}`)),
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
@@ -748,12 +752,34 @@ export class TgsyncSettingTab extends PluginSettingTab {
     }, this.advanced()];
   }
 
+  /** A switch drawn by us, not as a `control`: Obsidian gives those no name for screen readers. */
+  private switchRow(name: string, key: string): SettingDefinition {
+    return row(name, "", (r) => r.addToggle((t) => {
+      // the keyboard is on the box drawn around the checkbox: the box is the switch (named here: Android does not tell a name given by id)
+      const box = t.toggleEl, on = (v: boolean) => box.setAttribute("aria-checked", String(v));
+      box.setAttribute("role", "switch");
+      box.setAttribute("aria-label", name);
+      const input = box.querySelector("input");
+      if (input) input.hidden = true; // else read as a second switch, with a state of its own
+      on(!!this.getControlValue(key));
+      t.setValue(!!this.getControlValue(key)).onChange((v) => { on(v); return this.setControlValue(key, v); });
+    }));
+  }
+
   /** A folder list in one row: a button per folder (press: take it off), then Add…. Adding a synced folder asks first. */
   private folderRow(name: string, key: "folders" | "skipFolders", empty: string, aliases: string[]): SettingDefinition {
     const p = this.plugin, list = p.settings[key];
     const set = async (next: string[]) => { p.settings[key] = next; await p.saveChoices(); this.update(); };
     return row(name, list.length ? "" : empty, (r) => {
-      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(p.settings[key].filter((x) => x !== f))));
+      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => {
+        const at = p.settings[key].indexOf(f);
+        void set(p.settings[key].filter((x) => x !== f));
+        const n = new Notice(`tgsync: ${f} removed from ${name}. ${Platform.isMobile ? "Tap" : "Click"} here to undo.`, 10_000);
+        n.messageEl.addEventListener("click", () => {
+          const now = p.settings[key];
+          if (!now.includes(f) && !now.includes(".")) void set(f === "." ? ["."] : [...now.slice(0, at), f, ...now.slice(at)]);
+        });
+      }));
       r.addButton((b) => b.setButtonText("Add…").onClick(() => busy(b, async () => {
         const paths = (await this.plugin.setup.known().catch(() => null))?.paths ?? [];
         if (key === "folders" && list.includes(".")) throw new Error("the whole vault syncs already: remove . first to pick folders");

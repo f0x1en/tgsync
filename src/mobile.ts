@@ -120,9 +120,14 @@ export class AdapterFiles implements Files {
 
   /** An open note stays open (its tab follows), and links to it are not rewritten here: the others' edits of those come by themselves. */
   async move(from: string, to: string): Promise<void> {
-    if (await this.a.exists(to)) throw new Error("the new name is taken");
+    const recased = from.toLowerCase() === to.toLowerCase();
+    // another case of the same name: "exists" may mean the file itself (Android, also when asked for the exact case)
+    const taken = recased ? (await this.a.list(to.slice(0, Math.max(0, to.lastIndexOf("/"))) || "/")).files.some((f) => f.replace(/^\/+/, "") === to) : await this.a.exists(to);
+    if (taken) throw new Error("the new name is taken");
     await this.parent(to);
-    await this.a.rename(from, to);
+    if (!recased) return this.a.rename(from, to);
+    await this.a.rename(from, to + DONE); // Android does not rename to another case of the same name in one step
+    await this.a.rename(to + DONE, to);
   }
 
   mkdir(path: string): Promise<void> { return this.a.mkdir(path); }

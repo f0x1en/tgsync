@@ -11,7 +11,7 @@ import { OfflineError } from "../host/src/transport.ts";
 import { DEVICE_IGNORE_FILE, newReport, type Report } from "../host/src/vault.ts";
 import { DEFAULT_SKIP, KINDS, deviceIgnore } from "./choices.ts";
 import { phonePlatform } from "./mobile.ts";
-import { LOG_FILE, VaultSetup, withCode, type Advanced, type Ask } from "./setup.ts";
+import { LOG_FILE, VaultSetup, named, withCode, type Advanced, type Ask } from "./setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
 import { AcceptModal, HistoryModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
 import { TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
@@ -23,9 +23,10 @@ interface Settings extends Advanced {
   skip: string[]; // kinds of files this device does not sync (choices.ts KINDS)
   config: string[]; // the parts of the Obsidian settings this device syncs (choices.ts CONFIG; none at first)
   asks: Ask[]; // join requests in the group (refused ones too), as last seen: shown at once after a restart, not asked about again
+  paused: boolean; // Pause, until Resume: kept over a restart
 }
 
-const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], folders: [], skipFolders: [], skip: DEFAULT_SKIP, config: [], asks: [] };
+const DEFAULTS: Settings = { apiId: "", apiHash: "", proxy: "", account: "", refused: [], folders: [], skipFolders: [], skip: DEFAULT_SKIP, config: [], asks: [], paused: false };
 
 /** What the status bar shows. */
 type State = "checking" | "synced" | "syncing" | "offline" | "paused" | "not set up" | "waiting" | "removed" | "error";
@@ -70,7 +71,7 @@ export default class TgsyncPlugin extends Plugin {
   private bar!: HTMLElement;
   /** The sync run now, if any. */
   running: Promise<void> | null = null;
-  /** Paused by hand (Sync activity pane): a run holds before its next file, and no new one starts. Not saved. */
+  /** Paused by hand (Sync activity pane): a run holds before its next file, and no new one starts. */
   paused = false;
   private unpaused: Promise<void> | null = null;
   private open: (() => void) | null = null;
@@ -134,6 +135,10 @@ export default class TgsyncPlugin extends Plugin {
     this.setup = new VaultSetup(this.folder(), this.host, () => this.settings.account);
     this.addSettingTab(this.tab = new TgsyncSettingTab(this.app, this)); // after setup: it reads the definitions at once
     this.show(this.state);
+    if (this.settings.paused && this.host.cfg()) {
+      this.pause();
+      if (Platform.isMobile) new Notice("tgsync: sync is paused.", 10_000); // no status bar there
+    }
     // an invite link's "Open in Obsidian" (obsidian://tgsync?invite=…): the join path, filled in
     this.registerObsidianProtocolHandler("tgsync", (q) => {
       if (this.host?.cfg()) { new Notice("tgsync: this vault already syncs. To join another vault, open the link in an empty Obsidian vault."); return; }
@@ -144,6 +149,7 @@ export default class TgsyncPlugin extends Plugin {
       this.registerEvent(this.app.vault.on(ev as "modify", (f, old?: string) => { if (old) this.renamed(f.path, old); this.edited(f.path); }));
     }
     this.registerDomEvent(window, "focus", () => this.autoSync());
+    this.registerDomEvent(window.document, "keydown", () => { this.typed = Date.now(); });
     // phones: Android may stop the app in the background, before the wait after an edit ends (or mid-upload: the next start finishes it)
     this.registerDomEvent(window.document, "visibilitychange", () => {
       if (window.document.visibilityState === "hidden") {
@@ -214,8 +220,11 @@ export default class TgsyncPlugin extends Plugin {
   /** What tgsync wrote or removed itself, and when: Obsidian reports those as edits too. */
   private wrote = new Map<string, number>();
 
+  private justWrote(path: string): boolean { return Date.now() - (this.wrote.get(path) ?? 0) < 2_000; }
+
   /** Told to the next upload, so the others rename their file too, instead of a delete and a new one. */
   private renamed(path: string, old: string): void {
+    if (path.endsWith(TMP_SUFFIX) || old.endsWith(TMP_SUFFIX) || (this.justWrote(path) && this.justWrote(old))) return; // our own rename, from another device: the vault has it
     const m = this.host!.renamed, to = path.normalize("NFC"), was = old.normalize("NFC"), first = m.get(was) ?? was;
     m.delete(was);
     if (first !== to) m.set(to, first);
@@ -223,7 +232,7 @@ export default class TgsyncPlugin extends Plugin {
 
   private edited(path: string): void {
     // shortcut: a person's edit within 2 s of our own write to that file waits for the next look (30 s); compare content if that is too slow
-    if (path.endsWith(TMP_SUFFIX) || Date.now() - (this.wrote.get(path) ?? 0) < 2_000) return;
+    if (path.endsWith(TMP_SUFFIX) || this.justWrote(path)) return;
     if (this.editTimer !== null) window.clearTimeout(this.editTimer);
     if (Platform.isMobile && window.document.visibilityState === "hidden") { this.editTimer = null; this.autoSync(); return; } // saved while leaving
     this.editTimer = window.setTimeout(() => { this.editTimer = null; this.autoSync(); }, this.editDelay);
@@ -265,14 +274,22 @@ export default class TgsyncPlugin extends Plugin {
   pause(): void {
     if (this.paused) return;
     this.paused = true;
+    this.keepPause();
     this.unpaused = new Promise((r) => { this.open = r; });
     this.schedule(); // stops the timers, shows "Sync paused"
     this.drawActivity();
   }
 
+  private keepPause(): void {
+    if (this.settings.paused === this.paused) return;
+    this.settings.paused = this.paused;
+    void this.save();
+  }
+
   resume(): void {
     if (!this.paused) return;
     this.paused = false;
+    this.keepPause();
     this.open?.();
     this.unpaused = this.open = null;
     this.schedule();
@@ -509,8 +526,14 @@ export default class TgsyncPlugin extends Plugin {
     this.asked = false;
     const known = new Set(this.pending.map((r) => r.recipient));
     this.setPending(reqs);
-    for (const r of this.pending) if (!known.has(r.recipient)) this.askAccept(r);
+    for (const r of this.pending) if (!known.has(r.recipient)) {
+      if (Date.now() - this.typed > 30_000) { this.askAccept(r); continue; }
+      const n = new Notice(`tgsync: ${named(r.name, r.code)} asks to join. ${Platform.isMobile ? "Tap" : "Click"} here to answer.`, 15_000); // a window would take the keys typed
+      n.messageEl.addEventListener("click", () => this.askAccept(r));
+    }
   }
+  /** The last key press (ms). */
+  private typed = 0;
 
   askAccept(r: Ask): void {
     new AcceptModal(this.app, this, r).open();

@@ -3,6 +3,7 @@
 // Rust core (core/, WebAssembly, `w.Engine`). This file only lists the folder, talks to the group
 // and moves bytes. No printing, no prompts.
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
+import { diffWordsWithSpace } from "diff";
 import type { Files, Stat } from "./files.ts";
 import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, normalize, vaultIgnore } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
@@ -16,6 +17,9 @@ const HASH_PIECE = 4 * 1024 * 1024;
 const BATCH = 32 * 1024 * 1024; // content of changed files held in memory at once
 const MAX_BODY = 32 * 1024 * 1024; // no record, descriptor or join request is this big: a bigger one is junk
 const RACY_MS = 2000; // a file modified this close to when we hashed it is hashed again
+/** The same note uploaded from two devices at once becomes one only if it is new: changed this recently, and no more than
+ *  this many at once. Else it is an old copy (a first upload, a folder added), where lines removed long ago would come back. */
+const NEW_MS = 24 * 3600_000, NEW_MAX = 20;
 export const ENGINE_FILE = ".tgsync/engine.json";
 export const LOCAL_FILE = ".tgsync/local.json";
 /** The notes' edit histories, in up to 64 files that never change: an edit writes a new one (Engine.shards). */
@@ -81,9 +85,14 @@ interface Local {
   requests?: { to: number; found: JoinRequest[] };
   /** Notes others made since the last finished download, not written here yet. */
   arrived?: string[];
+  /** Notes the last upload sent under a new name (`from`: the one before) or as new, until the group is read again (see settleSent). */
+  sent?: Sent[];
   /** Files a download is writing: path -> new sha. Still here at the next sync: that download was killed (see landed()). */
   landing?: Synced;
 }
+
+/** Message `id` put a note at `path`, with this sha, where the vault had nothing. */
+interface Sent { id: number; path: string; sha: string; from?: string }
 
 /** What a big-file upload has posted so far. `parts`: sha256 (hex) of each posted chunk's plain bytes. */
 interface Upload { size: number; mtime: number; chunkSize: number; epoch: number | null; fileId: string; ids: number[]; parts: string[] }
@@ -378,6 +387,10 @@ export class Vault {
       rep.problems.push(`msg ${id}: ${what}`);
       this.state.addProblem(id, what);
     }
+    if (rep.conflicts.length) { // one that is gone again (two new notes became one): nothing to tell
+      const tree = parse<Tree>(this.engine.tree());
+      rep.conflicts = rep.conflicts.filter(([, copy]) => tree[copy]);
+    }
     this.refreshMembers();
     if (fed) { // nothing new: nothing to save (saving a big vault's state takes a while)
       await this.saveEngine();
@@ -474,22 +487,99 @@ export class Vault {
     if (this.readOnly || !this.state.d.arrived?.length) return;
     const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
     for (const p of this.state.d.arrived) {
-      if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
+      if (!tree[p]?.doc || synced[p] || this.ignores(p) || !await this.there(p)) continue;
       const theirs = this.engine.text(p);
       if (theirs === undefined) continue;
-      await this.gate();
-      await this.beforeWrite(p);
-      const st = await this.files.stat(p);
-      if (st?.type !== "file" || st.size > INLINE_MAX) continue;
-      let mine: string;
-      try { mine = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await this.files.read(p)); } catch { continue; } // both files stay
-      if (mine === theirs) continue;
-      const u = union(theirs, mine), data = enc.encode(u?.text), now = await this.files.stat(p);
-      if (!u || data.length > INLINE_MAX || now?.size !== st.size || now.mtime !== st.mtime) continue; // both files stay
-      if (u.text !== mine) await this.files.write(p, data, Date.now());
-      await this.onNewest([p]);
-      rep.merged.push(`${p}: made on two devices, now one note${u.dropped.map(([k, v]) => `; property "${k}": the vault's stays, dropped "${v}"`).join("")}`);
+      const old = await this.sameNote(p, dec.decode(await this.files.read(p)), tree, synced);
+      if (old !== undefined) { // an edit of the version synced under the old name
+        synced[p] = synced[old];
+        delete synced[old];
+        this.engine.materialized(JSON.stringify(synced));
+        await this.saveEngine();
+        continue;
+      }
+      if (await this.unite(p, theirs, rep)) synced[p] = tree[p].sha;
     }
+  }
+
+  /** The file at `p` gets the lines of the vault's note there (`theirs`) and its own, and counts as made from the vault's.
+   *  `copy`: where our own went meanwhile; it goes at the next push. -> done? If not, both files stay. */
+  private async unite(p: string, theirs: string, rep: Report, copy?: string): Promise<boolean> {
+    await this.gate();
+    await this.beforeWrite(p);
+    const st = await this.files.stat(p);
+    if (st?.type !== "file" || st.size > INLINE_MAX) return false;
+    let mine: string;
+    try { mine = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await this.files.read(p)); } catch { return false; }
+    if (mine === theirs && !copy) return false;
+    const u = union(theirs, mine), data = enc.encode(u?.text), now = await this.files.stat(p);
+    if (!u || data.length > INLINE_MAX || now?.size !== st.size || now.mtime !== st.mtime) return false;
+    if (u.text !== mine) await this.files.write(p, data, Date.now());
+    await this.onNewest(copy ? [p, copy] : [p]);
+    rep.merged.push(`${p}: made on two devices, now one note${u.dropped.map(([k, v]) => `; property "${k}": the vault's stays, dropped "${v}"`).join("")}`);
+    return true;
+  }
+
+  /** Is there a file with exactly this name? (stat() also finds one that differs in case, on some disks.) */
+  private async there(p: string): Promise<boolean> {
+    if (!await this.files.stat(p)) return false;
+    const dir = parentOf(p);
+    return (await this.files.list(dir)).files.some((n) => (dir ? `${dir}/${n}` : n).normalize("NFC") === p); // macOS: names in NFD
+  }
+
+  /** What the last upload sent, now that the group was read again: did someone else's message come just before it?
+   *  An edit of a note we renamed: replay left the note at its old name, so the rename goes out again. The same new note:
+   *  ours became a conflict copy, so the two become one. -> is there something to push? `copies`: the ones that go. */
+  private async settleSent(rep: Report, copies: string[]): Promise<boolean> {
+    const sent = this.state.d.sent;
+    if (!sent) return false;
+    const ids = new Set(sent.map((s) => s.id)), rows = new Map<string, LogRow>();
+    for (const r of this.state.d.log) if (ids.has(r[0])) rows.set(`${r[0]} ${r[4]} ${r[5]}`, r);
+    const tree = parse<Tree>(this.engine.tree()), synced = parse<Synced>(this.engine.synced());
+    const has = (p: string, sha: string) => !!tree[p]?.doc && (this.engine.textAt(tree[p].doc, sha) ?? undefined) !== undefined;
+    const later = sent.filter((s) => s.id > this.engine.cursor()), twice: [Sent, string][] = [];
+    let again = false;
+    for (const s of this.readOnly ? [] : sent) {
+      if ((synced[s.path] ?? s.sha) !== s.sha) continue; // dealt with, or synced since
+      if (s.from) {
+        const row = rows.get(`${s.id} put ${s.from}`); // at its old name: our delete came too late
+        if (!row || tree[s.path] || !has(s.from, s.sha) || this.docOf(row) !== tree[s.from].doc || await this.there(s.from)) continue;
+        synced[s.from] = s.sha;
+        delete synced[s.path];
+        this.renamed.set([...this.renamed].find(([, from]) => from === s.path)?.[0] ?? s.path, s.from); // renamed once more meanwhile
+        again = true;
+      } else {
+        const copy = rows.get(`${s.id} conflict ${s.path}`)?.[6];
+        if (copy && tree[copy]?.sha === s.sha && tree[s.path]?.doc) twice.push([s, copy]); // else someone edited the copy: it stays
+      }
+    }
+    if (again) {
+      this.engine.materialized(JSON.stringify(synced));
+      await this.saveEngine();
+    }
+    for (const [s, copy] of twice.length > NEW_MAX ? [] : twice) {
+      const theirs = this.engine.text(s.path);
+      if (theirs === undefined || !await this.unite(s.path, theirs, rep, copy)) continue;
+      copies.push(copy);
+      again = true;
+    }
+    if (later.length) this.state.d.sent = later; else delete this.state.d.sent;
+    await this.state.save();
+    return again;
+  }
+
+  /** The file at `p` (text `mine`) is the vault's note there, not one made here: it was synced under another name, which is gone here
+   *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back.
+   *  It has all the text synced then: else it may be a new note, which took the name. -> the old name */
+  private async sameNote(p: string, mine: string, tree: Tree, synced: Synced): Promise<string | undefined> {
+    const doc = tree[p].doc!, names = new Set(this.state.d.log.filter((r) => this.docOf(r) === doc).map((r) => r[5]));
+    for (const [old, sha] of Object.entries(synced)) {
+      if (tree[old] || !names.has(old) || [...this.renamed].some(([to, from]) => from === old && to !== p)) continue;
+      const was = this.engine.textAt(doc, sha), diff = was && diffWordsWithSpace(was, mine, { timeout: 1000 });
+      if (!was || !diff || diff.some((d) => d.removed)) continue;
+      if (old.toLowerCase() === p.toLowerCase() || !await this.files.stat(old)) return old;
+    }
+    return undefined;
   }
 
   /** Upload a big file as sealed chunks; returns its blob for the record. */
@@ -609,7 +699,7 @@ export class Vault {
    *  sync (new files: not at all), so nothing is sent for it. `last`: deletes go out too. Before that only the old name
    *  of a renamed note (`moves`) or of a file whose name changed case, which must go together with the new one. */
   private async post(rep: Report, files: Map<string, Scanned>, unreadable: Set<string>, content: Map<string, object>, moves: Map<string, string>, last: boolean): Promise<void> {
-    const synced = parse<Synced>(this.engine.synced());
+    const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
     const names = new Set([...content.keys()].map((p) => p.toLowerCase()));
     const leaving = new Set([...content.keys()].map((p) => moves.get(p))), waiting = new Set(moves.values()); // its new name could not be read: next time
     const disk: { [p: string]: object } = Object.fromEntries(content);
@@ -629,7 +719,13 @@ export class Vault {
       const body = this.engine.sealRecord(Date.now() / 1000, seed());
       await this.saveEngine(); // the seq is used now (write-ahead), in the folder and with the profile
       if (this.vaultId) this.me.seqs?.set(this.vaultId, this.engine.sentSeq());
-      await this.transport.send(KIND.record, body);
+      const id = await this.transport.send(KIND.record, body);
+      const sent = p.done.flatMap(([path, sha]): Sent[] => (!sha || sha === "dir" || !isTextPath(path) || synced[path] || tree[path]
+        || (!moves.has(path) && Date.now() - (files.get(path)?.st?.mtime ?? 0) > NEW_MS) ? [] : [{ id, path, sha, from: moves.get(path) }]));
+      if (sent.length) {
+        this.state.d.sent = [...this.state.d.sent ?? [], ...sent];
+        await this.state.save();
+      }
       this.engine.pushed();
       await this.saveEngine();
       rep.pushed += p.done.length;
@@ -638,13 +734,28 @@ export class Vault {
   }
 
   // ------------------------------------------------------------ materialize
-  /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here. */
+  /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here.
+   *  Typed in since: counts too if the text is nearer to the new version than to the one before, and has all of
+   *  it, and nothing it removed (else the file may never have been written, and the push would undo that change). */
   private async landed(): Promise<void> {
     const landing = this.state.d.landing;
     if (!landing) return;
-    const synced = parse<Synced>(this.engine.synced());
+    const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
+    const typedOn = async (p: string, sha: string): Promise<boolean> => {
+      const doc = tree[p]?.doc, text = (s: string) => (doc ? this.engine.textAt(doc, s) ?? undefined : undefined);
+      const theirs = text(sha), old = [synced[p] ?? "", ...synced[p] ? [] : Object.values(synced)].map(text).find((t) => t !== undefined); // renamed too: synced under its old name
+      if (theirs === undefined || old === undefined) return false; // a new note: joinNew sees to it
+      const mine = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await this.files.read(p));
+      const diff = (x: string, y: string) => diffWordsWithSpace(x, y, { timeout: 1000 });
+      const news = diff(old, theirs), a = diff(theirs, mine), b = diff(old, mine);
+      if (!news || !a || !b) return false; // too different to compare quickly
+      const far = (ds: typeof a) => ds.reduce((n, d) => n + (d.added || d.removed ? d.value.length : 0), 0);
+      return far(a) < far(b) && !a.some((d) => d.removed) && !news.some((d) => d.removed && d.value.trim() && mine.includes(d.value.trim()));
+    };
     for (const [p, sha] of Object.entries(landing)) {
-      if (synced[p] !== sha && (await this.files.stat(p))?.type === "file" && await this.hashFile(p).catch(() => "") === sha) synced[p] = sha;
+      const st = synced[p] === sha ? null : await this.files.stat(p);
+      if (st?.type !== "file") continue;
+      if (await this.hashFile(p).catch(() => "") === sha || (st.size <= INLINE_MAX && await typedOn(p, sha).catch(() => false))) synced[p] = sha;
     }
     this.engine.materialized(JSON.stringify(synced));
     await this.saveEngine();
@@ -738,6 +849,14 @@ export class Vault {
       rep.deleted.push(p);
       await this.pruneEmpty(parentOf(onDisk(p)), tree);
     };
+    // only the case of a name changed (the core says delete and write): rename the file, so an open note stays open
+    const recased = new Set<Op>();
+    for (const w of plan.ops) {
+      const from = w.op !== "write" || files.has(w.path) ? undefined : plan.ops.find((d) => d.op === "delete" && d.path.toLowerCase() === w.path.toLowerCase());
+      if (!from) continue;
+      from.op = "move"; from.from = from.path; from.path = w.path;
+      recased.add(from);
+    }
     const total = plan.ops.filter((op) => op.op !== "move" && !this.ignores(op.path) && !unreadable.has(op.path)).length;
     const writes = plan.ops.filter((op) => op.op === "write" && !this.ignores(op.path));
     if (writes.length) {
@@ -761,7 +880,8 @@ export class Vault {
           await this.beforeWrite(to);
           await unchanged(from);
           const was = files.get(from)!;
-          if (await this.files.stat(to) || !await this.files.stat(was.raw)) throw new ChangedHere();
+          const there = await this.files.stat(to); // another case of the name may be the same file
+          if ((there && !(recased.has(op) && there.size === was.st?.size && there.mtime === was.st.mtime)) || !await this.files.stat(was.raw)) throw new ChangedHere();
           await this.files.move(was.raw, to);
           const st = await this.files.stat(to);
           files.delete(from);
@@ -773,6 +893,7 @@ export class Vault {
           rep.renamed.push([from, to]);
           await this.pruneEmpty(parentOf(was.raw), tree);
         } catch (e) {
+          if (recased.has(op) && !(e instanceof ChangedHere) && await remove(from).then(() => true, () => false)) continue; // the write follows
           undo(from);
           kept.add(to);
           if (!(e instanceof ChangedHere)) rep.problems.push(`${from}: could not rename to ${to}: ${(e as Error).message}`);
@@ -859,9 +980,17 @@ export class Vault {
       await this.pull(rep); // log only: needed to know the vault state
       this.checkMember();
       await this.landed();
+      const copies: string[] = [];
+      await this.settleSent(rep, copies); // of a push that was cut off
       await this.joinNew(rep);
-      await this.push(rep, chunkSize);
-      if (rep.pushed) await this.pull(rep);
+      for (let round = 0; ; round++) {
+        const before = rep.pushed;
+        await this.push(rep, chunkSize);
+        if (rep.pushed === before) break;
+        await this.pull(rep);
+        if (round === 3 || !await this.settleSent(rep, copies)) break;
+      }
+      rep.pushed_paths = [...new Set(rep.pushed_paths)].filter((p) => !copies.includes(p));
       return rep;
     });
   }
@@ -917,7 +1046,19 @@ export class Vault {
     };
   }
 
-  /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops;
+  /** The note (its doc id, kept over a rename) that log entry `r` uploaded; undefined: not a note. */
+  private docOf(r: LogRow): string | undefined { return this.state.d.versions[`${r[0]}.${r[1]}`]?.[0]; }
+
+  /** The note at `path` now, or the last one there. */
+  private docAt(path: string): string | null | undefined {
+    const n = parse<Tree>(this.engine.tree())[path];
+    if (n) return n.doc;
+    const r = this.state.d.log.filter((x) => x[5] === path && x[4] === "put").sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
+    return r && this.docOf(r);
+  }
+
+  /** Who changed what, newest first (local copy of the log; works offline). `path`: a folder, or a file (a note: under its
+   *  earlier names too); `now`: the name the note has now, if another. `skip`: leave out these ops;
    *  `by`: only this member's (id). Both before `limit`. `gap` (seconds; 0: no): uploads of one file by one member, each
    *  within `gap` of the one before and nothing else done to the file between, are one entry: the newest, with the oldest's `first`. */
   async log(path?: string, limit = 50, skip: string[] = [], by = "", gap = 0) {
@@ -931,12 +1072,14 @@ export class Vault {
     let rows = this.state.d.log.filter((r) => !inner.has(r) && !skip.includes(r[4]) && (!by || r[3] === by));
     if (path) {
       const dir = path.replace(/\/+$/, "") + "/";
-      rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
+      const doc = this.docAt(path);
+      rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir) || (doc && this.docOf(r) === doc));
     }
+    const at = new Map(Object.entries(parse<Tree>(this.engine.tree())).flatMap(([p, n]) => (n.doc ? [[n.doc, p] as const] : [])));
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
       .map((r) => {
-        const [msg, i, ts, a, op, p, other] = r, f = first.get(r) ?? r;
-        return { rev: `${msg}.${i}`, first: `${f[0]}.${f[1]}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other };
+        const [msg, i, ts, a, op, p, other] = r, f = first.get(r) ?? r, now = at.get(this.docOf(r) ?? "");
+        return { rev: `${msg}.${i}`, first: `${f[0]}.${f[1]}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other, ...(now && now !== p ? { now } : {}) };
       });
   }
 
@@ -957,19 +1100,28 @@ export class Vault {
       .map(([p, [msg, i, ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), by: a, rev: `${v[0]}.${v[1]}`, del: `${msg}.${i}` }; });
   }
 
-  /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */
+  /** Uploaded versions of a file (a note: under its earlier names too), newest first. Each one can come back with restoreVersion(). */
   async versions(path: string, limit = 20) {
-    const names = this.memberNames();
-    return this.state.d.log.filter((r) => r[5] === path && r[4] === "put")
+    const names = this.memberNames(), doc = this.docAt(path);
+    return this.state.d.log.filter((r) => r[4] === "put" && (r[5] === path || (doc && this.docOf(r) === doc)))
       .sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
       .map(([msg, i, ts, a]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8) }));
+  }
+
+  /** The version of `path` uploaded before log entry `rev`: of the same note if there is one (it may have had another name). */
+  before(path: string, rev: string): string | null {
+    const [m, i] = rev.split(".").map(Number), doc = this.state.d.versions[rev]?.[0];
+    const old = this.state.d.log.filter((r) => r[4] === "put" && (r[0] < m || (r[0] === m && r[1] < i))).sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    const r = (doc && old.find((x) => this.docOf(x) === doc)) || old.find((x) => x[5] === path);
+    return r ? `${r[0]}.${r[1]}` : null;
   }
 
   /** Where version `rev` of `path` is: a note's text, or the uploaded file to download. */
   private async findVersion(path: string, rev: string): Promise<{ text: string } | { sha: string; blob: Blob }> {
     const m = /^(\d+)\.(\d+)$/.exec(rev);
-    const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[5] === path && r[4] === "put");
-    if (!row) throw new VaultError(`${rev} is not a version of ${path}`);
+    const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[4] === "put");
+    const doc = row && this.docOf(row); // under another name: only a version of a note that was at `path`
+    if (!row || (row[5] !== path && !(doc && this.state.d.log.some((r) => r[5] === path && this.docOf(r) === doc)))) throw new VaultError(`${rev} is not a version of ${path}`);
     const ver = this.state.d.versions[rev];
     if (ver) {
       const text = this.engine.textAt(ver[0], ver[1]);
@@ -1042,7 +1194,9 @@ export class Vault {
       // per path: the version it had then and has now (null: no file); conflict copies count as made at their entry
       const then = new Map<string, string | null>(), now = new Map<string, string | null>();
       const rows = [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      for (const [msg, i, , , op, path, copy] of rows) {
+      const doc = parse<Tree>(this.engine.tree())[dir]?.doc; // one note: what it was under an earlier name counts for it
+      for (const r of rows) {
+        const [msg, i, , , op, was, copy] = r, path = doc && this.docOf(r) === doc ? dir : was;
         const early = msg < +m[1] || (msg === +m[1] && i <= +m[2]);
         const [p, has] = op === "conflict" ? [copy, "copy"] : op === "put" ? [path, `${msg}.${i}`] : op === "delete" ? [path, null] : [null, null];
         if (!p || !under(p)) continue;

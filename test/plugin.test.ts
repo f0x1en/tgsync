@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, Platform, Setting, menus, modals, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Platform, Setting, menus, modals, noticeClicks, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { HistoryModal } from "../src/ui.ts";
@@ -19,7 +19,7 @@ import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
-import { deviceIgnore } from "../src/choices.ts";
+import { CONFIG, KINDS, deviceIgnore } from "../src/choices.ts";
 import { makeIgnore, vaultIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
@@ -314,6 +314,21 @@ test("a note renamed in Obsidian, twice, is renamed on the other device; its log
     assert.ok(b.activity.some(([, t]: [number, string]) => t === "Renamed name-1.md to name-3.md (renamed on another device)"));
     assert.equal(readFileSync(join(B, "name-3.md"), "utf8"), "text\nmore\n");
     assert.ok(!existsSync(join(B, "name-1.md")));
+  });
+});
+
+test("a rename that came from another device is not told as one made here", async () => {
+  await both(async (a, b) => {
+    writeFileSync(join(A, "own-1.md"), "text\n");
+    await a.sync(false); await b.sync(false);
+    renameSync(join(A, "own-1.md"), join(A, "own-2.md"));
+    await a.sync(false); await b.sync(false);
+    assert.ok(existsSync(join(B, "own-2.md")));
+    b.edits.at(-1)({ path: "own-2.md" }, "own-1.md"); // Obsidian reports tgsync's own rename
+    assert.equal(b.host.renamed.size, 0);
+    b.edits.at(-1)({ path: "own-3.md" }, "own-2.md"); // the person's
+    assert.deepEqual([...b.host.renamed], [["own-3.md", "own-2.md"]]);
+    b.host.renamed.clear();
   });
 });
 
@@ -736,8 +751,14 @@ test("settings: status and its action first, then grouped; every setting kept an
     for (const n of ["Synced folders", "Excluded folders", "Version history", "Sync activity", "Telegram account",
       "Back up this device's keys", "Proxy", "Remote vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
-    assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
-      "kind:audio", "kind:images", "kind:noext", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
+    assert.deepEqual(keys, ["proxy"], "no interval, no sync switch");
+    const switches = defs().filter((g: any) => /sync$/.test(g.heading ?? "")).flatMap((g: any) => g.items).filter((d: any) => !/folders$/.test(d.name)).map((d: any) => {
+      const r = new Setting();
+      d.render(r);
+      return [d.name, r.controlEl.kids.filter((k: any) => k.classes.includes("toggle")).map((k: any) => { assert.deepEqual([k.role, k["aria-label"], k["aria-checked"]], ["switch", d.name, String(k.value)], d.name); return k.value; })];
+    });
+    assert.deepEqual(switches, [...Object.values(KINDS).map((c) => c.name), ...Object.values(CONFIG).map((c) => c.name)].map((n) =>
+      [n, [Object.entries(KINDS).some(([k, c]) => c.name === n && !b.settings.skip.includes(k))]]), "the 6 kind and 8 config switches, each as it is set");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
       const d = defs()[0].items[1], s = new Setting();
@@ -787,6 +808,40 @@ test("settings: Pause pauses; Resume resumes, as in the pane: one sync", async (
     assert.ok(!b.paused, "resumed");
     assert.equal(passes, 1, "1 sync");
     assert.equal(b.state, "synced", b.lastError);
+  });
+});
+
+test("Pause stays after a restart, until Resume", async () => {
+  await both(async (_a, b) => {
+    b.pause();
+    const saved = await b.loadData();
+    await b.onunload();
+    const again = await start(B, saved);
+    try {
+      assert.ok(again.paused);
+      assert.equal(again.state, "paused");
+      await again.autoSync();
+      assert.equal(again.running, null, "no sync by itself");
+      again.resume();
+      await again.running;
+      assert.equal(again.state, "synced", again.lastError);
+      assert.equal((await again.loadData()).paused, false);
+    } finally { await again.onunload(); }
+  });
+});
+
+test("a folder taken off the synced folders comes back with a click on the notice, in its place", async () => {
+  await both(async (_a, b) => {
+    b.settings.folders = ["P", "Q", "R"];
+    const s: any = new Setting();
+    b.tab.getSettingDefinitions().flatMap((d: any) => d.items ?? [d]).find((d: any) => d.name === "Synced folders").render(s);
+    s.controlEl.kids.find((k: any) => k.text === "Q ×").click();
+    assert.deepEqual(b.settings.folders, ["P", "R"]);
+    const undo = noticeClicks.get(notices.findLast((n) => n.startsWith("tgsync: Q removed"))!)!;
+    undo(); undo();
+    assert.deepEqual(b.settings.folders, ["P", "Q", "R"]);
+    b.settings.folders = ["."];
+    await b.saveChoices(); // the ignore file stays for the next tests
   });
 });
 
@@ -851,6 +906,23 @@ test("a refused request is not asked about again, but can still be let in", asyn
     assert.equal(g.state, "synced", g.lastError);
     await a.setup.remove((await a.setup.members()).members.find((m: any) => m.name.includes(mine.code))!.id);
     await g.onunload();
+  });
+});
+
+test("someone asks to join while a person types: a notice, no window; a click on it opens the window", async () => {
+  const H = mkdtempSync(join(tmpdir(), "tgsync-hal-"));
+  await both(async (a) => {
+    const h = await start(H, { account: "hal" });
+    await h.setup.join(await a.setup.invite());
+    a.dom.keydown();
+    assert.equal((await requests(a)).length, 0, "no window");
+    assert.equal(a.pending.length, 1, "still waits in the status bar");
+    const asked: any[] = [];
+    a.askAccept = (r: any) => asked.push(r);
+    noticeClicks.get(notices.findLast((n) => n.includes("asks to join."))!)!();
+    assert.equal(asked[0].recipient, a.pending[0].recipient);
+    a.refuse(a.pending[0]);
+    await h.onunload();
   });
 });
 
@@ -1347,6 +1419,21 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
   (await lock("v"))();
 });
 
+test("phones: a file renamed to another case of its name, on a disk where both are one file", async () => {
+  const names = new Set(["dir/Note.md", "Top.md"]), has = (p: string) => [...names].some((n) => n.toLowerCase() === p.toLowerCase());
+  const f = new AdapterFiles({
+    exists: async (p: string) => p === "dir" || has(p), // Android: whatever the case, also when asked for the exact one
+    list: async (d: string) => ({ folders: [], files: [...names].filter((n) => (n.includes("/") ? "dir" : "/") === d) }),
+    rename: async (from: string, to: string) => { if (has(to)) throw new Error("Destination file already exists!"); names.delete(from); names.add(to); },
+    mkdir: async () => {},
+  } as any);
+  await f.move("dir/Note.md", "dir/note.md");
+  await f.move("Top.md", "TOP.md");
+  assert.deepEqual([...names], ["dir/note.md", "TOP.md"]);
+  names.add("dir/NOTE.md"); // a disk that keeps both
+  await assert.rejects(f.move("dir/note.md", "dir/NOTE.md"), /taken/);
+});
+
 test("a device's folder rules never sync what the vault leaves out; the vault's own ! rules still work", () => {
   for (const synced of [["/"], ["Private", "x"]]) {
     const ig = vaultIgnore("Private/\ndrafts.md\n*.log", deviceIgnore(synced, []));
@@ -1398,7 +1485,20 @@ test("an Obsidian settings switch turned on asks, then takes the vault's copy (n
     await a.saveChoices(); await a.running; await a.sync(false);
     writeFileSync(join(B, ".obsidian", "hotkeys.json"), "bob's\n");
     await b.sync(false);
-    const on = b.tab.setControlValue("config:hotkeys", true);
+    const flip = (v: boolean) => {
+      const s = new Setting();
+      b.tab.getSettingDefinitions().find((g: any) => g.heading === "Vault configuration sync").items.find((d: any) => d.name === "Hotkeys").render(s);
+      return (s.controlEl.kids[0] as any).change(v);
+    };
+    let drawn = 0; const update = b.tab.update;
+    b.tab.update = () => { drawn++; };
+    const no = flip(true);
+    await until(() => modals.length > 0);
+    button(modals.at(-1)!.contentEl, "Cancel").click();
+    await no;
+    assert.deepEqual([b.settings.config, drawn > 0], [[], true], "Cancel: off, and the switch drawn again");
+    b.tab.update = update;
+    const on = flip(true);
     await until(() => modals.length > 0);
     assert.equal(modals.at(-1)!.titleEl.text, "Sync Hotkeys?");
     assert.equal(modals.at(-1)!.contentEl.kids[0].text, "The vault's hotkeys replace this device's.");

@@ -3,7 +3,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 export const notices: string[] = [];
-export class Notice { constructor(msg: string) { notices.push(msg); } hide() {} }
+/** What a click on the notice does, by its text. */
+export const noticeClicks = new Map<string, () => void>();
+export class Notice {
+  constructor(private msg: string) { notices.push(msg); } hide() {}
+  messageEl = { addEventListener: (_ev: string, f: () => void) => { noticeClicks.set(this.msg, f); } };
+}
 export const Platform = { isMobile: false };
 export class FileSystemAdapter {
   constructor(private base: string) {} getBasePath() { return this.base; }
@@ -21,6 +26,7 @@ class El {
   toggle(show: boolean) { this.hidden = !show; }
   setText(t: string) { this.text = t; }
   setAttr(_k: string, _v: string) {}
+  removeAttribute(_k: string) {}
   addClass(c: string) { this.classes.push(c); }
   removeClass(c: string) { this.classes = this.classes.filter((x) => x !== c); }
   click() { this.clicked?.({}); }
@@ -60,11 +66,11 @@ export class Setting {
   nameEl = new El(); controlEl = new El(); settingEl = new El(); texts: TextComponent[] = [];
   constructor(el?: unknown) { if (el instanceof El) el.kids.push(this.controlEl); }
   setName(t: string) { this.nameEl.setText(t); return this; } setDesc() { return this; }
-  addToggle(f?: (t: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "toggle" }); const t: any = { setTooltip: () => t, setValue: (v: boolean) => { e.value = v; return t; }, onChange: (g: (v: boolean) => unknown) => { e.change = (v: boolean) => { e.value = v; return g(v); }; return t; } }; f?.(t); return this; }
+  addToggle(f?: (t: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "toggle" }); const t: any = { toggleEl: { querySelector: () => null, setAttribute: (k: string, v: string) => { e[k] = v; } }, setTooltip: () => t, setValue: (v: boolean) => { e.value = v; return t; }, onChange: (g: (v: boolean) => unknown) => { e.change = (v: boolean) => { e.value = v; return g(v); }; return t; } }; f?.(t); return this; }
   addText(f?: (t: TextComponent) => unknown) { const t = new TextComponent(); this.texts.push(t); f?.(t); return this; }
   addButton(f?: (b: ButtonComponent) => unknown) { f?.(new ButtonComponent(this.controlEl)); return this; }
   addDropdown(f?: (d: any) => unknown) { const e: any = this.controlEl.createEl("select", { cls: "dropdown" }); e.options = []; const d: any = { selectEl: { setAttr() {}, empty: () => { e.options = []; } }, addOption: (v: string, t: string) => { e.options.push([v, t]); return d; }, setValue: (v: string) => { e.value = v; return d; }, onChange: (g: (v: string) => unknown) => { e.change = (v: string) => { e.value = v; return g(v); }; return d; } }; f?.(d); return this; }
-  addExtraButton(f?: (b: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "extra" }); const b: any = { extraSettingsEl: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) }, setIcon: () => b, setTooltip: () => b, onClick: (g: () => unknown) => { e.click = g; return b; } }; f?.(b); return this; }
+  addExtraButton(f?: (b: any) => unknown) { const e: any = this.controlEl.createEl("div", { cls: "extra" }); const b: any = { extraSettingsEl: { setAttr() {}, getBoundingClientRect: () => ({ left: 0, bottom: 0 }) }, setIcon: () => b, setTooltip: () => b, onClick: (g: () => unknown) => { e.click = g; return b; } }; f?.(b); return this; }
 }
 /** Open windows, newest last; close() takes one off. */
 export const menus: Menu[] = [];
