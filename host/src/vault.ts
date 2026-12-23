@@ -3,7 +3,7 @@
 // Rust core (core/, WebAssembly, `w.Engine`). This file only lists the folder, talks to the group
 // and moves bytes. No printing, no prompts.
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
-import { diffLines } from "diff";
+import { diffWordsWithSpace } from "diff";
 import type { Files, Stat } from "./files.ts";
 import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, normalize, vaultIgnore } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
@@ -17,6 +17,9 @@ const HASH_PIECE = 4 * 1024 * 1024;
 const BATCH = 32 * 1024 * 1024; // content of changed files held in memory at once
 const MAX_BODY = 32 * 1024 * 1024; // no record, descriptor or join request is this big: a bigger one is junk
 const RACY_MS = 2000; // a file modified this close to when we hashed it is hashed again
+/** The same note uploaded from two devices at once becomes one only if it is new: changed this recently, and no more than
+ *  this many at once. Else it is an old copy (a first upload, a folder added), where lines removed long ago would come back. */
+const NEW_MS = 24 * 3600_000, NEW_MAX = 20;
 export const ENGINE_FILE = ".tgsync/engine.json";
 export const LOCAL_FILE = ".tgsync/local.json";
 /** The notes' edit histories, in up to 64 files that never change: an edit writes a new one (Engine.shards). */
@@ -486,7 +489,15 @@ export class Vault {
     for (const p of this.state.d.arrived) {
       if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
       const theirs = this.engine.text(p);
-      if (theirs === undefined || await this.sameNote(p, tree, synced)) continue;
+      if (theirs === undefined) continue;
+      const old = await this.sameNote(p, tree, synced);
+      if (old !== undefined) { // an edit of the version synced under the old name
+        synced[p] = synced[old];
+        delete synced[old];
+        this.engine.materialized(JSON.stringify(synced));
+        await this.saveEngine();
+        continue;
+      }
       await this.unite(p, theirs, rep);
     }
   }
@@ -509,6 +520,13 @@ export class Vault {
     return true;
   }
 
+  /** Is there a file with exactly this name? (stat() also finds one that differs in case, on some disks.) */
+  private async there(p: string): Promise<boolean> {
+    if (!await this.files.stat(p)) return false;
+    const dir = parentOf(p);
+    return (await this.files.list(dir)).files.includes(dir ? p.slice(dir.length + 1) : p);
+  }
+
   /** What the last upload sent, now that the group was read again: did someone else's message come just before it?
    *  An edit of a note we renamed: replay left the note at its old name, so the rename goes out again. The same new note:
    *  ours became a conflict copy, so the two become one. -> is there something to push? `copies`: the ones that go. */
@@ -525,7 +543,7 @@ export class Vault {
       if ((synced[s.path] ?? s.sha) !== s.sha) continue; // dealt with, or synced since
       if (s.from) {
         const row = rows.get(`${s.id} put ${s.from}`); // at its old name: our delete came too late
-        if (!row || tree[s.path] || !has(s.from, s.sha) || this.docOf(row) !== tree[s.from].doc || await this.files.stat(s.from)) continue;
+        if (!row || tree[s.path] || !has(s.from, s.sha) || this.docOf(row) !== tree[s.from].doc || await this.there(s.from)) continue;
         synced[s.from] = s.sha;
         delete synced[s.path];
         this.renamed.set([...this.renamed].find(([, from]) => from === s.path)?.[0] ?? s.path, s.from); // renamed once more meanwhile
@@ -539,7 +557,7 @@ export class Vault {
       this.engine.materialized(JSON.stringify(synced));
       await this.saveEngine();
     }
-    for (const [s, copy] of twice) {
+    for (const [s, copy] of twice.length > NEW_MAX ? [] : twice) {
       const theirs = this.engine.text(s.path);
       if (theirs === undefined || !await this.unite(s.path, theirs, rep, copy)) continue;
       copies.push(copy);
@@ -551,13 +569,14 @@ export class Vault {
   }
 
   /** The file at `p` is the vault's note there, not one made here: it was synced under another name, which is gone here
-   *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back. */
-  private async sameNote(p: string, tree: Tree, synced: Synced): Promise<boolean> {
+   *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back. -> the old name */
+  private async sameNote(p: string, tree: Tree, synced: Synced): Promise<string | undefined> {
+    const doc = tree[p].doc!, names = new Set(this.state.d.log.filter((r) => this.docOf(r) === doc).map((r) => r[5]));
     for (const [old, sha] of Object.entries(synced)) {
-      if (tree[old] || (this.engine.textAt(tree[p].doc!, sha) ?? undefined) === undefined) continue;
-      if (old.toLowerCase() === p.toLowerCase() || !await this.files.stat(old)) return true;
+      if (tree[old] || !names.has(old) || (this.engine.textAt(doc, sha) ?? undefined) === undefined) continue;
+      if (old.toLowerCase() === p.toLowerCase() || !await this.files.stat(old)) return old;
     }
-    return false;
+    return undefined;
   }
 
   /** Upload a big file as sealed chunks; returns its blob for the record. */
@@ -698,7 +717,8 @@ export class Vault {
       await this.saveEngine(); // the seq is used now (write-ahead), in the folder and with the profile
       if (this.vaultId) this.me.seqs?.set(this.vaultId, this.engine.sentSeq());
       const id = await this.transport.send(KIND.record, body);
-      const sent = p.done.flatMap(([path, sha]): Sent[] => (!sha || sha === "dir" || !isTextPath(path) || synced[path] || tree[path] ? [] : [{ id, path, sha, from: moves.get(path) }]));
+      const sent = p.done.flatMap(([path, sha]): Sent[] => (!sha || sha === "dir" || !isTextPath(path) || synced[path] || tree[path]
+        || (!moves.has(path) && Date.now() - (files.get(path)?.st?.mtime ?? 0) > NEW_MS) ? [] : [{ id, path, sha, from: moves.get(path) }]));
       if (sent.length) {
         this.state.d.sent = [...this.state.d.sent ?? [], ...sent];
         await this.state.save();
@@ -712,7 +732,8 @@ export class Vault {
 
   // ------------------------------------------------------------ materialize
   /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here.
-   *  Typed in since: counts too if the text is nearer to the new version than to the one before. */
+   *  Typed in since: counts too if the text is nearer to the new version than to the one before, and has all that is new
+   *  in it (else the file may never have been written, and the push would remove what is missing). */
   private async landed(): Promise<void> {
     const landing = this.state.d.landing;
     if (!landing) return;
@@ -722,8 +743,11 @@ export class Vault {
       const theirs = text(sha), old = [synced[p] ?? "", ...synced[p] ? [] : Object.values(synced)].map(text).find((t) => t !== undefined); // renamed too: synced under its old name
       if (theirs === undefined || old === undefined) return false; // a new note: joinNew sees to it
       const mine = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await this.files.read(p));
-      const far = (t: string) => diffLines(t, mine).reduce((n, d) => n + (d.added || d.removed ? d.count : 0), 0);
-      return far(theirs) < far(old);
+      const diff = (x: string, y: string) => diffWordsWithSpace(x, y, { timeout: 1000 });
+      const news = diff(old, theirs), a = diff(theirs, mine), b = diff(old, mine);
+      if (!news || !a || !b) return false; // too different to compare quickly
+      const far = (ds: typeof a) => ds.reduce((n, d) => n + (d.added || d.removed ? d.value.length : 0), 0);
+      return far(a) < far(b) && news.every((d) => !d.added || mine.includes(d.value.trim()));
     };
     for (const [p, sha] of Object.entries(landing)) {
       const st = synced[p] === sha ? null : await this.files.stat(p);

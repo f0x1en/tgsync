@@ -1105,6 +1105,81 @@ test("the same new note uploaded from two devices at once: one note, no copy lef
   }
 });
 
+test("old copies of notes uploaded from two devices at once, or many at once: both files stay", async () => {
+  for (const [n, year] of [[1, 2020], [21, 0]]) {
+    const { a, b, cleanup } = await pair();
+    for (let i = 0; i < n; i++) for (const [p, t] of [[a, "kept\nremoved long ago\n"], [b, "kept\nnewer\n"]] as const) {
+      await p.write(`f/${i}.md`, t);
+      if (year) await utimes(join(p.root, `f/${i}.md`), new Date(`${year}-01-01`), new Date(`${year}-01-01`));
+    }
+    justBefore(b, () => a.vault.pushChanges());
+    assert.equal((await sync(b)).conflicts.length, n); await sync(a); await sync(b);
+    assert.deepEqual([await all(a), (await a.files()).length], [await all(b), 2 * n]);
+    for (const t of Object.values(await all(a) as Record<string, string>)) assert.ok(!(t.includes("removed") && t.includes("newer")), t);
+    await cleanup();
+  }
+});
+
+test("only the case of a name changes while someone's edit lands, on a disk where both names are one file: renamed", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Note.md", "one\n"); await sync(a); await sync(b);
+  await mv(a, "Note.md", "note.md");
+  const f = a.vault.files, st = f.stat.bind(f);
+  f.stat = (p) => st(p === "Note.md" ? "note.md" : p);
+  justBefore(a, async () => { await b.write("Note.md", "one\nbob\n"); await b.vault.pushChanges(); });
+  await a.vault.pushChanges(); await sync(b);
+  assert.deepEqual(await all(b), { "note.md": "one\nbob\n" });
+  await cleanup();
+});
+
+test("a download killed before it wrote a note, then the same edit made here: the other person's new line stays", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  await a.write("t.md", "- [ ] milk\n- [ ] eggs\n- [ ] bread\n"); await a.write("p.md", "The quick fox."); await sync(a); await sync(b);
+  await a.write("t.md", "- [x] milk\n- [x] eggs\n- [x] bread\n- [ ] call the doctor\n"); await a.write("p.md", "The quick fox. Alice's sentence."); await sync(a);
+  const f = b.vault.files as any, write = f.write.bind(f);
+  let dead = false;
+  f.write = async (p: string, ...r: any[]) => { if (dead ||= p === "t.md") throw new Error("killed"); return write(p, ...r); };
+  await b.vault.pullChanges().catch(() => {});
+  assert.equal(await b.read("p.md"), "The quick fox. Alice's sentence.", "this one was written");
+  await b.write("t.md", "- [x] milk\n- [x] eggs\n- [x] bread\n"); await b.write("p.md", "The quick fox. Alice's sentence. Bob's.");
+  await reopen(b, ch, "bob");
+  for (const p of [b, a, b]) await sync(p);
+  assert.ok((await b.read("t.md")).includes("call the doctor"));
+  assert.equal(await b.read("p.md"), "The quick fox. Alice's sentence. Bob's.", "one paragraph, not doubled");
+  assert.deepEqual(await all(a), await all(b));
+  await cleanup();
+});
+
+test("a rename not known here any more, and typed in: still the same note; another note deleted before is no match", async () => {
+  for (const what of ["killed", "both, closed", "empty"]) {
+    const { a, b, ch, cleanup } = await pair();
+    const old = what === "empty" ? "" : "one\ntwo\n";
+    await a.write("old.md", old); await sync(a); await sync(b);
+    if (what === "empty") {
+      await unlink(join(a.root, "old.md")); await sync(a); await unlink(join(b.root, "old.md"));
+      await a.write("new.md", ""); await sync(a); await a.write("new.md", "# Day\nfrom A\n"); await sync(a);
+      await b.write("new.md", "# Day\nfrom B\n");
+    } else {
+      await mv(a, "old.md", "new.md");
+      if (what !== "killed") await a.write("new.md", "one\nTWO\n");
+      await sync(a);
+      if (what === "killed") {
+        const f = b.vault.files as any, move = f.move.bind(f), write = f.write.bind(f);
+        let dead = false;
+        f.move = async (x: string, y: string) => { await move(x, y); dead = true; };
+        f.write = async (...r: any[]) => { if (dead) throw new Error("killed"); return write(...r); };
+        await b.vault.pullChanges().catch(() => {});
+      } else await rename(join(b.root, "old.md"), join(b.root, "new.md"));
+      await b.write("new.md", "one\ntwo\nbob\n");
+    }
+    await reopen(b, ch, "bob");
+    for (const p of [b, a, b]) assert.deepEqual((await sync(p)).conflicts, [], what);
+    const want = { "new.md": { "killed": "one\ntwo\nbob\n", "both, closed": "one\nTWO\nbob\n", "empty": "# Day\nfrom A\nfrom B\n" }[what] };
+    assert.deepEqual([await all(a), await all(b)], [want, want], what);
+    await cleanup();
+  }
+});
+
 test("the same new note uploaded from three devices at once: one note", async () => {
   const { a, b, ch, cleanup } = await pair();
   const c = new Peer(join(dirname(a.root), "carol")), ic = await newIdentity();
