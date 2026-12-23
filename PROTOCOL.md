@@ -365,7 +365,8 @@ deleted the note, or the new path is taken. Readers need nothing new for this.
 
 **New note, made on two devices at once:** if the writer's new note comes back as a conflict copy, of a path that had nothing in the
 tree when the record was written, the writer puts the lines of both in the note at the path (an ordinary edit of it) and sends a
-`delete` of its copy, with the sha it sent as `base`: an edit of the copy made meanwhile keeps the copy.
+`delete` of its copy, with the sha it sent as `base`: an edit of the copy made meanwhile keeps the copy. Only for notes
+changed in the last day, at most 20 at once: older ones, or many, are copies of a folder, and both files stay.
 
 **Materialize:** a note file unchanged since the last sync, whose path left the tree, and whose doc (it was at that path, and
 has the synced text as a version) is now at a path with no file: rename the file, then write the new text if it differs.
