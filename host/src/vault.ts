@@ -490,7 +490,7 @@ export class Vault {
       if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
       const theirs = this.engine.text(p);
       if (theirs === undefined) continue;
-      const old = await this.sameNote(p, tree, synced);
+      const old = await this.sameNote(p, dec.decode(await this.files.read(p)), tree, synced);
       if (old !== undefined) { // an edit of the version synced under the old name
         synced[p] = synced[old];
         delete synced[old];
@@ -568,12 +568,15 @@ export class Vault {
     return again;
   }
 
-  /** The file at `p` is the vault's note there, not one made here: it was synced under another name, which is gone here
-   *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back. -> the old name */
-  private async sameNote(p: string, tree: Tree, synced: Synced): Promise<string | undefined> {
+  /** The file at `p` (text `mine`) is the vault's note there, not one made here: it was synced under another name, which is gone here
+   *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back.
+   *  It has most of the text synced then: else it is a new note, which took the name. -> the old name */
+  private async sameNote(p: string, mine: string, tree: Tree, synced: Synced): Promise<string | undefined> {
     const doc = tree[p].doc!, names = new Set(this.state.d.log.filter((r) => this.docOf(r) === doc).map((r) => r[5]));
     for (const [old, sha] of Object.entries(synced)) {
-      if (tree[old] || !names.has(old) || (this.engine.textAt(doc, sha) ?? undefined) === undefined) continue;
+      if (tree[old] || !names.has(old) || [...this.renamed].some(([to, from]) => from === old && to !== p)) continue;
+      const was = this.engine.textAt(doc, sha), diff = was && diffWordsWithSpace(was, mine, { timeout: 1000 });
+      if (!was || !diff || diff.reduce((n, d) => n + (d.added || d.removed ? 0 : d.value.length), 0) * 2 < was.length) continue;
       if (old.toLowerCase() === p.toLowerCase() || !await this.files.stat(old)) return old;
     }
     return undefined;
