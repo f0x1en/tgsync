@@ -755,7 +755,7 @@ test("settings: status and its action first, then grouped; every setting kept an
     const switches = defs().filter((g: any) => /sync$/.test(g.heading ?? "")).flatMap((g: any) => g.items).filter((d: any) => !/folders$/.test(d.name)).map((d: any) => {
       const r = new Setting();
       d.render(r);
-      return [d.name, r.controlEl.kids.filter((k: any) => k.classes.includes("toggle")).map((k: any) => k.value)];
+      return [d.name, r.controlEl.kids.filter((k: any) => k.classes.includes("toggle")).map((k: any) => { assert.deepEqual([k.role, k["aria-labelledby"], k["aria-checked"]], ["switch", r.nameEl.id, String(k.value)], d.name); return k.value; })];
     });
     assert.deepEqual(switches, [...Object.values(KINDS).map((c) => c.name), ...Object.values(CONFIG).map((c) => c.name)].map((n) =>
       [n, [Object.entries(KINDS).some(([k, c]) => c.name === n && !b.settings.skip.includes(k))]]), "the 6 kind and 8 config switches, each as it is set");
