@@ -355,10 +355,17 @@ operations of this edit. `payload_msg` is not allowed (text always travels in it
 character diff), export the new operations. No known base (a new note, or the base cannot be found):
 start a new doc.
 
-**Renamed note:** `delete` at the old path, then `text` at the new path with the **same `doc`** and the old path's `base`, in
-one record (several renames: all deletes first). The update may hold no operations. So an edit made meanwhile at the old path
-lands in the renamed note. If that edit is earlier in the log, the `delete` is ignored and the note stays at the old path,
-with both edits (step 3 below). Readers need nothing new for this.
+**Renamed note:** `delete` at the old path, then `text` at the new path with the **same `doc`** and the `base` last synced at the
+old path, in one record (several renames: all deletes first). The update may hold no operations. An edit made meanwhile at the
+old path lands in the renamed note. The `base` of the `delete` is the sha the tree has at the old path when the record is written
+(if that doc is still there), so an edit the writer has read but not downloaded does not undo the rename. An edit the writer had
+not read yet, earlier in the log, does: the `delete` is ignored and the note stays at the old path, with both edits (step 3
+below). The writer sees that when it reads its own record back, and sends the rename again, unless someone else renamed or
+deleted the note, or the new path is taken. Readers need nothing new for this.
+
+**New note, made on two devices at once:** if the writer's new note comes back as a conflict copy, of a path that had nothing in the
+tree when the record was written, the writer puts the lines of both in the note at the path (an ordinary edit of it) and sends a
+`delete` of its copy, with the sha it sent as `base`: an edit of the copy made meanwhile keeps the copy.
 
 **Materialize:** a note file unchanged since the last sync, whose path left the tree, and whose doc (it was at that path, and
 has the synced text as a version) is now at a path with no file: rename the file, then write the new text if it differs.

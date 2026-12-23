@@ -438,7 +438,23 @@ fn a_renamed_note_is_the_same_note_at_the_new_path() {
 }
 
 #[test]
-fn an_edit_that_came_before_the_rename_keeps_the_old_name_and_everything_written() {
+fn a_rename_wins_over_an_edit_that_came_before_it() {
+    let mut g = Group::default();
+    let old = disk(&[("old.md", "one\n")]);
+    let new = renamed(&[("new.md", "alice\none\n")], &[("old.md", "new.md")]);
+    let (mut a, mut b) = two(&mut g, &old);
+    g.push(&mut b, &disk(&[("old.md", "one\nbob\n")]), true);
+    g.pull(&mut a); // the log only: her folder is as it was
+    g.push(&mut a, &new, true);
+    for v in [&mut a, &mut b] {
+        g.pull(v);
+        assert_eq!(notes(v), [note("new.md", "alice\none\nbob\n")]);
+    }
+    assert_eq!(a.replica.tree, b.replica.tree);
+}
+
+#[test]
+fn an_edit_not_seen_when_the_rename_was_sent_keeps_the_old_name_and_everything_written() {
     let mut g = Group::default();
     let old = disk(&[("old.md", "one\n")]);
     let (mut a, mut b) = two(&mut g, &old);
@@ -448,6 +464,20 @@ fn an_edit_that_came_before_the_rename_keeps_the_old_name_and_everything_written
     g.pull(&mut a);
     assert_eq!(notes(&a), [note("old.md", "alice\none\nbob\n")]);
     assert_eq!(plan(&a, &new), ["move new.md old.md", "write old.md \"alice\\none\\nbob\\n\""]);
+}
+
+#[test]
+fn a_rename_leaves_another_note_that_took_the_old_name() {
+    let mut g = Group::default();
+    let old = disk(&[("old.md", "one\n")]);
+    let (mut a, mut b) = two(&mut g, &old);
+    g.push(&mut b, &renamed(&[("his.md", "one\n")], &[("old.md", "his.md")]), true);
+    g.sync(&mut b, &disk(&[("his.md", "one\n")]));
+    g.push(&mut b, &disk(&[("his.md", "one\n"), ("old.md", "other\n")]), true);
+    g.pull(&mut a);
+    g.push(&mut a, &renamed(&[("new.md", "one\n")], &[("old.md", "new.md")]), true);
+    g.pull(&mut a);
+    assert_eq!(notes(&a), [note("his.md", "one\n"), note("old.md", "other\n")]);
 }
 
 #[test]

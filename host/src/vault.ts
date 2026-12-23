@@ -82,9 +82,14 @@ interface Local {
   requests?: { to: number; found: JoinRequest[] };
   /** Notes others made since the last finished download, not written here yet. */
   arrived?: string[];
+  /** Notes the last upload sent under a new name (`from`: the one before) or as new, until the group is read again (see settleSent). */
+  sent?: Sent[];
   /** Files a download is writing: path -> new sha. Still here at the next sync: that download was killed (see landed()). */
   landing?: Synced;
 }
+
+/** Message `id` put a note at `path`, with this sha, where the vault had nothing. */
+interface Sent { id: number; path: string; sha: string; from?: string }
 
 /** What a big-file upload has posted so far. `parts`: sha256 (hex) of each posted chunk's plain bytes. */
 interface Upload { size: number; mtime: number; chunkSize: number; epoch: number | null; fileId: string; ids: number[]; parts: string[] }
@@ -379,6 +384,10 @@ export class Vault {
       rep.problems.push(`msg ${id}: ${what}`);
       this.state.addProblem(id, what);
     }
+    if (rep.conflicts.length) { // one that is gone again (two new notes became one): nothing to tell
+      const tree = parse<Tree>(this.engine.tree());
+      rep.conflicts = rep.conflicts.filter(([, copy]) => tree[copy]);
+    }
     this.refreshMembers();
     if (fed) { // nothing new: nothing to save (saving a big vault's state takes a while)
       await this.saveEngine();
@@ -478,19 +487,67 @@ export class Vault {
       if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
       const theirs = this.engine.text(p);
       if (theirs === undefined || await this.sameNote(p, tree, synced)) continue;
-      await this.gate();
-      await this.beforeWrite(p);
-      const st = await this.files.stat(p);
-      if (st?.type !== "file" || st.size > INLINE_MAX) continue;
-      let mine: string;
-      try { mine = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await this.files.read(p)); } catch { continue; } // both files stay
-      if (mine === theirs) continue;
-      const u = union(theirs, mine), data = enc.encode(u?.text), now = await this.files.stat(p);
-      if (!u || data.length > INLINE_MAX || now?.size !== st.size || now.mtime !== st.mtime) continue; // both files stay
-      if (u.text !== mine) await this.files.write(p, data, Date.now());
-      await this.onNewest([p]);
-      rep.merged.push(`${p}: made on two devices, now one note${u.dropped.map(([k, v]) => `; property "${k}": the vault's stays, dropped "${v}"`).join("")}`);
+      await this.unite(p, theirs, rep);
     }
+  }
+
+  /** The file at `p` gets the lines of the vault's note there (`theirs`) and its own, and counts as made from the vault's.
+   *  `copy`: where our own went meanwhile; it goes at the next push. -> done? If not, both files stay. */
+  private async unite(p: string, theirs: string, rep: Report, copy?: string): Promise<boolean> {
+    await this.gate();
+    await this.beforeWrite(p);
+    const st = await this.files.stat(p);
+    if (st?.type !== "file" || st.size > INLINE_MAX) return false;
+    let mine: string;
+    try { mine = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await this.files.read(p)); } catch { return false; }
+    if (mine === theirs && !copy) return false;
+    const u = union(theirs, mine), data = enc.encode(u?.text), now = await this.files.stat(p);
+    if (!u || data.length > INLINE_MAX || now?.size !== st.size || now.mtime !== st.mtime) return false;
+    if (u.text !== mine) await this.files.write(p, data, Date.now());
+    await this.onNewest(copy ? [p, copy] : [p]);
+    rep.merged.push(`${p}: made on two devices, now one note${u.dropped.map(([k, v]) => `; property "${k}": the vault's stays, dropped "${v}"`).join("")}`);
+    return true;
+  }
+
+  /** What the last upload sent, now that the group was read again: did someone else's message come just before it?
+   *  An edit of a note we renamed: replay left the note at its old name, so the rename goes out again. The same new note:
+   *  ours became a conflict copy, so the two become one. -> is there something to push? `copies`: the ones that go. */
+  private async settleSent(rep: Report, copies: string[]): Promise<boolean> {
+    const sent = this.state.d.sent;
+    if (!sent) return false;
+    const ids = new Set(sent.map((s) => s.id)), rows = new Map<string, LogRow>();
+    for (const r of this.state.d.log) if (ids.has(r[0])) rows.set(`${r[0]} ${r[4]} ${r[5]}`, r);
+    const tree = parse<Tree>(this.engine.tree()), synced = parse<Synced>(this.engine.synced());
+    const has = (p: string, sha: string) => !!tree[p]?.doc && (this.engine.textAt(tree[p].doc, sha) ?? undefined) !== undefined;
+    const later = sent.filter((s) => s.id > this.engine.cursor()), twice: [Sent, string][] = [];
+    let again = false;
+    for (const s of this.readOnly ? [] : sent) {
+      if ((synced[s.path] ?? s.sha) !== s.sha) continue; // dealt with, or synced since
+      if (s.from) {
+        const row = rows.get(`${s.id} put ${s.from}`); // at its old name: our delete came too late
+        if (!row || tree[s.path] || !has(s.from, s.sha) || this.docOf(row) !== tree[s.from].doc || await this.files.stat(s.from)) continue;
+        synced[s.from] = s.sha;
+        delete synced[s.path];
+        this.renamed.set([...this.renamed].find(([, from]) => from === s.path)?.[0] ?? s.path, s.from); // renamed once more meanwhile
+        again = true;
+      } else {
+        const copy = rows.get(`${s.id} conflict ${s.path}`)?.[6];
+        if (copy && tree[copy]?.sha === s.sha && tree[s.path]?.doc) twice.push([s, copy]); // else someone edited the copy: it stays
+      }
+    }
+    if (again) {
+      this.engine.materialized(JSON.stringify(synced));
+      await this.saveEngine();
+    }
+    for (const [s, copy] of twice) {
+      const theirs = this.engine.text(s.path);
+      if (theirs === undefined || !await this.unite(s.path, theirs, rep, copy)) continue;
+      copies.push(copy);
+      again = true;
+    }
+    if (later.length) this.state.d.sent = later; else delete this.state.d.sent;
+    await this.state.save();
+    return again;
   }
 
   /** The file at `p` is the vault's note there, not one made here: it was synced under another name, which is gone here
@@ -620,7 +677,7 @@ export class Vault {
    *  sync (new files: not at all), so nothing is sent for it. `last`: deletes go out too. Before that only the old name
    *  of a renamed note (`moves`) or of a file whose name changed case, which must go together with the new one. */
   private async post(rep: Report, files: Map<string, Scanned>, unreadable: Set<string>, content: Map<string, object>, moves: Map<string, string>, last: boolean): Promise<void> {
-    const synced = parse<Synced>(this.engine.synced());
+    const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
     const names = new Set([...content.keys()].map((p) => p.toLowerCase()));
     const leaving = new Set([...content.keys()].map((p) => moves.get(p))), waiting = new Set(moves.values()); // its new name could not be read: next time
     const disk: { [p: string]: object } = Object.fromEntries(content);
@@ -640,7 +697,12 @@ export class Vault {
       const body = this.engine.sealRecord(Date.now() / 1000, seed());
       await this.saveEngine(); // the seq is used now (write-ahead), in the folder and with the profile
       if (this.vaultId) this.me.seqs?.set(this.vaultId, this.engine.sentSeq());
-      await this.transport.send(KIND.record, body);
+      const id = await this.transport.send(KIND.record, body);
+      const sent = p.done.flatMap(([path, sha]): Sent[] => (!sha || sha === "dir" || !isTextPath(path) || synced[path] || tree[path] ? [] : [{ id, path, sha, from: moves.get(path) }]));
+      if (sent.length) {
+        this.state.d.sent = [...this.state.d.sent ?? [], ...sent];
+        await this.state.save();
+      }
       this.engine.pushed();
       await this.saveEngine();
       rep.pushed += p.done.length;
@@ -891,9 +953,17 @@ export class Vault {
       await this.pull(rep); // log only: needed to know the vault state
       this.checkMember();
       await this.landed();
+      const copies: string[] = [];
+      await this.settleSent(rep, copies); // of a push that was cut off
       await this.joinNew(rep);
-      await this.push(rep, chunkSize);
-      if (rep.pushed) await this.pull(rep);
+      for (let round = 0; ; round++) {
+        const before = rep.pushed;
+        await this.push(rep, chunkSize);
+        if (rep.pushed === before) break;
+        await this.pull(rep);
+        if (round === 3 || !await this.settleSent(rep, copies)) break;
+      }
+      rep.pushed_paths = [...new Set(rep.pushed_paths)].filter((p) => !copies.includes(p));
       return rep;
     });
   }
