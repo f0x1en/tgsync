@@ -19,7 +19,7 @@ import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
-import { deviceIgnore } from "../src/choices.ts";
+import { CONFIG, KINDS, deviceIgnore } from "../src/choices.ts";
 import { makeIgnore, vaultIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
@@ -751,8 +751,14 @@ test("settings: status and its action first, then grouped; every setting kept an
     for (const n of ["Synced folders", "Excluded folders", "Version history", "Sync activity", "Telegram account",
       "Back up this device's keys", "Proxy", "Remote vault"]) assert.ok(names.includes(n), `${n} is still there`);
     const keys = all(defs()).map((d: any) => d.control?.key).filter(Boolean).sort();
-    assert.deepEqual(keys, ["config:app", "config:appearance", "config:communityPlugins", "config:corePlugins", "config:coreSettings", "config:hotkeys", "config:plugins", "config:themes",
-      "kind:audio", "kind:images", "kind:noext", "kind:other", "kind:pdf", "kind:video", "proxy"], "no interval, no sync switch; the kind and config switches");
+    assert.deepEqual(keys, ["proxy"], "no interval, no sync switch");
+    const switches = defs().filter((g: any) => /sync$/.test(g.heading ?? "")).flatMap((g: any) => g.items).filter((d: any) => !/folders$/.test(d.name)).map((d: any) => {
+      const r = new Setting();
+      d.render(r);
+      return [d.name, r.controlEl.kids.filter((k: any) => k.classes.includes("toggle")).map((k: any) => k.value)];
+    });
+    assert.deepEqual(switches, [...Object.values(KINDS).map((c) => c.name), ...Object.values(CONFIG).map((c) => c.name)].map((n) =>
+      [n, [Object.entries(KINDS).some(([k, c]) => c.name === n && !b.settings.skip.includes(k))]]), "the 6 kind and 8 config switches, each as it is set");
 
     const top = () => { // the status row, drawn: [name, desc, buttons]
       const d = defs()[0].items[1], s = new Setting();
@@ -1479,7 +1485,20 @@ test("an Obsidian settings switch turned on asks, then takes the vault's copy (n
     await a.saveChoices(); await a.running; await a.sync(false);
     writeFileSync(join(B, ".obsidian", "hotkeys.json"), "bob's\n");
     await b.sync(false);
-    const on = b.tab.setControlValue("config:hotkeys", true);
+    const flip = (v: boolean) => {
+      const s = new Setting();
+      b.tab.getSettingDefinitions().find((g: any) => g.heading === "Vault configuration sync").items.find((d: any) => d.name === "Hotkeys").render(s);
+      return (s.controlEl.kids[0] as any).change(v);
+    };
+    let drawn = 0; const update = b.tab.update;
+    b.tab.update = () => { drawn++; };
+    const no = flip(true);
+    await until(() => modals.length > 0);
+    button(modals.at(-1)!.contentEl, "Cancel").click();
+    await no;
+    assert.deepEqual([b.settings.config, drawn > 0], [[], true], "Cancel: off, and the switch drawn again");
+    b.tab.update = update;
+    const on = flip(true);
     await until(() => modals.length > 0);
     assert.equal(modals.at(-1)!.titleEl.text, "Sync Hotkeys?");
     assert.equal(modals.at(-1)!.contentEl.kids[0].text, "The vault's hotkeys replace this device's.");

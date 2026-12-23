@@ -717,11 +717,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
       type: "group", heading: "Selective sync", items: [
         this.folderRow("Synced folders", "folders", "", ["include", "only", "folder", "subfolder", "synced folders", "what syncs"]),
         this.folderRow("Excluded folders", "skipFolders", "", ["exclude", "ignore", "folders", "folders not to sync"]),
-        ...Object.entries(KINDS).map(([k, c]): SettingDefinition => ({ name: c.name, control: { type: "toggle", key: `kind:${k}` } })),
+        ...Object.entries(KINDS).map(([k, c]) => this.switchRow(c.name, `kind:${k}`)),
       ],
     }, {
       type: "group", heading: "Vault configuration sync", items:
-        Object.entries(CONFIG).map(([k, c]): SettingDefinition => ({ name: c.name, control: { type: "toggle", key: `config:${k}` } })),
+        Object.entries(CONFIG).map(([k, c]) => this.switchRow(c.name, `config:${k}`)),
     }, {
       type: "group", heading: "Members", visible: s.loggedIn(), items: this.members(),
     }, {
@@ -750,6 +750,11 @@ export class TgsyncSettingTab extends PluginSettingTab {
           }))), ["backup", "keys", "lost device", "export"]),
       ],
     }, this.advanced()];
+  }
+
+  /** A switch drawn by us, not as a `control`: Obsidian gives those no name for screen readers. */
+  private switchRow(name: string, key: string): SettingDefinition {
+    return row(name, "", (r) => r.addToggle((t) => t.setValue(!!this.getControlValue(key)).onChange((v) => this.setControlValue(key, v))));
   }
 
   /** A folder list in one row: a button per folder (press: take it off), then Add…. Adding a synced folder asks first. */
