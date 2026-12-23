@@ -13,7 +13,7 @@ setConfigDir(".obsidian");
 import { NodeFiles } from "../src/node/files.ts";
 import { FakeChannel, OfflineError } from "../src/transport.ts";
 import { DEVICE_IGNORE_FILE, ENGINE_FILE, NOTES_DIR, Vault } from "../src/vault.ts";
-import { deviceIgnore } from "../../src/choices.ts";
+import { deviceIgnore } from "../src/choices.ts";
 import { w } from "../src/core.ts";
 import { KIND } from "../src/protocol.ts";
 import { union } from "../src/union.ts";

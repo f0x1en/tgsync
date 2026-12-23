@@ -19,11 +19,11 @@ import { nodePlatform } from "../host/src/node/platform.ts";
 import { FakeChannel, OfflineError } from "../host/src/transport.ts";
 import { Vault } from "../host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
-import { CONFIG, KINDS, deviceIgnore } from "../src/choices.ts";
+import { CONFIG, KINDS, deviceIgnore } from "../host/src/choices.ts";
 import { makeIgnore, vaultIgnore } from "../host/src/paths.ts";
 import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
 import { decodeInvite } from "../host/src/protocol.ts";
-import { rolesFor } from "../src/setup.ts";
+import { rolesFor } from "../host/src/setup.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
 const page = (globalThis as any).document = { visibilityState: "visible" };

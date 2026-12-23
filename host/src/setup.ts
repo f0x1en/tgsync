@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Setting this vault up from inside Obsidian: log in to Telegram, start a vault or join one, invite,
 // let people in. No questions or windows here (ui.ts does those), so the tests can drive it.
-import { w } from "../host/src/core.ts";
-import { makeBackup, readBackup, restoreBackup, type BackupVault } from "../host/src/node/backup.ts";
-import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "../host/src/node/home.ts";
-import type { VaultHost } from "../host/src/node/host.ts";
+import { w } from "./core.ts";
+import { makeBackup, readBackup, restoreBackup, type BackupVault } from "./node/backup.ts";
+import { checkProfileName, currentProfile, mem, memSave, newSandboxGroup, sandboxRoot } from "./node/home.ts";
+import type { VaultHost } from "./node/host.ts";
 import {
   CFG_FILE, SetupError, checkJoinFolder, createVault, ensureIdentity, inviteFor, inviteLine, joinStep, openGroup,
-} from "../host/src/node/setup.ts";
+} from "./node/setup.ts";
 import {
   connect, createGroup, hasLogin, interactiveLogin, loadCreds, logOut, saveCreds, telegramMe, type LoginPrompts,
-} from "../host/src/node/telegram.ts";
-import { platform } from "../host/src/platform.ts";
-import { stateFiles, type Vault, VaultError } from "../host/src/vault.ts";
-import { INTERNAL_DIR } from "../host/src/paths.ts";
-import { OfflineError } from "../host/src/transport.ts";
-import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "../host/src/protocol.ts";
+} from "./node/telegram.ts";
+import { platform } from "./platform.ts";
+import { stateFiles, type Vault, VaultError } from "./vault.ts";
+import { INTERNAL_DIR } from "./paths.ts";
+import { OfflineError } from "./transport.ts";
+import { decodeInvite, inviteLink, readInvite, type Invite, type JoinRequest, type Role } from "./protocol.ts";
 
 /** The Sync activity pane's log: the last lines, [ms, text]. */
 export const LOG_FILE = `${INTERNAL_DIR}/activity.json`;

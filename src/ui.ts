@@ -4,10 +4,10 @@ import { diffLines } from "diff";
 import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Menu, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
 import type { LoginPrompts } from "../host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
-import { QR_HOW, qrCanvas } from "./qr.ts";
+import { QR_HOW, qrCanvas } from "../host/src/qr.ts";
 import type { Role } from "../host/src/protocol.ts";
-import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "./setup.ts";
-import { CONFIG, KINDS, deviceIgnore } from "./choices.ts";
+import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "../host/src/setup.ts";
+import { CONFIG, KINDS, deviceIgnore } from "../host/src/choices.ts";
 import { vaultIgnore } from "../host/src/paths.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */

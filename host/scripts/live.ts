@@ -17,9 +17,9 @@ import { parseArgs } from "node:util";
 import { VaultHost } from "../src/node/host.ts";
 import { nodePlatform } from "../src/node/platform.ts";
 import { usePlatform } from "../src/platform.ts";
-import { webMtcute } from "../../src/mobile.ts";
+import { webMtcute } from "../src/web.ts";
 import { connect, resolveChat } from "../src/node/telegram.ts";
-import { VaultSetup } from "../../src/setup.ts";
+import { VaultSetup } from "../src/setup.ts";
 import { setConfigDir } from "../src/paths.ts";
 
 setConfigDir(".obsidian"); // as in a default Obsidian vault

@@ -50,7 +50,7 @@ back from the group (notes: from the merged history); a version id is like `812.
 
 **The plugin** (`src/`, `make plugin`) runs the engine itself through `host/src/node/host.ts` (one
 Telegram connection; the vault opened under the folder lock for each sync) and syncs automatically.
-Setup (log in, start, join, invite, let in, members) is `src/setup.ts` over `host/src/node/setup.ts`;
+Setup (log in, start, join, invite, let in, members) is `host/src/setup.ts` over `host/src/node/setup.ts`;
 the windows are `src/ui.ts`. Releases: run `scripts/store-check.sh` first (the store's own linters and audit, so nothing new shows on the release page), then push a tag equal to `manifest.json`'s version (bump `versions.json` too); `.github/workflows/release.yml` builds and publishes `main.js`, `manifest.json` and `styles.css` with build attestations;
 the store rebuilds `main.js` from the tagged commit and checks that it matches byte for byte. `main.js` must stay free
 of Node file access and the clipboard (the store flags both): desktop gets only `node:net` and `node:tls`. Releases carry no Telegram API key: each person makes their own. The shared Telegram API key is built in from `TGSYNC_API_ID`/`TGSYNC_API_HASH` at build time
@@ -135,7 +135,7 @@ records as needed -> `pull()`. `status`: `fetchChanges()` -> `status()` + `incom
 
 ## Where to change what
 
-- New setting or window: `src/ui.ts`; what it does: `src/setup.ts` (no windows there, so tests can drive it).
+- New setting or window: `src/ui.ts`; what it does: `host/src/setup.ts` (no windows there, so tests can drive it).
 - New transport (another backend): implement the four `Transport` methods (`src/transport.ts`).
 - Sync, merge, membership rules: the Rust core (`core/`), then `make sim` and `make rust`.
 

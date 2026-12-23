@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What this device syncs: only the folders picked (none at first), minus the folders left out, and only the kinds
 // of files turned on, as ignore rules. `@/` in a rule: the vault's Obsidian config folder; deviceIgnore() fills it in.
-import { configDir as vaultConfigDir, defaultIgnore } from "../host/src/paths.ts";
+import { configDir as vaultConfigDir, defaultIgnore } from "./paths.ts";
 
 /** Kinds of files a device can leave out (Selective sync). Notes, canvases and bases always sync. */
 export const KINDS = {

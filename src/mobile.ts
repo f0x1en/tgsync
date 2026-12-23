@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Phones (Android, iOS), and desktop too (src/desktop.ts): no Node files. Vault files through Obsidian's adapter, keys in the app's
 // localStorage (this device only, never in the vault), Telegram over WebSocket (as web.telegram.org).
-import { WebCryptoProvider, WebPlatform, WebSocketTransport } from "@mtcute/web";
-import { SIMD_AVAILABLE, initSync } from "@mtcute/wasm";
 import { sha256 } from "@noble/hashes/sha2.js";
-import wasmSimd from "@mtcute/wasm/mtcute-simd.wasm";
-import wasmPlain from "@mtcute/wasm/mtcute.wasm";
 import type { App, DataAdapter, SecretStorage } from "obsidian";
 import type { Files, Stat, Writer } from "../host/src/files.ts";
 import { TMP_SUFFIX } from "../host/src/paths.ts";
 import { LockBusy, type Platform, type Store } from "../host/src/platform.ts";
+import { webMtcute } from "../host/src/web.ts";
 
 const buf = (d: Uint8Array): ArrayBuffer => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer;
 /** A new version of a file, complete, while the old one makes way for it (AdapterFiles.replace). */
@@ -197,19 +194,6 @@ export function memoryLock(): Platform["lock"] {
     held.add(dir);
     return () => { held.delete(dir); };
   };
-}
-
-/** mtcute's crypto, with its wasm inside our bundle instead of fetched from a URL. */
-export class Crypto extends WebCryptoProvider {
-  override async initialize(): Promise<void> {
-    initSync(SIMD_AVAILABLE ? wasmSimd : wasmPlain);
-  }
-}
-
-/** mtcute over WebSocket (also usable on desktop, for tests). */
-export function webMtcute(proxy: string | null) {
-  if (proxy) throw new Error("phones connect without a proxy here; leave Proxy empty and use a VPN app if Telegram is blocked");
-  return { platform: new WebPlatform(), crypto: new Crypto(), transport: new WebSocketTransport() };
 }
 
 const noSandbox = (): never => { throw new Error("sandbox vaults work only in the test tools, not in Obsidian"); };
