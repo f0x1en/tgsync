@@ -1,6 +1,6 @@
-# tgsync
+# tgsync for Obsidian
 
-[![CI](https://github.com/f0x1en/tgsync/actions/workflows/ci.yml/badge.svg)](https://github.com/f0x1en/tgsync/actions/workflows/ci.yml)
+[![CI](https://github.com/f0x1en/tgsync-obs/actions/workflows/ci.yml/badge.svg)](https://github.com/f0x1en/tgsync-obs/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 **End-to-end encrypted shared notes, synced through a private Telegram group.** Write with friends in the
@@ -9,15 +9,6 @@ server of our own. When two people edit the same note at once, both edits are ke
 
 **Try it now, no account needed:** <https://f0x1en.github.io/tgsync-web/?demo>
 (demo mode: everything stays in your browser; open a second tab to play a second person)
-
-<p>
-  <img src="docs/web-note.png" alt="A note open in tgsync web: the file list on a dark spine, the note on dotted paper" width="620">
-  <img src="docs/web-phone.png" alt="The same note on a phone, with the formatting bar" width="170">
-</p>
-<p>
-  <img src="docs/web-persian-dark.png" alt="A Persian note in dark mode, right to left" width="395">
-  <img src="docs/web-home-dark.png" alt="The home page: each vault is a notebook cover" width="395">
-</p>
 
 - **Free storage:** Telegram keeps the files, as much as you like
 - **Private:** end-to-end encrypted; keys never leave your devices
@@ -36,52 +27,16 @@ server of our own. When two people edit the same note at once, both edits are ke
 
 Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
 
-## Engineering highlights
-
-- **One Rust core, two front ends.** Crypto, the operation log, replay and merging live in a sans-IO Rust
-  crate (`core/tgsync-core`: no I/O, every input such as keys, nonces and the clock is an argument). It
-  compiles to WebAssembly and runs unchanged in the Obsidian plugin and in the browser.
-- **Telegram as an untrusted, append-only log.** Every change is a sealed, signed message in a private
-  group. Each device replays the log the same way and reaches the same files: no server decides anything.
-  The wire format is specified in [PROTOCOL.md](PROTOCOL.md), with test vectors in `spec/`.
-- **Standard cryptography, no home-made primitives.** age (X25519) to wrap vault keys per member, AES-256-GCM
-  with HKDF-derived subkeys for content, Ed25519 signatures on records and membership descriptors.
-  Removing a member rotates the key; replays are ignored, dropped messages reported, tampering rejected.
-- **Conflict-free merging.** Text notes merge with [Loro](https://loro.dev) (a CRDT), so concurrent edits
-  converge on every replica; other files keep both versions. A note renamed on one device is renamed on
-  the others; the same new note made on two devices (a daily note) becomes one.
-- **Deterministic simulation testing.** `core/tgsync-sim` runs N clients against a fake Telegram group
-  with injected faults. A seed picks every action and fault, so any failure replays exactly; after each
-  run every replica must hold the same tree and every disk must match it.
-- **Good citizen on a rate-limited API.** Sends are capped and spaced; each Telegram flood wait slows the
-  account down, and each account learns a lasting floor from its own waits, kept across restarts.
-  No telemetry.
-- **A static web app with no backend.** TypeScript, CodeMirror 6 live-preview editor, the vault in the
-  browser's private file system (OPFS), Telegram over WebSocket (MTProto via mtcute), a strict
-  Content-Security-Policy and HTML-free note rendering. Hosted on GitHub Pages.
-- **Tested at every layer.** Rust unit tests and shared test vectors, TypeScript tests for the plugin and
-  host, browser storage and sync tests, and an end-to-end run of two people in headless Firefox that checks
-  its screens with axe-core for accessibility problems. CI runs `cargo test`, 2000 simulation seeds,
-  clippy and rustfmt, the TypeScript tests on Linux and Windows, the browser tests, and a check
-  that the committed WebAssembly build matches its source.
-
 ## How it works
 
 ```
- your vault ──► plugin or web app: files, UI, Telegram ──► Rust core (WebAssembly) ──► sealed messages in
-                                                            crypto, op log, merging     your private group
+ your vault ──► this plugin: windows, settings, sync ──► tgsync engine ──► sealed messages in
+                                                         (Rust core inside)  your private group
 ```
 
-| Part | Language | Path |
-| --- | --- | --- |
-| Core: crypto, op log, replay, merging | Rust | `core/tgsync-core` |
-| Deterministic simulator | Rust | `core/tgsync-sim` |
-| WebAssembly bindings | Rust | `core/tgsync-wasm` |
-| Host: files, Telegram client, pace | TypeScript | `host/` |
-| Obsidian plugin | TypeScript | `src/` |
-| Web app | TypeScript | [tgsync-web](https://github.com/f0x1en/tgsync-web) (its own repo; uses this one as a submodule) |
-
-More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HACKING.md) (code tour).
+This repository is the plugin only. The engine (encryption, merging, Telegram) and the wire format are in
+[tgsync](https://github.com/f0x1en/tgsync), installed as a package pinned to one commit; the browser app is
+[tgsync-web](https://github.com/f0x1en/tgsync-web). Code notes: [HACKING.md](HACKING.md).
 
 ## Security and limits
 
@@ -89,7 +44,7 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
   compromised **member** has the vault key and can read everything and write anything until removed;
   records are signed, so the history shows who wrote what.
 * Only admins can add or remove members, and viewers cannot write: every tgsync skips their changes
-  (descriptors and records are signed; PROTOCOL.md sections 11 and 12). In vaults
+  (descriptors and records are signed; tgsync's PROTOCOL.md sections 11 and 12). In vaults
   made by older versions (v1) any member can, as before. Anyone who can post in the group can still
   post junk; it is skipped and reported.
 * Telegram can delete or withhold messages. Dropped messages in an author's sequence are reported;
@@ -107,7 +62,7 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
 * Not synced: symlinks, files matching `.tgsyncignore`. Empty folders are synced. A renamed,
   moved or copied file uploads no content again (the group already has it).
 * Vaults made by older versions (protocol v1) keep working in a compatible mode (no merging, no
-  admins) (PROTOCOL.md section 14).
+  admins) (tgsync's PROTOCOL.md section 14).
 * Automating a user account is a grey area under Telegram's ToS; keep traffic modest. The limiter
   caps sends at 18/min with >=1.2 s gaps, spaces downloads, honours FloodWait and slows itself
   down after one. Telegram does not publish exact limits.
@@ -138,11 +93,8 @@ More: [PROTOCOL.md](PROTOCOL.md) (wire format and replay rules), [HACKING.md](HA
 
 ```bash
 npm install
-make plugin                       # Rust core -> WebAssembly, tests, main.js
+make check                        # type check, main.js, tests
 make install VAULT=~/my-vault     # copy the plugin into a vault
-npm test                          # TypeScript tests (plugin and host)
-cd core && cargo test             # Rust core, against the shared test vectors
-cargo run --release -p tgsync-sim -- --seeds 200   # deterministic multi-client simulation (from core/)
 ```
 `TGSYNC_API_ID`/`TGSYNC_API_HASH` in the environment build your own key into a private build;
 never publish such a build. Releases carry none.

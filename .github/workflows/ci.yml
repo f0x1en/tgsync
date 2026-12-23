@@ -1,50 +1,6 @@
 name: ci
 on: [push, pull_request]
 jobs:
-  rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest] # no macOS: GitHub gives this repo no macOS runner (jobs cancel unstarted)
-    runs-on: ${{ matrix.os }}
-    defaults: { run: { working-directory: core } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: core }
-      - run: cargo test
-      - name: simulation (2000 seeds)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo run --release -q -p tgsync-sim -- --seeds 2000
-
-  wasm:
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: core } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: core }
-      - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - run: rustup target add wasm32-unknown-unknown
-      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - run: cargo build --profile wasm -p tgsync-wasm --target wasm32-unknown-unknown
-      - run: wasm-bindgen --target nodejs --out-dir pkg target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
-      - run: wasm-bindgen --target web --out-dir pkg-web target/wasm32-unknown-unknown/wasm/tgsync_wasm.wasm
-      - run: sed -i '/^\/\* eslint-disable \*\/$/d' pkg-web/*.d.ts # the plugin store rejects blanket eslint-disable
-      - run: ../scripts/core-source-hash.sh > pkg-web/source.sha256
-      - run: ls -l pkg pkg-web
-      - run: node tgsync-wasm/tests/smoke.mjs "$PWD/pkg/tgsync_wasm.js"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tgsync-wasm
-          path: |
-            core/pkg
-            core/pkg-web
-      # core/pkg-web is committed (the plugin store rebuilds main.js without Rust): it must match this build
-      - name: committed core build is current (else scripts/fetch-wasm.sh, then commit core/pkg-web)
-        run: git diff --exit-code pkg-web/tgsync_wasm.js pkg-web/tgsync_wasm.d.ts pkg-web/tgsync_wasm_bg.wasm.d.ts pkg-web/source.sha256 # not the .wasm: not byte-reproducible
-
   plugin:
     strategy:
       fail-fast: false
@@ -66,36 +22,3 @@ jobs:
           path: |
             main.js
             manifest.json
-
-  # tgsync web (f0x1en/tgsync-web) uses this repo's shared code: test it against this change, so a change
-  # that breaks the web app shows here, before merge. It follows tgsync's releases by itself.
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { repository: f0x1en/tgsync-web }
-      - uses: actions/checkout@v4
-        with: { path: tgsync }
-      - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - run: node scripts/shared-deps.mjs && npm install --no-audit --no-fund
-      - run: npm run web-test
-        env: { CHROME: google-chrome }
-
-  lint:
-    runs-on: ubuntu-latest
-    defaults: { run: { working-directory: core } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: core }
-      - name: cargo fmt (the diff is uploaded as fmt.patch)
-        run: |
-          cargo fmt --all
-          git diff > fmt.patch
-          [ ! -s fmt.patch ] || { cat fmt.patch | head -50; echo "run cargo fmt (or apply the fmt.patch artifact)"; }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: fmt-patch, path: core/fmt.patch }
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: "[ ! -s fmt.patch ]"

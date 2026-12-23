@@ -11,5 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "host"]
+  "include": ["src"],
+  "files": ["node_modules/tgsync/host/src/wasm.d.ts"]
 }

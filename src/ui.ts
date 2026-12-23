@@ -2,13 +2,13 @@
 // tgsync's windows and settings tab: log in, start or join a vault, invite, let people in.
 import { diffLines } from "diff";
 import { App, ButtonComponent, type DropdownComponent, type ExtraButtonComponent, FuzzySuggestModal, Menu, Modal, Notice, Platform, PluginSettingTab, Setting, type SettingDefinition, type SettingDefinitionItem } from "obsidian";
-import type { LoginPrompts } from "../host/src/node/telegram.ts";
+import type { LoginPrompts } from "tgsync/host/src/node/telegram.ts";
 import type TgsyncPlugin from "./main.ts";
-import { QR_HOW, qrCanvas } from "../host/src/qr.ts";
-import type { Role } from "../host/src/protocol.ts";
-import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "../host/src/setup.ts";
-import { CONFIG, KINDS, deviceIgnore } from "../host/src/choices.ts";
-import { vaultIgnore } from "../host/src/paths.ts";
+import { QR_HOW, qrCanvas } from "tgsync/host/src/qr.ts";
+import type { Role } from "tgsync/host/src/protocol.ts";
+import { ROLE_TEXT, firstRole, letInRoles, named, rolesFor, type Ask } from "tgsync/host/src/setup.ts";
+import { CONFIG, KINDS, deviceIgnore } from "tgsync/host/src/choices.ts";
+import { vaultIgnore } from "tgsync/host/src/paths.ts";
 
 /** Ask one thing in a window. Closing it without an answer cancels. */
 export function ask(app: App, title: string, desc: string, secret = false): Promise<string> {

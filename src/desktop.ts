@@ -5,9 +5,9 @@
 import { TcpTransport } from "@mtcute/node";
 import { WebPlatform } from "@mtcute/web";
 import type { App } from "obsidian";
-import { parseProxy } from "../host/src/node/proxy.ts";
-import type { Platform } from "../host/src/platform.ts";
-import { Crypto } from "../host/src/web.ts";
+import { parseProxy } from "tgsync/host/src/node/proxy.ts";
+import type { Platform } from "tgsync/host/src/platform.ts";
+import { Crypto } from "tgsync/host/src/web.ts";
 import { phonePlatform } from "./mobile.ts";
 
 export function desktopPlatform(app: App, old: Pick<Storage, "getItem"> | null): Platform {
