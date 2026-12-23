@@ -917,7 +917,19 @@ export class Vault {
     };
   }
 
-  /** Who changed what, newest first (local copy of the log; works offline). `skip`: leave out these ops;
+  /** The note (its doc id, kept over a rename) that log entry `r` uploaded; undefined: not a note. */
+  private docOf(r: LogRow): string | undefined { return this.state.d.versions[`${r[0]}.${r[1]}`]?.[0]; }
+
+  /** The note at `path` now, or the last one there. */
+  private docAt(path: string): string | null | undefined {
+    const n = parse<Tree>(this.engine.tree())[path];
+    if (n) return n.doc;
+    const r = this.state.d.log.filter((x) => x[5] === path && x[4] === "put").sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
+    return r && this.docOf(r);
+  }
+
+  /** Who changed what, newest first (local copy of the log; works offline). `path`: a folder, or a file (a note: under its
+   *  earlier names too); `now`: the name the note has now, if another. `skip`: leave out these ops;
    *  `by`: only this member's (id). Both before `limit`. `gap` (seconds; 0: no): uploads of one file by one member, each
    *  within `gap` of the one before and nothing else done to the file between, are one entry: the newest, with the oldest's `first`. */
   async log(path?: string, limit = 50, skip: string[] = [], by = "", gap = 0) {
@@ -931,12 +943,14 @@ export class Vault {
     let rows = this.state.d.log.filter((r) => !inner.has(r) && !skip.includes(r[4]) && (!by || r[3] === by));
     if (path) {
       const dir = path.replace(/\/+$/, "") + "/";
-      rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir));
+      const doc = this.docAt(path);
+      rows = rows.filter((r) => r[5] === path || r[6] === path || r[5].startsWith(dir) || (doc && this.docOf(r) === doc));
     }
+    const at = new Map(Object.entries(parse<Tree>(this.engine.tree())).flatMap(([p, n]) => (n.doc ? [[n.doc, p] as const] : [])));
     return [...rows].sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
       .map((r) => {
-        const [msg, i, ts, a, op, p, other] = r, f = first.get(r) ?? r;
-        return { rev: `${msg}.${i}`, first: `${f[0]}.${f[1]}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other };
+        const [msg, i, ts, a, op, p, other] = r, f = first.get(r) ?? r, now = at.get(this.docOf(r) ?? "");
+        return { rev: `${msg}.${i}`, first: `${f[0]}.${f[1]}`, ts, who: names.get(a) ?? a.slice(0, 8), by: a, op, path: p, copy: other, ...(now && now !== p ? { now } : {}) };
       });
   }
 
@@ -957,19 +971,28 @@ export class Vault {
       .map(([p, [msg, i, ts, a]]) => { const v = put.get(p)!; return { path: p, ts, who: names.get(a) ?? a.slice(0, 8), by: a, rev: `${v[0]}.${v[1]}`, del: `${msg}.${i}` }; });
   }
 
-  /** Uploaded versions of a file, newest first. Each one can come back with restoreVersion(). */
+  /** Uploaded versions of a file (a note: under its earlier names too), newest first. Each one can come back with restoreVersion(). */
   async versions(path: string, limit = 20) {
-    const names = this.memberNames();
-    return this.state.d.log.filter((r) => r[5] === path && r[4] === "put")
+    const names = this.memberNames(), doc = this.docAt(path);
+    return this.state.d.log.filter((r) => r[4] === "put" && (r[5] === path || (doc && this.docOf(r) === doc)))
       .sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, limit)
       .map(([msg, i, ts, a]) => ({ rev: `${msg}.${i}`, ts, who: names.get(a) ?? a.slice(0, 8) }));
+  }
+
+  /** The version of `path` uploaded before log entry `rev`: of the same note if there is one (it may have had another name). */
+  before(path: string, rev: string): string | null {
+    const [m, i] = rev.split(".").map(Number), doc = this.state.d.versions[rev]?.[0];
+    const old = this.state.d.log.filter((r) => r[4] === "put" && (r[0] < m || (r[0] === m && r[1] < i))).sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    const r = (doc && old.find((x) => this.docOf(x) === doc)) || old.find((x) => x[5] === path);
+    return r ? `${r[0]}.${r[1]}` : null;
   }
 
   /** Where version `rev` of `path` is: a note's text, or the uploaded file to download. */
   private async findVersion(path: string, rev: string): Promise<{ text: string } | { sha: string; blob: Blob }> {
     const m = /^(\d+)\.(\d+)$/.exec(rev);
-    const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[5] === path && r[4] === "put");
-    if (!row) throw new VaultError(`${rev} is not a version of ${path}`);
+    const row = m && this.state.d.log.find((r) => r[0] === +m[1] && r[1] === +m[2] && r[4] === "put");
+    const doc = row && this.docOf(row); // under another name: only a version of a note that was at `path`
+    if (!row || (row[5] !== path && !(doc && this.state.d.log.some((r) => r[5] === path && this.docOf(r) === doc)))) throw new VaultError(`${rev} is not a version of ${path}`);
     const ver = this.state.d.versions[rev];
     if (ver) {
       const text = this.engine.textAt(ver[0], ver[1]);
@@ -1042,7 +1065,9 @@ export class Vault {
       // per path: the version it had then and has now (null: no file); conflict copies count as made at their entry
       const then = new Map<string, string | null>(), now = new Map<string, string | null>();
       const rows = [...this.state.d.log].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      for (const [msg, i, , , op, path, copy] of rows) {
+      const doc = parse<Tree>(this.engine.tree())[dir]?.doc; // one note: what it was under an earlier name counts for it
+      for (const r of rows) {
+        const [msg, i, , , op, was, copy] = r, path = doc && this.docOf(r) === doc ? dir : was;
         const early = msg < +m[1] || (msg === +m[1] && i <= +m[2]);
         const [p, has] = op === "conflict" ? [copy, "copy"] : op === "put" ? [path, `${msg}.${i}`] : op === "delete" ? [path, null] : [null, null];
         if (!p || !under(p)) continue;

@@ -7,7 +7,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { FileSystemAdapter, MarkdownView, Platform, Setting, menus, modals, notices } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Platform, Setting, menus, modals, noticeClicks, notices } from "obsidian";
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { HistoryModal } from "../src/ui.ts";
@@ -790,6 +790,40 @@ test("settings: Pause pauses; Resume resumes, as in the pane: one sync", async (
   });
 });
 
+test("Pause stays after a restart, until Resume", async () => {
+  await both(async (_a, b) => {
+    b.pause();
+    const saved = await b.loadData();
+    await b.onunload();
+    const again = await start(B, saved);
+    try {
+      assert.ok(again.paused);
+      assert.equal(again.state, "paused");
+      await again.autoSync();
+      assert.equal(again.running, null, "no sync by itself");
+      again.resume();
+      await again.running;
+      assert.equal(again.state, "synced", again.lastError);
+      assert.equal((await again.loadData()).paused, false);
+    } finally { await again.onunload(); }
+  });
+});
+
+test("a folder taken off the synced folders comes back with a click on the notice, in its place", async () => {
+  await both(async (_a, b) => {
+    b.settings.folders = ["P", "Q", "R"];
+    const s: any = new Setting();
+    b.tab.getSettingDefinitions().flatMap((d: any) => d.items ?? [d]).find((d: any) => d.name === "Synced folders").render(s);
+    s.controlEl.kids.find((k: any) => k.text === "Q ×").click();
+    assert.deepEqual(b.settings.folders, ["P", "R"]);
+    const undo = noticeClicks.get(notices.findLast((n) => n.startsWith("tgsync: Q removed"))!)!;
+    undo(); undo();
+    assert.deepEqual(b.settings.folders, ["P", "Q", "R"]);
+    b.settings.folders = ["."];
+    await b.saveChoices(); // the ignore file stays for the next tests
+  });
+});
+
 test("settings: a viewer is told at once, from the members list (before any sync)", async () => {
   await both(async (a, b) => {
     const bob = (await a.setup.members()).members.find((m: any) => !m.you);
@@ -851,6 +885,23 @@ test("a refused request is not asked about again, but can still be let in", asyn
     assert.equal(g.state, "synced", g.lastError);
     await a.setup.remove((await a.setup.members()).members.find((m: any) => m.name.includes(mine.code))!.id);
     await g.onunload();
+  });
+});
+
+test("someone asks to join while a person types: a notice, no window; a click on it opens the window", async () => {
+  const H = mkdtempSync(join(tmpdir(), "tgsync-hal-"));
+  await both(async (a) => {
+    const h = await start(H, { account: "hal" });
+    await h.setup.join(await a.setup.invite());
+    a.dom.keydown();
+    assert.equal((await requests(a)).length, 0, "no window");
+    assert.equal(a.pending.length, 1, "still waits in the status bar");
+    const asked: any[] = [];
+    a.askAccept = (r: any) => asked.push(r);
+    noticeClicks.get(notices.findLast((n) => n.includes("asks to join."))!)!();
+    assert.equal(asked[0].recipient, a.pending[0].recipient);
+    a.refuse(a.pending[0]);
+    await h.onunload();
   });
 });
 

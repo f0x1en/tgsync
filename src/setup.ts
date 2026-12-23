@@ -334,9 +334,8 @@ export class VaultSetup {
    *  not connected now, so a text is missing that a later look can show. `first`: the oldest upload of a grouped entry. */
   change(path: string, rev: string, first = rev): Promise<{ prev: string | null; before: string | null; after: string | null; later: boolean }> {
     return this.host.peek(async (v) => { // read only: not after a running sync
-      const n = (r: string) => r.split(".").map(Number), [m, i] = n(first);
       const vs = await v.versions(path, Infinity);
-      const prev = vs.find((x) => { const [a, b] = n(x.rev); return a < m || (a === m && b < i); })?.rev ?? null;
+      const prev = v.before(path, first);
       // not kept here, or Telegram not connected yet: shown as "cannot be shown", the buttons still work
       let later = false;
       const text = (r: string) => v.versionText(path, r).catch((e) => {

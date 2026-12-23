@@ -161,7 +161,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 const hour = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
-type Row = { rev: string; first?: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null };
+type Row = { rev: string; first?: string; ts: number; who: string; by: string; op: string; path: string; copy: string | null; now?: string };
 const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
 /** `prefix` (a folder or file; "" = the whole vault) holds `p`. */
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
@@ -304,8 +304,9 @@ export class HistoryModal extends Modal {
     const head = new Setting(view).setName(`${r.who} ${VERB[r.op] ?? r.op} ${r.path}`).setDesc(`${when}${r.copy ? ` · other version: ${r.copy}` : ""}`);
     if (r.op === "put") head.addButton((b) => b.setButtonText("Restore").onClick(() => busy(b, async () => {
       if (!(await confirm(this.app, "Restore this version?", EVERYONE, "Restore"))) return;
-      await this.plugin.setup.restore(r.path, r.rev);
-      new Notice(`tgsync: ${r.path} is back as of ${when}.`);
+      const at = r.now ?? r.path; // renamed since: the note as it is called now
+      await this.plugin.setup.restore(at, r.rev);
+      new Notice(`tgsync: ${at} is back as of ${when}.`);
       this.close();
       void this.plugin.sync(false);
     })));
@@ -546,6 +547,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           })))
           .addButton((b) => b.setButtonText("Start over").onClick(() => busy(b, async () => {
             await s.leave();
+            this.plugin.resume(); // the pause was this vault's
             this.plugin.setPending([]); // this vault's requests are not this device's business now
             this.update();
           }))), ["removed", "join", "rejoin", "leave", "start over"]),
@@ -674,6 +676,7 @@ export class TgsyncSettingTab extends PluginSettingTab {
           .addButton((b) => b.setButtonText("Disconnect…").setDestructive().onClick(() => busy(b, async () => {
             if (!await confirm(this.app, "Disconnect this vault?", "Your files stay here. Others are not affected.", "Disconnect")) return;
             await s.leave();
+            p.resume(); // the pause was this vault's
             p.setPending([]);
             p.activity = [];
             new Notice("tgsync: this vault no longer syncs on this device.");
@@ -753,7 +756,15 @@ export class TgsyncSettingTab extends PluginSettingTab {
     const p = this.plugin, list = p.settings[key];
     const set = async (next: string[]) => { p.settings[key] = next; await p.saveChoices(); this.update(); };
     return row(name, list.length ? "" : empty, (r) => {
-      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => void set(p.settings[key].filter((x) => x !== f))));
+      for (const f of list) r.addButton((b) => b.setButtonText(`${f} ×`).setTooltip(`Remove ${f}`).onClick(() => {
+        const at = p.settings[key].indexOf(f);
+        void set(p.settings[key].filter((x) => x !== f));
+        const n = new Notice(`tgsync: ${f} removed from ${name}. ${Platform.isMobile ? "Tap" : "Click"} here to undo.`, 10_000);
+        n.messageEl.addEventListener("click", () => {
+          const now = p.settings[key];
+          if (!now.includes(f) && !now.includes(".")) void set(f === "." ? ["."] : [...now.slice(0, at), f, ...now.slice(at)]);
+        });
+      }));
       r.addButton((b) => b.setButtonText("Add…").onClick(() => busy(b, async () => {
         const paths = (await this.plugin.setup.known().catch(() => null))?.paths ?? [];
         if (key === "folders" && list.includes(".")) throw new Error("the whole vault syncs already: remove . first to pick folders");

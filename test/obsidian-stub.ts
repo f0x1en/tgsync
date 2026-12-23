@@ -3,7 +3,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 export const notices: string[] = [];
-export class Notice { constructor(msg: string) { notices.push(msg); } hide() {} }
+/** What a click on the notice does, by its text. */
+export const noticeClicks = new Map<string, () => void>();
+export class Notice {
+  constructor(private msg: string) { notices.push(msg); } hide() {}
+  messageEl = { addEventListener: (_ev: string, f: () => void) => { noticeClicks.set(this.msg, f); } };
+}
 export const Platform = { isMobile: false };
 export class FileSystemAdapter {
   constructor(private base: string) {} getBasePath() { return this.base; }

@@ -881,6 +881,31 @@ test("renamed and edited, a folder renamed, two names swapped, renamed back, two
   await cleanup();
 });
 
+test("version history follows a renamed note: earlier versions listed, compared and restored under the new name", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("x.md", "ex 1\n"); await a.write("y.md", "why\n"); await sync(a); await sync(b);
+  await a.write("x.md", "ex 2\n"); await sync(a);
+  await mv(a, "x.md", "t.md"); await sync(a);
+  await mv(a, "y.md", "x.md"); await sync(a); await sync(b); // another note takes the old name
+  await mv(b, "t.md", "sub/new.md"); await b.write("sub/new.md", "ex 3\n"); await sync(b); await sync(a);
+  for (const p of [a, b]) {
+    const texts = [];
+    for (const { rev } of await p.vault.versions("sub/new.md")) texts.push(await p.vault.versionText("sub/new.md", rev));
+    assert.deepEqual(texts, ["ex 3\n", "ex 2\n", "ex 2\n", "ex 1\n"]); // the second: the rename itself
+    const log = await p.vault.log("sub/new.md");
+    assert.deepEqual(log.filter((r) => r.op === "put").map((r) => [r.path, r.now]), [["sub/new.md", undefined], ["t.md", "sub/new.md"], ["x.md", "sub/new.md"], ["x.md", "sub/new.md"]]);
+    const moved = (await p.vault.log("x.md")).find((r) => r.op === "put")!; // why, renamed from y.md
+    assert.equal(await p.vault.versionText("x.md", p.vault.before("x.md", moved.rev)!), "why\n", "not the other note that was x.md");
+  }
+  const old = (await a.vault.versions("sub/new.md")).at(-1)!.rev;
+  await assert.rejects(a.vault.restoreVersion("sub/new.md", (await a.vault.versions("x.md"))[0].rev), /not a version/, "another note's version");
+  assert.deepEqual(await a.vault.restoreTo("sub/new.md", old, true), { restored: ["sub/new.md"], removed: [], failed: [] }, "back to before the rename: not removed");
+  await a.vault.restoreVersion("sub/new.md", old);
+  await sync(a); await sync(b);
+  assert.deepEqual(await all(b), { "sub/new.md": "ex 1\n", "x.md": "why\n" });
+  await cleanup();
+});
+
 test("a rename comes down: typed in meanwhile, cut off before the new text, or the new name taken: one note, nothing lost", async () => {
   for (const what of ["typed before", "typed after", "cut", "taken"]) {
     const { a, b, cleanup } = await pair();
