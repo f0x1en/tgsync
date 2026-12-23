@@ -317,6 +317,21 @@ test("a note renamed in Obsidian, twice, is renamed on the other device; its log
   });
 });
 
+test("a rename that came from another device is not told as one made here", async () => {
+  await both(async (a, b) => {
+    writeFileSync(join(A, "own-1.md"), "text\n");
+    await a.sync(false); await b.sync(false);
+    renameSync(join(A, "own-1.md"), join(A, "own-2.md"));
+    await a.sync(false); await b.sync(false);
+    assert.ok(existsSync(join(B, "own-2.md")));
+    b.edits.at(-1)({ path: "own-2.md" }, "own-1.md"); // Obsidian reports tgsync's own rename
+    assert.equal(b.host.renamed.size, 0);
+    b.edits.at(-1)({ path: "own-3.md" }, "own-2.md"); // the person's
+    assert.deepEqual([...b.host.renamed], [["own-3.md", "own-2.md"]]);
+    b.host.renamed.clear();
+  });
+});
+
 test("Obsidian starts: the notes sync first, then it looks who asked to join", async () => {
   await both(async (a) => {
     const did: string[] = [], open = a.host.use.bind(a.host);

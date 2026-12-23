@@ -3,6 +3,7 @@
 // Rust core (core/, WebAssembly, `w.Engine`). This file only lists the folder, talks to the group
 // and moves bytes. No printing, no prompts.
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
+import { diffLines } from "diff";
 import type { Files, Stat } from "./files.ts";
 import { INTERNAL_DIR, PathError, TMP_SUFFIX, configDir, normalize, vaultIgnore } from "./paths.ts";
 import { KeyRing } from "./crypto.ts";
@@ -476,7 +477,7 @@ export class Vault {
     for (const p of this.state.d.arrived) {
       if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
       const theirs = this.engine.text(p);
-      if (theirs === undefined) continue;
+      if (theirs === undefined || await this.sameNote(p, tree, synced)) continue;
       await this.gate();
       await this.beforeWrite(p);
       const st = await this.files.stat(p);
@@ -490,6 +491,16 @@ export class Vault {
       await this.onNewest([p]);
       rep.merged.push(`${p}: made on two devices, now one note${u.dropped.map(([k, v]) => `; property "${k}": the vault's stays, dropped "${v}"`).join("")}`);
     }
+  }
+
+  /** The file at `p` is the vault's note there, not one made here: it was synced under another name, which is gone here
+   *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back. */
+  private async sameNote(p: string, tree: Tree, synced: Synced): Promise<boolean> {
+    for (const [old, sha] of Object.entries(synced)) {
+      if (tree[old] || (this.engine.textAt(tree[p].doc!, sha) ?? undefined) === undefined) continue;
+      if (old.toLowerCase() === p.toLowerCase() || !await this.files.stat(old)) return true;
+    }
+    return false;
   }
 
   /** Upload a big file as sealed chunks; returns its blob for the record. */
@@ -638,13 +649,24 @@ export class Vault {
   }
 
   // ------------------------------------------------------------ materialize
-  /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here. */
+  /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here.
+   *  Typed in since: counts too if the text is nearer to the new version than to the one before. */
   private async landed(): Promise<void> {
     const landing = this.state.d.landing;
     if (!landing) return;
-    const synced = parse<Synced>(this.engine.synced());
+    const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
+    const typedOn = async (p: string, sha: string): Promise<boolean> => {
+      const doc = tree[p]?.doc, text = (s: string) => (doc ? this.engine.textAt(doc, s) ?? undefined : undefined);
+      const theirs = text(sha), old = [synced[p] ?? "", ...synced[p] ? [] : Object.values(synced)].map(text).find((t) => t !== undefined); // renamed too: synced under its old name
+      if (theirs === undefined || old === undefined) return false; // a new note: joinNew sees to it
+      const mine = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await this.files.read(p));
+      const far = (t: string) => diffLines(t, mine).reduce((n, d) => n + (d.added || d.removed ? d.count : 0), 0);
+      return far(theirs) < far(old);
+    };
     for (const [p, sha] of Object.entries(landing)) {
-      if (synced[p] !== sha && (await this.files.stat(p))?.type === "file" && await this.hashFile(p).catch(() => "") === sha) synced[p] = sha;
+      const st = synced[p] === sha ? null : await this.files.stat(p);
+      if (st?.type !== "file") continue;
+      if (await this.hashFile(p).catch(() => "") === sha || (st.size <= INLINE_MAX && await typedOn(p, sha).catch(() => false))) synced[p] = sha;
     }
     this.engine.materialized(JSON.stringify(synced));
     await this.saveEngine();

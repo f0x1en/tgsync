@@ -220,8 +220,11 @@ export default class TgsyncPlugin extends Plugin {
   /** What tgsync wrote or removed itself, and when: Obsidian reports those as edits too. */
   private wrote = new Map<string, number>();
 
+  private justWrote(path: string): boolean { return Date.now() - (this.wrote.get(path) ?? 0) < 2_000; }
+
   /** Told to the next upload, so the others rename their file too, instead of a delete and a new one. */
   private renamed(path: string, old: string): void {
+    if (this.justWrote(path) && this.justWrote(old)) return; // our own rename, from another device: the vault has it
     const m = this.host!.renamed, to = path.normalize("NFC"), was = old.normalize("NFC"), first = m.get(was) ?? was;
     m.delete(was);
     if (first !== to) m.set(to, first);
@@ -229,7 +232,7 @@ export default class TgsyncPlugin extends Plugin {
 
   private edited(path: string): void {
     // shortcut: a person's edit within 2 s of our own write to that file waits for the next look (30 s); compare content if that is too slow
-    if (path.endsWith(TMP_SUFFIX) || Date.now() - (this.wrote.get(path) ?? 0) < 2_000) return;
+    if (path.endsWith(TMP_SUFFIX) || this.justWrote(path)) return;
     if (this.editTimer !== null) window.clearTimeout(this.editTimer);
     if (Platform.isMobile && window.document.visibilityState === "hidden") { this.editTimer = null; this.autoSync(); return; } // saved while leaving
     this.editTimer = window.setTimeout(() => { this.editTimer = null; this.autoSync(); }, this.editDelay);
