@@ -487,7 +487,7 @@ export class Vault {
     if (this.readOnly || !this.state.d.arrived?.length) return;
     const synced = parse<Synced>(this.engine.synced()), tree = parse<Tree>(this.engine.tree());
     for (const p of this.state.d.arrived) {
-      if (!tree[p]?.doc || synced[p] || this.ignores(p) || (await this.files.stat(p))?.type !== "file") continue;
+      if (!tree[p]?.doc || synced[p] || this.ignores(p) || !await this.there(p)) continue;
       const theirs = this.engine.text(p);
       if (theirs === undefined) continue;
       const old = await this.sameNote(p, dec.decode(await this.files.read(p)), tree, synced);
@@ -498,7 +498,7 @@ export class Vault {
         await this.saveEngine();
         continue;
       }
-      await this.unite(p, theirs, rep);
+      if (await this.unite(p, theirs, rep)) synced[p] = tree[p].sha;
     }
   }
 
@@ -524,7 +524,7 @@ export class Vault {
   private async there(p: string): Promise<boolean> {
     if (!await this.files.stat(p)) return false;
     const dir = parentOf(p);
-    return (await this.files.list(dir)).files.includes(dir ? p.slice(dir.length + 1) : p);
+    return (await this.files.list(dir)).files.some((n) => (dir ? `${dir}/${n}` : n).normalize("NFC") === p); // macOS: names in NFD
   }
 
   /** What the last upload sent, now that the group was read again: did someone else's message come just before it?
@@ -570,13 +570,13 @@ export class Vault {
 
   /** The file at `p` (text `mine`) is the vault's note there, not one made here: it was synced under another name, which is gone here
    *  too (or differs only in case: one file on some disks). Joined, the lines removed since would come back.
-   *  It has most of the text synced then: else it is a new note, which took the name. -> the old name */
+   *  It has all the text synced then: else it may be a new note, which took the name. -> the old name */
   private async sameNote(p: string, mine: string, tree: Tree, synced: Synced): Promise<string | undefined> {
     const doc = tree[p].doc!, names = new Set(this.state.d.log.filter((r) => this.docOf(r) === doc).map((r) => r[5]));
     for (const [old, sha] of Object.entries(synced)) {
       if (tree[old] || !names.has(old) || [...this.renamed].some(([to, from]) => from === old && to !== p)) continue;
       const was = this.engine.textAt(doc, sha), diff = was && diffWordsWithSpace(was, mine, { timeout: 1000 });
-      if (!was || !diff || diff.reduce((n, d) => n + (d.added || d.removed ? 0 : d.value.length), 0) * 2 < was.length) continue;
+      if (!was || !diff || diff.some((d) => d.removed)) continue;
       if (old.toLowerCase() === p.toLowerCase() || !await this.files.stat(old)) return old;
     }
     return undefined;
@@ -735,8 +735,8 @@ export class Vault {
 
   // ------------------------------------------------------------ materialize
   /** After a download that was killed: the files it did write count as synced, else they would go out as edits made here.
-   *  Typed in since: counts too if the text is nearer to the new version than to the one before, and has all that is new
-   *  in it (else the file may never have been written, and the push would remove what is missing). */
+   *  Typed in since: counts too if the text is nearer to the new version than to the one before, and has all of
+   *  it, and nothing it removed (else the file may never have been written, and the push would undo that change). */
   private async landed(): Promise<void> {
     const landing = this.state.d.landing;
     if (!landing) return;
@@ -750,7 +750,7 @@ export class Vault {
       const news = diff(old, theirs), a = diff(theirs, mine), b = diff(old, mine);
       if (!news || !a || !b) return false; // too different to compare quickly
       const far = (ds: typeof a) => ds.reduce((n, d) => n + (d.added || d.removed ? d.value.length : 0), 0);
-      return far(a) < far(b) && news.every((d) => !d.added || mine.includes(d.value.trim()));
+      return far(a) < far(b) && !a.some((d) => d.removed) && !news.some((d) => d.removed && d.value.trim() && mine.includes(d.value.trim()));
     };
     for (const [p, sha] of Object.entries(landing)) {
       const st = synced[p] === sha ? null : await this.files.stat(p);

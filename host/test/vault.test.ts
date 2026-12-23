@@ -1150,6 +1150,70 @@ test("a download killed before it wrote a note, then the same edit made here: th
   await cleanup();
 });
 
+/** `p`'s disk takes names that differ only in case for one file (macOS, Windows, Android). */
+function foldCase(p: Peer) {
+  const f = p.vault.files as any;
+  const real = async (q: string) => {
+    let at = "";
+    for (const part of q.split("/")) {
+      const names = await readdir(join(p.root, at)).catch(() => [] as string[]);
+      const name = names.find((n) => n === part) ?? names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part;
+      at = at ? `${at}/${name}` : name;
+    }
+    return at;
+  };
+  for (const m of ["stat", "read", "write", "remove"]) { const g = f[m].bind(f); f[m] = async (q: string, ...r: any[]) => g(await real(q), ...r); }
+}
+
+test("only the case of a name changes, on disks where both names are one file: renamed once, then quiet", async () => {
+  for (const edit of [false, true]) {
+    const { a, b, ch, cleanup } = await pair();
+    foldCase(a); foldCase(b);
+    await a.write("Note.md", "one\n"); await sync(a); await sync(b);
+    await mv(a, "Note.md", "note.md"); if (edit) await b.write("Note.md", "one\nbob\n");
+    for (const p of [a, b, a, b]) await sync(p);
+    const before = ch.sent, want = { "note.md": edit ? "one\nbob\n" : "one\n" };
+    for (const p of [a, b, a, b]) await sync(p);
+    assert.deepEqual([await all(a), await all(b), ch.sent - before], [want, want, 0]);
+    await cleanup();
+  }
+});
+
+test("a download killed before it wrote a note: a tick or a removed line of the other person is not undone", async () => {
+  for (const [old, theirs, mine, has, not] of [
+    ["- [ ] milk\n- [ ] eggs\n- [ ] doctor\n", "- [x] milk\n- [x] eggs\n- [x] doctor\n", "- [x] milk\n- [x] eggs\n- [ ] doctor\n", "- [x] doctor", "- [ ] doctor"],
+    ["a\nb\nshort\n", "a\nb\nthis line is new and long\n", "a\nb\nshort\nthis line is new and long\n", "this line is new", "short"],
+  ]) {
+    const { a, b, ch, cleanup } = await pair();
+    await a.write("t.md", old); await sync(a); await sync(b);
+    await a.write("t.md", theirs); await sync(a);
+    const f = b.vault.files as any, write = f.write.bind(f);
+    let dead = false;
+    f.write = async (p: string, ...r: any[]) => { if (dead ||= p === "t.md") throw new Error("killed"); return write(p, ...r); };
+    await b.vault.pullChanges().catch(() => {});
+    await b.write("t.md", mine); await reopen(b, ch, "bob");
+    for (const p of [b, a, b]) await sync(p);
+    const t = await a.read("t.md");
+    assert.ok(t.includes(has) && !t.includes(not), t);
+    assert.equal(await b.read("t.md"), t);
+    await cleanup();
+  }
+});
+
+test("a new note and a renamed one in one sync; a new note from the template of the one renamed: nothing lost, no copy", async () => {
+  const { a, b, ch, cleanup } = await pair();
+  const head = "# Meeting\n## Who\n## What\n";
+  await a.write("old.md", "one\n"); await a.write("Untitled.md", head + "Alice's notes\n"); await sync(a); await sync(b);
+  await a.write("day.md", "alice\n"); await sync(a); await mv(a, "old.md", "new.md"); await mv(a, "Untitled.md", "Meeting.md"); await sync(a);
+  await b.write("day.md", "bob\n"); await rename(join(b.root, "old.md"), join(b.root, "new.md")); await b.write("new.md", "one\nbob\n");
+  await unlink(join(b.root, "Untitled.md")); await b.write("Meeting.md", head + "Bob's\n");
+  await reopen(b, ch, "bob");
+  for (const p of [b, a, b]) assert.deepEqual((await sync(p)).conflicts, []);
+  const want = { "Meeting.md": head + "Alice's notes\nBob's\n", "day.md": "alice\nbob\n", "new.md": "one\nbob\n" };
+  assert.deepEqual([await all(a), await all(b)], [want, want]);
+  await cleanup();
+});
+
 test("a rename not known here any more, and typed in: still the same note; another note deleted before is no match", async () => {
   for (const what of ["killed", "both, closed", "empty"]) {
     const { a, b, ch, cleanup } = await pair();
