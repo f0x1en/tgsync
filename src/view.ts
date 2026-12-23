@@ -58,7 +58,7 @@ export class SyncView extends ItemView {
       b.onClickEvent(() => { this.filter = name; this.drawLog(); });
       return b;
     });
-    const search = parts.logBox.createEl("input", { type: "search", placeholder: "Search", cls: "tgsync-log-search" });
+    const search = parts.logBox.createEl("input", { type: "search", placeholder: "Search", cls: "tgsync-log-search", attr: { "aria-label": "Search the log" } });
     search.addEventListener("input", () => this.drawLog());
     return this.els = { ...parts, filters, search, log: parts.logBox.createDiv({ cls: "tgsync-log" }) };
   }
@@ -70,7 +70,10 @@ export class SyncView extends ItemView {
     if (key === this.logged) return;
     this.logged = key;
     e.logBox.toggle(all.length > 0);
-    Object.keys(FILTERS).forEach((name, i) => e.filters[i].toggleClass("is-active", name === this.filter));
+    Object.keys(FILTERS).forEach((name, i) => {
+      e.filters[i].toggleClass("is-active", name === this.filter);
+      e.filters[i].setAttr("aria-pressed", String(name === this.filter));
+    });
     e.log.empty();
     for (const [t, text] of [...all].reverse()) {
       if (!FILTERS[this.filter](text) || (q && !text.toLowerCase().includes(q))) continue;

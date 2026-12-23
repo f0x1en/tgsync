@@ -144,7 +144,8 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       }
       const item = left.createDiv({ cls: "tgsync-versions-item", text: o.label(r, i), attr: { role: "button", tabindex: "0" } });
       item.onClickEvent(() => {
-        active?.removeClass("is-active"); item.addClass("is-active"); active = item; chosen = o.key(r);
+        active?.removeClass("is-active"); active?.removeAttribute("aria-current");
+        item.addClass("is-active"); item.setAttr("aria-current", "true"); active = item; chosen = o.key(r);
         const ask = ++asked;
         right.empty();
         o.open(r, right, () => ask === asked);
@@ -311,7 +312,7 @@ export class HistoryModal extends Modal {
       void this.plugin.sync(false);
     })));
     let more = null as HTMLElement | null;
-    head.addExtraButton((b) => { more = b.extraSettingsEl; b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
+    head.addExtraButton((b) => { more = b.extraSettingsEl; more.setAttr("role", "button"); b.setIcon("more-horizontal").setTooltip("More").onClick(() => {
       const box = b.extraSettingsEl.getBoundingClientRect();
       new Menu().addItem((i) => i.setTitle("Go back to here").setIcon("history").onClick(() => {
         this.back(prefix, r.rev, when).catch((e) => { if ((e as Error).message !== "Cancelled.") new Notice(`tgsync: ${(e as Error).message}`, 15_000); });

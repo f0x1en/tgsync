@@ -224,7 +224,7 @@ export default class TgsyncPlugin extends Plugin {
 
   /** Told to the next upload, so the others rename their file too, instead of a delete and a new one. */
   private renamed(path: string, old: string): void {
-    if (this.justWrote(path) && this.justWrote(old)) return; // our own rename, from another device: the vault has it
+    if (path.endsWith(TMP_SUFFIX) || old.endsWith(TMP_SUFFIX) || (this.justWrote(path) && this.justWrote(old))) return; // our own rename, from another device: the vault has it
     const m = this.host!.renamed, to = path.normalize("NFC"), was = old.normalize("NFC"), first = m.get(was) ?? was;
     m.delete(was);
     if (first !== to) m.set(to, first);

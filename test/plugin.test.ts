@@ -1413,6 +1413,21 @@ test("phones: keys in the Keychain (older ones moved over from localStorage), a 
   (await lock("v"))();
 });
 
+test("phones: a file renamed to another case of its name, on a disk where both are one file", async () => {
+  const names = new Set(["dir/Note.md", "Top.md"]), has = (p: string) => [...names].some((n) => n.toLowerCase() === p.toLowerCase());
+  const f = new AdapterFiles({
+    exists: async (p: string) => p === "dir" || has(p), // Android: whatever the case, also when asked for the exact one
+    list: async (d: string) => ({ folders: [], files: [...names].filter((n) => (n.includes("/") ? "dir" : "/") === d) }),
+    rename: async (from: string, to: string) => { if (has(to)) throw new Error("Destination file already exists!"); names.delete(from); names.add(to); },
+    mkdir: async () => {},
+  } as any);
+  await f.move("dir/Note.md", "dir/note.md");
+  await f.move("Top.md", "TOP.md");
+  assert.deepEqual([...names], ["dir/note.md", "TOP.md"]);
+  names.add("dir/NOTE.md"); // a disk that keeps both
+  await assert.rejects(f.move("dir/note.md", "dir/NOTE.md"), /taken/);
+});
+
 test("a device's folder rules never sync what the vault leaves out; the vault's own ! rules still work", () => {
   for (const synced of [["/"], ["Private", "x"]]) {
     const ig = vaultIgnore("Private/\ndrafts.md\n*.log", deviceIgnore(synced, []));

@@ -901,6 +901,25 @@ test("both rename a note to the same name and one edits it, or a download is kil
   }
 });
 
+test("only the case of a name changes, with an edit: the same file on the other device, renamed", async () => {
+  const { a, b, cleanup } = await pair();
+  await a.write("Note.md", "one\n"); await a.write("Pic.png", "p"); await sync(a); await sync(b);
+  const ino = (await stat(join(b.root, "Note.md"))).ino;
+  await mv(a, "Note.md", "note.md"); await a.write("note.md", "one\ntwo\n"); await rename(join(a.root, "Pic.png"), join(a.root, "pic.png")); await sync(a);
+  const moved: number[] = [], move = b.vault.files.move.bind(b.vault.files);
+  b.vault.files.move = async (from, to) => { await move(from, to); moved.push((await stat(join(b.root, to))).ino); };
+  const r = await sync(b);
+  assert.deepEqual([r.renamed.sort(), r.deleted, r.conflicts, r.problems], [[["Note.md", "note.md"], ["Pic.png", "pic.png"]], [], [], []]);
+  assert.ok(moved.includes(ino));
+  assert.deepEqual(await all(b), { "note.md": "one\ntwo\n", "pic.png": "p" });
+  await mv(a, "note.md", "NOTE.md"); await sync(a);
+  b.vault.files.move = async () => { throw new Error("no such rename here"); }; // a disk that cannot: delete and write, as before
+  assert.deepEqual((await sync(b)).problems, []);
+  assert.deepEqual(await all(b), { "NOTE.md": "one\ntwo\n", "pic.png": "p" });
+  assert.equal((await b.vault.pushChanges()).pushed, 0);
+  await cleanup();
+});
+
 test("a killed download, then typing before the next sync: an edit of the version on disk, no doubled lines", async () => {
   for (const landed of [true, false]) { // killed after the new version was written, or before
     const { a, b, ch, cleanup } = await pair();

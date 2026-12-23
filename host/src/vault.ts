@@ -760,6 +760,14 @@ export class Vault {
       rep.deleted.push(p);
       await this.pruneEmpty(parentOf(onDisk(p)), tree);
     };
+    // only the case of a name changed (the core says delete and write): rename the file, so an open note stays open
+    const recased = new Set<Op>();
+    for (const w of plan.ops) {
+      const from = w.op !== "write" || files.has(w.path) ? undefined : plan.ops.find((d) => d.op === "delete" && d.path.toLowerCase() === w.path.toLowerCase());
+      if (!from) continue;
+      from.op = "move"; from.from = from.path; from.path = w.path;
+      recased.add(from);
+    }
     const total = plan.ops.filter((op) => op.op !== "move" && !this.ignores(op.path) && !unreadable.has(op.path)).length;
     const writes = plan.ops.filter((op) => op.op === "write" && !this.ignores(op.path));
     if (writes.length) {
@@ -783,7 +791,8 @@ export class Vault {
           await this.beforeWrite(to);
           await unchanged(from);
           const was = files.get(from)!;
-          if (await this.files.stat(to) || !await this.files.stat(was.raw)) throw new ChangedHere();
+          const there = await this.files.stat(to); // another case of the name may be the same file
+          if ((there && !(recased.has(op) && there.size === was.st?.size && there.mtime === was.st.mtime)) || !await this.files.stat(was.raw)) throw new ChangedHere();
           await this.files.move(was.raw, to);
           const st = await this.files.stat(to);
           files.delete(from);
@@ -795,6 +804,7 @@ export class Vault {
           rep.renamed.push([from, to]);
           await this.pruneEmpty(parentOf(was.raw), tree);
         } catch (e) {
+          if (recased.has(op) && !(e instanceof ChangedHere) && await remove(from).then(() => true, () => false)) continue; // the write follows
           undo(from);
           kept.add(to);
           if (!(e instanceof ChangedHere)) rep.problems.push(`${from}: could not rename to ${to}: ${(e as Error).message}`);
