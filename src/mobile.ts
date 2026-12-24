@@ -3,10 +3,10 @@
 // localStorage (this device only, never in the vault), Telegram over WebSocket (as web.telegram.org).
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { App, DataAdapter, SecretStorage } from "obsidian";
-import type { Files, Stat, Writer } from "tgsync/host/src/files.ts";
-import { TMP_SUFFIX } from "tgsync/host/src/paths.ts";
-import { LockBusy, type Platform, type Store } from "tgsync/host/src/platform.ts";
-import { webMtcute } from "tgsync/host/src/web.ts";
+import type { Files, Stat, Writer } from "tgsync-core/host/src/files.ts";
+import { TMP_SUFFIX } from "tgsync-core/host/src/paths.ts";
+import { LockBusy, type Platform, type Store } from "tgsync-core/host/src/platform.ts";
+import { webMtcute } from "tgsync-core/host/src/web.ts";
 
 const buf = (d: Uint8Array): ArrayBuffer => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer;
 /** A new version of a file, complete, while the old one makes way for it (AdapterFiles.replace). */

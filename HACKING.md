@@ -1,7 +1,7 @@
 # Hacking on tgsync for Obsidian
 
 See the [UI and UX plan](docs/UI-UX-PLAN.md) for plugin improvements and handoffs. In older plans, `src/setup.ts`,
-`src/choices.ts`, `host/` and `core/` are now in [tgsync](https://github.com/f0x1en/tgsync).
+`src/choices.ts`, `host/` and `core/` are now in [tgsync-core](https://github.com/f0x1en/tgsync-core).
 
 ```bash
 npm install
@@ -15,14 +15,14 @@ scripts/store-check.sh   # the store's linters and audit
 
 | File | What it does |
 |---|---|
-| `src/main.ts` | The plugin: runs the engine through `tgsync/host/src/node/host.ts`, syncs automatically. |
+| `src/main.ts` | The plugin: runs the engine through `tgsync-core/host/src/node/host.ts`, syncs automatically. |
 | `src/ui.ts`, `src/view.ts` | Windows and settings; the Sync activity pane. |
 | `src/mobile.ts`, `src/desktop.ts` | The vault through Obsidian's adapter, keys in the Keychain, a lock in memory. Phones talk to Telegram over WebSocket, desktop over TCP or a proxy (loaded with `import()` on desktop only). |
 | `test/plugin.test.ts` | Two plugins on a sandbox folder that plays the Telegram group; `test/obsidian-stub.ts` plays Obsidian. |
 
 ## The engine
 
-`package.json` pins `tgsync` to a commit. To take a newer one: change the commit there, `npm install`, `make check`.
+`package.json` pins `tgsync-core` to a commit. To take a newer one: change the commit there, `npm install`, `make check`.
 `.npmrc` lets npm 12 install it (git packages are off by default). Shared versions (`@mtcute/*`, `@noble/hashes`,
 `diff`, `fflate`) must equal the engine's, or `main.js` carries two copies.
 Setup steps and sync choices are in the engine, so the web app shares them; only their windows are here.

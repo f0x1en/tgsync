@@ -12,5 +12,5 @@
     "types": ["node"]
   },
   "include": ["src"],
-  "files": ["node_modules/tgsync/host/src/wasm.d.ts"]
+  "files": ["node_modules/tgsync-core/host/src/wasm.d.ts"]
 }

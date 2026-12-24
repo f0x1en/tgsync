@@ -1,6 +1,6 @@
 # tgsync for Obsidian
 
-[![CI](https://github.com/f0x1en/tgsync-obs/actions/workflows/ci.yml/badge.svg)](https://github.com/f0x1en/tgsync-obs/actions/workflows/ci.yml)
+[![CI](https://github.com/f0x1en/tgsync/actions/workflows/ci.yml/badge.svg)](https://github.com/f0x1en/tgsync/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 **End-to-end encrypted shared notes, synced through a private Telegram group.** Write with friends in the
@@ -30,12 +30,12 @@ Step-by-step guide, roles and settings: [docs/USAGE.md](docs/USAGE.md).
 ## How it works
 
 ```
- your vault ──► this plugin: windows, settings, sync ──► tgsync engine ──► sealed messages in
+ your vault ──► this plugin: windows, settings, sync ──► tgsync-core ──►  sealed messages in
                                                          (Rust core inside)  your private group
 ```
 
 This repository is the plugin only. The engine (encryption, merging, Telegram) and the wire format are in
-[tgsync](https://github.com/f0x1en/tgsync), installed as a package pinned to one commit; the browser app is
+[tgsync-core](https://github.com/f0x1en/tgsync-core), installed as a package pinned to one commit; the browser app is
 [tgsync-web](https://github.com/f0x1en/tgsync-web). Code notes: [HACKING.md](HACKING.md).
 
 ## Security and limits
@@ -44,7 +44,7 @@ This repository is the plugin only. The engine (encryption, merging, Telegram) a
   compromised **member** has the vault key and can read everything and write anything until removed;
   records are signed, so the history shows who wrote what.
 * Only admins can add or remove members, and viewers cannot write: every tgsync skips their changes
-  (descriptors and records are signed; tgsync's PROTOCOL.md sections 11 and 12). In vaults
+  (descriptors and records are signed; tgsync-core's PROTOCOL.md sections 11 and 12). In vaults
   made by older versions (v1) any member can, as before. Anyone who can post in the group can still
   post junk; it is skipped and reported.
 * Telegram can delete or withhold messages. Dropped messages in an author's sequence are reported;
@@ -62,7 +62,7 @@ This repository is the plugin only. The engine (encryption, merging, Telegram) a
 * Not synced: symlinks, files matching `.tgsyncignore`. Empty folders are synced. A renamed,
   moved or copied file uploads no content again (the group already has it).
 * Vaults made by older versions (protocol v1) keep working in a compatible mode (no merging, no
-  admins) (tgsync's PROTOCOL.md section 14).
+  admins) (tgsync-core's PROTOCOL.md section 14).
 * Automating a user account is a grey area under Telegram's ToS; keep traffic modest. The limiter
   caps sends at 18/min with >=1.2 s gaps, spaces downloads, honours FloodWait and slows itself
   down after one. Telegram does not publish exact limits.
