@@ -3,7 +3,7 @@
 // use Obsidian with the plugin, each with their own tgsync account (the Account setting).
 // `npm test` bundles this file with `obsidian` aliased to ./obsidian-stub.ts.
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -1263,7 +1263,10 @@ class PhoneAdapter {
   }
   async remove(p: string) { unlinkSync(this.abs(p)); }
   async mkdir(p: string) { mkdirSync(this.abs(p), { recursive: true }); }
-  async rmdir(p: string, _recursive: boolean) { rmdirSync(this.abs(p)); }
+  async rmdir(p: string, recursive: boolean) {
+    if (!recursive) throw new Error("Path is a directory: rm returned EISDIR"); // desktop, even for an empty folder
+    rmdirSync(this.abs(p)); // refuses a folder that is not empty: tgsync must never ask for that
+  }
 }
 
 test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, folders, big files, deletes, merges)", async () => {
@@ -1314,6 +1317,20 @@ test("phones: a vault on Obsidian's adapter syncs with a desktop one (notes, fol
   assert.ok(!existsSync(join(P, "big.bin")) && !existsSync(join(P, "sub", "a.md")), "deletes reach the phone");
   assert.ok(existsSync(join(P, "sub")), "the desk still has the empty folder: so does the phone");
   assert.deepEqual((await phone.status()).pending, [], "nothing left to upload");
+
+  // the last file of a folder deleted elsewhere: the folder goes too, and is not uploaded again
+  mkdirSync(join(D, "gone"));
+  writeFileSync(join(D, "gone", "x.md"), "x\n");
+  await sync(desk);
+  await sync(phone);
+  assert.ok(existsSync(join(P, "gone", "x.md")));
+  rmSync(join(D, "gone"), { recursive: true });
+  await sync(desk);
+  assert.deepEqual((await sync(phone)).problems, []);
+  assert.ok(!existsSync(join(P, "gone")), "the emptied folder is gone");
+  await sync(phone);
+  await sync(desk);
+  assert.ok(!existsSync(join(D, "gone")), "and does not come back");
   desk.engine.free(); phone.engine.free();
 });
 

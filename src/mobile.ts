@@ -132,7 +132,7 @@ export class AdapterFiles implements Files {
   async rmdirIfEmpty(path: string): Promise<boolean> {
     const r = await this.a.list(path).catch(() => null);
     if (!r || r.files.length || r.folders.length) return false;
-    await this.a.rmdir(path, false);
+    await this.a.rmdir(path, true); // empty, but desktop Obsidian refuses any folder without "recursive" (EISDIR)
     return true;
   }
 }
