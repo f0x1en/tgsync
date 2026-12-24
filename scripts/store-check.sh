@@ -27,7 +27,7 @@ EOF
 rc=0
 echo "== ESLint (eslint-plugin-obsidianmd)"
 # the code that ships in main.js; tests, dev scripts and wasm-bindgen types were never flagged by the store
-git ls-files 'src/*.ts' 'host/src/*.ts' | xargs "$T/node_modules/.bin/eslint" -c "$T/eslint.config.mjs" --no-warn-ignored --max-warnings 0 || rc=1
+git ls-files 'src/*.ts' | xargs "$T/node_modules/.bin/eslint" -c "$T/eslint.config.mjs" --no-warn-ignored --max-warnings 0 || rc=1
 echo "== Stylelint (stylelint-config-obsidianmd)"
 git ls-files '*.css' | xargs "$T/node_modules/.bin/stylelint" -c "$T/.stylelintrc.json" --formatter unix --max-warnings 0 || rc=1
 echo "== npm audit"

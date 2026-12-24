@@ -4,17 +4,17 @@
 // changes a few seconds after you stop typing, and downloads others' changes every 30 seconds (slower when Telegram asks), when
 // Obsidian opens and when you come back to it. Notes that two people edit merge; other files keep both.
 import { FileSystemAdapter, MarkdownView, Menu, Notice, Platform, Plugin, TFile } from "obsidian";
-import { Stopped, VaultHost, Yielded } from "../host/src/node/host.ts";
-import { Pace } from "../host/src/node/pace.ts";
-import { LockBusy, usePlatform, type Platform as Device } from "../host/src/platform.ts";
-import { OfflineError } from "../host/src/transport.ts";
-import { DEVICE_IGNORE_FILE, newReport, type Report } from "../host/src/vault.ts";
-import { DEFAULT_SKIP, KINDS, deviceIgnore } from "./choices.ts";
+import { Stopped, VaultHost, Yielded } from "tgsync-core/host/src/node/host.ts";
+import { Pace } from "tgsync-core/host/src/node/pace.ts";
+import { LockBusy, usePlatform, type Platform as Device } from "tgsync-core/host/src/platform.ts";
+import { OfflineError } from "tgsync-core/host/src/transport.ts";
+import { DEVICE_IGNORE_FILE, newReport, type Report } from "tgsync-core/host/src/vault.ts";
+import { DEFAULT_SKIP, KINDS, deviceIgnore } from "tgsync-core/host/src/choices.ts";
 import { phonePlatform } from "./mobile.ts";
-import { LOG_FILE, VaultSetup, named, withCode, type Advanced, type Ask } from "./setup.ts";
+import { LOG_FILE, VaultSetup, named, withCode, type Advanced, type Ask } from "tgsync-core/host/src/setup.ts";
 import { SYNC_VIEW, SyncView } from "./view.ts";
 import { AcceptModal, HistoryModal, STATUS_TEXT, TgsyncSettingTab } from "./ui.ts";
-import { TMP_SUFFIX, setConfigDir } from "../host/src/paths.ts";
+import { TMP_SUFFIX, setConfigDir } from "tgsync-core/host/src/paths.ts";
 
 interface Settings extends Advanced {
   refused: string[]; // join requests refused (their keys): not asked again, until let in from the settings

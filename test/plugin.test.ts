@@ -11,19 +11,19 @@ import { FileSystemAdapter, MarkdownView, Platform, Setting, menus, modals, noti
 import TgsyncPlugin from "../src/main.ts";
 import { SYNC_VIEW, SyncView } from "../src/view.ts";
 import { HistoryModal } from "../src/ui.ts";
-import { w } from "../host/src/core.ts";
-import { newIdentity } from "../host/src/crypto.ts";
-import { NodeFiles } from "../host/src/node/files.ts";
-import { LockBusy } from "../host/src/platform.ts";
-import { nodePlatform } from "../host/src/node/platform.ts";
-import { FakeChannel, OfflineError } from "../host/src/transport.ts";
-import { Vault } from "../host/src/vault.ts";
+import { w } from "tgsync-core/host/src/core.ts";
+import { newIdentity } from "tgsync-core/host/src/crypto.ts";
+import { NodeFiles } from "tgsync-core/host/src/node/files.ts";
+import { LockBusy } from "tgsync-core/host/src/platform.ts";
+import { nodePlatform } from "tgsync-core/host/src/node/platform.ts";
+import { FakeChannel, OfflineError } from "tgsync-core/host/src/transport.ts";
+import { Vault } from "tgsync-core/host/src/vault.ts";
 import { AdapterFiles, keychainStore, memoryLock } from "../src/mobile.ts";
-import { CONFIG, KINDS, deviceIgnore } from "../src/choices.ts";
-import { makeIgnore, vaultIgnore } from "../host/src/paths.ts";
-import { loadCreds, saveCreds } from "../host/src/node/telegram.ts";
-import { decodeInvite } from "../host/src/protocol.ts";
-import { rolesFor } from "../src/setup.ts";
+import { CONFIG, KINDS, deviceIgnore } from "tgsync-core/host/src/choices.ts";
+import { makeIgnore, vaultIgnore } from "tgsync-core/host/src/paths.ts";
+import { loadCreds, saveCreds } from "tgsync-core/host/src/node/telegram.ts";
+import { decodeInvite } from "tgsync-core/host/src/protocol.ts";
+import { rolesFor } from "tgsync-core/host/src/setup.ts";
 
 (globalThis as any).window = globalThis; // timers, as in the app
 const page = (globalThis as any).document = { visibilityState: "visible" };
