@@ -15,7 +15,7 @@
     "@noble/hashes": "2.4.0",
     "diff": "9.0.0",
     "fflate": "0.8.3",
-    "tgsync-core": "git+https://github.com/f0x1en/tgsync-core.git#a1c4ca2e587bad1bb657005c5542d1f3fd9485a1"
+    "tgsync-core": "git+https://github.com/f0x1en/tgsync-core.git#d134cc16628c0a796678926a555becc772b511f7"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
