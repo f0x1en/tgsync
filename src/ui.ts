@@ -130,6 +130,8 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
   el.createEl("p", { text: "Loading…", cls: "tgsync-loading" });
   let drawn: string | null = null, asked = 0;
   const chosen = new Set<string>();
+  // Shift goes from the row `from`, on top of `kept` (what was chosen by then). `auto`: the newest row opened by itself, nobody chose it.
+  let from = "", kept: string[] = [], auto = false;
   const draw = (list: R[]) => {
     const keys = list.map(o.key).join("\n");
     if (keys === drawn) return;
@@ -138,7 +140,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
     if (!list.length) { el.createEl("p", { text: o.empty }); return; }
     const left = el.createDiv({ cls: "tgsync-versions-list" }), right = el.createDiv({ cls: "tgsync-versions-view" });
     const items: HTMLElement[] = [];
-    let last: string | null = null, from = 0, kept: string[] = []; // Shift: from this row, on top of what was chosen by then
+    let last: string | null = null;
     /** Draw what is chosen: one row as itself, more as a list. */
     const open = () => {
       for (const [i, el] of items.entries()) {
@@ -147,20 +149,25 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       }
       const rs = list.filter((r) => chosen.has(o.key(r))), ask = ++asked;
       right.empty();
-      if (rs.length === 1) o.open(rs[0], right, () => ask === asked); else o.many.open(rs, right);
+      if (rs.length === 1) o.open(rs[0], right, () => ask === asked); else if (rs.length) o.many.open(rs, right);
     };
     const pick = (i: number, e: MouseEvent | KeyboardEvent) => {
-      const k = o.key(list[i]), had = [...chosen], add = e.ctrlKey || e.metaKey;
-      if ((add || e.shiftKey) && !o.many.can(list[i])) return;
-      if (!add || e.shiftKey) chosen.clear();
-      if (e.shiftKey) for (const k of kept) chosen.add(k);
-      if (e.shiftKey || add) for (const r of list) if (!o.many.can(r)) chosen.delete(o.key(r)); // a folder's row was open
-      if (e.shiftKey) for (const r of list.slice(Math.min(from, i), Math.max(from, i) + 1)) { if (o.many.can(r)) chosen.add(o.key(r)); }
-      else {
-        from = i;
-        if (add && had.includes(k) && chosen.size > 1) chosen.delete(k); else chosen.add(k);
-        kept = [...chosen];
+      const k = o.key(list[i]), add = e.ctrlKey || e.metaKey, can = (key: string) => list.some((r) => o.key(r) === key && o.many.can(r));
+      if (e.shiftKey) {
+        const on = list.flatMap((r, j) => (kept.includes(o.key(r)) ? [j] : []));
+        let a = list.findIndex((r) => o.key(r) === from);
+        if (!kept.includes(from) && on.length) a = on.reduce((x, y) => (Math.abs(y - i) < Math.abs(x - i) ? y : x)); // Ctrl dropped it: from the nearest chosen row
+        if (a < 0) a = i;
+        chosen.clear();
+        for (const key of [...kept, ...list.slice(Math.min(a, i), Math.max(a, i) + 1).map(o.key)]) if (can(key)) chosen.add(key);
+      } else {
+        if (add && !can(k)) return;
+        if (!add || auto) chosen.clear();
+        for (const key of [...chosen]) if (!can(key)) chosen.delete(key); // a folder's row was open
+        if (!chosen.delete(k)) chosen.add(k);
+        from = k; kept = [...chosen];
       }
+      auto = false;
       open();
     };
     for (const [i, r] of list.entries()) {
@@ -176,9 +183,8 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       items.push(item);
     }
     for (const k of [...chosen]) if (!list.some((r) => o.key(r) === k)) chosen.delete(k);
-    if (!chosen.size) chosen.add(o.key(list[0]));
-    from = list.findIndex((r) => chosen.has(o.key(r)));
-    kept = [...chosen];
+    kept = kept.filter((k) => list.some((r) => o.key(r) === k));
+    if (!chosen.size) { from = o.key(list[0]); chosen.add(from); kept = [from]; auto = true; }
     open(); // what was chosen before, else the newest, as in Obsidian Sync
   };
   draw(await rows(false));

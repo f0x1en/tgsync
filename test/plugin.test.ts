@@ -603,6 +603,8 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     const of = (re: RegExp) => items(some).filter((k: any) => re.test(k.text));
     await until(() => of(/changed m1\.md$/).length === 3 && of(/changed m2\.md$/).length === 2);
     const on = () => items(some).filter((k: any) => k.classes.includes("is-active")).length;
+    items(some)[1].clicked({ ctrlKey: true });
+    assert.equal(on(), 1, "the row that opened by itself is not chosen");
     items(some)[0].clicked({});
     items(some)[2].clicked({ shiftKey: true });
     assert.equal(on(), 3, "Shift: all up to it");
@@ -614,6 +616,12 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(on(), 4, "Shift after Ctrl keeps what Ctrl chose");
     items(some)[3].clicked({ shiftKey: true });
     assert.equal(on(), 3, "Shift again: a shorter range");
+    items(some)[2].clicked({ ctrlKey: true });
+    items(some)[4].clicked({ shiftKey: true });
+    assert.equal(items(some)[2].classes.includes("is-active"), false, "Shift does not bring back what Ctrl dropped");
+    items(some)[0].clicked({});
+    items(some)[0].clicked({ ctrlKey: true });
+    assert.equal(on(), 0, "Ctrl drops the last one too");
     of(/changed m1\.md$/)[1].clicked({}); // a plain click: only this one
     assert.equal(on(), 1);
     of(/changed m1\.md$/)[2].clicked({ ctrlKey: true });
