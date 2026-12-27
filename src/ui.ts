@@ -138,7 +138,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
     if (!list.length) { el.createEl("p", { text: o.empty }); return; }
     const left = el.createDiv({ cls: "tgsync-versions-list" }), right = el.createDiv({ cls: "tgsync-versions-view" });
     const items: HTMLElement[] = [];
-    let last: string | null = null, from = 0;
+    let last: string | null = null, from = 0, kept: string[] = []; // Shift: from this row, on top of what was chosen by then
     /** Draw what is chosen: one row as itself, more as a list. */
     const open = () => {
       for (const [i, el] of items.entries()) {
@@ -153,11 +153,13 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       const k = o.key(list[i]), had = [...chosen], add = e.ctrlKey || e.metaKey;
       if ((add || e.shiftKey) && !o.many.can(list[i])) return;
       if (!add || e.shiftKey) chosen.clear();
+      if (e.shiftKey) for (const k of kept) chosen.add(k);
+      if (e.shiftKey || add) for (const r of list) if (!o.many.can(r)) chosen.delete(o.key(r)); // a folder's row was open
       if (e.shiftKey) for (const r of list.slice(Math.min(from, i), Math.max(from, i) + 1)) { if (o.many.can(r)) chosen.add(o.key(r)); }
       else {
         from = i;
-        if (add) for (const r of list) if (!o.many.can(r)) chosen.delete(o.key(r)); // a folder's row was open
         if (add && had.includes(k) && chosen.size > 1) chosen.delete(k); else chosen.add(k);
+        kept = [...chosen];
       }
       open();
     };
@@ -176,6 +178,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
     for (const k of [...chosen]) if (!list.some((r) => o.key(r) === k)) chosen.delete(k);
     if (!chosen.size) chosen.add(o.key(list[0]));
     from = list.findIndex((r) => chosen.has(o.key(r)));
+    kept = [...chosen];
     open(); // what was chosen before, else the newest, as in Obsidian Sync
   };
   draw(await rows(false));

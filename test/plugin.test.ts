@@ -608,6 +608,12 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(on(), 3, "Shift: all up to it");
     items(some)[1].clicked({ ctrlKey: true });
     assert.equal(on(), 2, "Ctrl on a chosen one drops it");
+    items(some)[0].clicked({});
+    items(some)[2].clicked({ ctrlKey: true });
+    items(some)[4].clicked({ shiftKey: true });
+    assert.equal(on(), 4, "Shift after Ctrl keeps what Ctrl chose");
+    items(some)[3].clicked({ shiftKey: true });
+    assert.equal(on(), 3, "Shift again: a shorter range");
     of(/changed m1\.md$/)[1].clicked({}); // a plain click: only this one
     assert.equal(on(), 1);
     of(/changed m1\.md$/)[2].clicked({ ctrlKey: true });
