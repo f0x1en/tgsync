@@ -13,9 +13,8 @@
     "@mtcute/node": "0.32.8",
     "@mtcute/web": "0.32.8",
     "@noble/hashes": "2.4.0",
-    "diff": "9.0.0",
     "fflate": "0.8.3",
-    "tgsync-core": "git+https://github.com/f0x1en/tgsync-core.git#d134cc16628c0a796678926a555becc772b511f7"
+    "tgsync-core": "git+https://github.com/f0x1en/tgsync-core.git#d882774ea75c8bd20ee9df5dcb1addc2efa8908f"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

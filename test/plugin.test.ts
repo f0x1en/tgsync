@@ -442,10 +442,10 @@ test("version history: a preview missing only because Telegram was not connected
   let connected = false, asked = 0;
   const change = async () => { asked++; return { prev: null, before: "", after: connected ? "text" : null, later: !connected }; };
   const h: any = new HistoryModal({} as any, { setup: { change } } as any), r = { path: "p.bin", rev: "1.0" };
-  assert.equal((await h.change(r)).after, null);
+  assert.equal((await h.changes.get(r)).after, null);
   connected = true;
-  assert.equal((await h.change(r)).after, "text");
-  await h.change(r);
+  assert.equal((await h.changes.get(r)).after, "text");
+  await h.changes.get(r);
   assert.equal(asked, 2, "and kept once known");
 });
 

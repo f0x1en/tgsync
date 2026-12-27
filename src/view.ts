@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Sync activity pane (right sidebar): what syncs now, how far it is, how fast, Pause / Speed up, and the log.
 import { ButtonComponent, ItemView, type WorkspaceLeaf } from "obsidian";
+import { LOG_FILTERS, logTime } from "tgsync-core/host/src/historyview.ts";
 import type TgsyncPlugin from "./main.ts";
 import { STATUS_TEXT, failed, statusMore } from "./ui.ts";
 
 export const SYNC_VIEW = "tgsync-activity";
-
-/** Obsidian Sync's log filters: which lines each shows. */
-const FILTERS: Record<string, (text: string) => boolean> = {
-  All: () => true,
-  Errors: (t) => t.startsWith("Problem"),
-  Skipped: (t) => t.startsWith("Skipped"),
-  Conflicts: (t) => t.startsWith("Changed on two devices"),
-};
-
-/** The time; with the date if not today. */
-const when = (ms: number) => { const d = new Date(ms); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString(); };
 
 export class SyncView extends ItemView {
   /** The pane's parts, made once: updated in place, so a focused button stays focused while files move. */
@@ -53,7 +43,7 @@ export class SyncView extends ItemView {
       logBox: el.createDiv(),
     };
     const bar = parts.logBox.createDiv({ cls: "tgsync-log-filters" });
-    const filters = Object.keys(FILTERS).map((name) => {
+    const filters = Object.keys(LOG_FILTERS).map((name) => {
       const b = bar.createEl("button", { text: name });
       b.onClickEvent(() => { this.filter = name; this.drawLog(); });
       return b;
@@ -70,14 +60,14 @@ export class SyncView extends ItemView {
     if (key === this.logged) return;
     this.logged = key;
     e.logBox.toggle(all.length > 0);
-    Object.keys(FILTERS).forEach((name, i) => {
+    Object.keys(LOG_FILTERS).forEach((name, i) => {
       e.filters[i].toggleClass("is-active", name === this.filter);
       e.filters[i].setAttr("aria-pressed", String(name === this.filter));
     });
     e.log.empty();
     for (const [t, text] of [...all].reverse()) {
-      if (!FILTERS[this.filter](text) || (q && !text.toLowerCase().includes(q))) continue;
-      e.log.createDiv({ text: `${when(t)}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
+      if (!LOG_FILTERS[this.filter](text) || (q && !text.toLowerCase().includes(q))) continue;
+      e.log.createDiv({ text: `${logTime(t)}  ${text}`, cls: text.startsWith("Problem") ? "tgsync-problem" : undefined });
     }
   }
 
