@@ -123,8 +123,8 @@ const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` a
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
   key: (r: R) => string; group: (r: R) => string; unit: string; label: (r: R, i: number) => string; empty: string;
   open: (r: R, view: HTMLElement, live: () => boolean) => void;
-  /** A checkbox before each row. */
-  pick?: { has: (r: R) => boolean; set: (r: R, on: boolean) => void };
+  /** A checkbox before each row (`can`: rows that can be ticked). */
+  pick?: { can: (r: R) => boolean; has: (r: R) => boolean; set: (r: R, on: boolean) => void };
 }): Promise<void> {
   el.empty();
   el.createEl("p", { text: "Loading…", cls: "tgsync-loading" });
@@ -148,6 +148,7 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
       if (p) {
         const box = line.createEl("input", { type: "checkbox", attr: { "aria-label": `Select ${o.label(r, i)}` } });
         box.checked = p.has(r);
+        box.disabled = !p.can(r);
         box.onchange = () => p.set(r, box.checked);
       }
       const item = line.createDiv({ cls: "tgsync-versions-item", text: o.label(r, i), attr: { role: "button", tabindex: "0" } });
@@ -174,6 +175,7 @@ type Row = { rev: string; first?: string; ts: number; who: string; by: string; o
 const VERB: Record<string, string> = { put: "changed", delete: "deleted", mkdir: "made folder", rmdir: "removed folder", conflict: "both changed", noop: "uploaded unchanged" };
 /** `prefix` (a folder or file; "" = the whole vault) holds `p`. */
 const inside = (prefix: string) => { const dir = prefix.replace(/\/+$/, ""); return (p: string) => !dir || p === dir || p.startsWith(dir + "/"); };
+const canPick = (r: Row) => r.op === "put" || r.op === "delete";
 const STALE = new Error("stale");
 /** One person's uploads of one note, less than this apart (seconds), show as one change: a pause while typing is no new one. */
 const ONE_CHANGE = 2 * 60;
@@ -189,7 +191,7 @@ export class HistoryModal extends Modal {
   private who!: DropdownComponent;
   private undoEl!: HTMLElement;
   private pickEl!: HTMLElement;
-  private shown: Row[] = []; // deleted files listed now
+  private shown: Row[] = []; // changes listed now that can be put back
   private picked = new Map<string, Row>(); // those with their box ticked
   private list!: HTMLElement;
   private gen = 0;
@@ -241,7 +243,7 @@ export class HistoryModal extends Modal {
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
         : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
       if (gen !== this.gen) throw STALE;
-      if (only) { this.shown = rows; for (const k of this.picked.keys()) if (!rows.some((r) => r.rev === k)) this.picked.delete(k); this.pickBar(); }
+      { this.shown = rows.filter(canPick); for (const k of this.picked.keys()) if (!rows.some((r) => r.rev === k)) this.picked.delete(k); this.pickBar(); }
       for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
       this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
       return rows;
@@ -250,7 +252,7 @@ export class HistoryModal extends Modal {
       label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
       empty: only ? "No deleted files here." : by ? `No changes by ${this.people.get(by) ?? "them"} here.` : "No changes here yet.",
       open: (r, view, live) => this.show(r, prefix, view, live),
-      pick: only ? { has: (r) => this.picked.has(r.rev), set: (r, on) => { if (on) this.picked.set(r.rev, r); else this.picked.delete(r.rev); this.pickBar(); } } : undefined,
+      pick: { can: canPick, has: (r) => this.picked.has(r.rev), set: (r, on) => { if (on) this.picked.set(r.rev, r); else this.picked.delete(r.rev); this.pickBar(); } },
     }).catch((e) => {
       if (gen !== this.gen) return;
       this.list.empty();
@@ -258,33 +260,36 @@ export class HistoryModal extends Modal {
     });
   }
 
-  /** Deleted files: how many are ticked, and one button to bring them all back. */
+  /** How many changes are ticked, and one button to put them all back. */
   private pickBar(): void {
-    const n = this.picked.size, all = n === this.shown.length;
+    const only = this.what === "deleted", n = this.picked.size, all = n > 0 && (!only || n === this.shown.length); // all changes: every file at its newest version, no use
     this.pickEl.empty();
     if (!this.shown.length) return;
-    new Setting(this.pickEl).setName(`${n} selected`)
-      .addButton((b) => b.setButtonText(all ? "Select none" : "Select all").onClick(() => {
+    const bar = new Setting(this.pickEl).setName(`${n} selected`);
+    if (only || n) bar.addButton((b) => b.setButtonText(all ? "Select none" : "Select all").onClick(() => {
         this.picked.clear();
         if (!all) for (const r of this.shown) this.picked.set(r.rev, r);
-        for (const c of Array.from(this.list.querySelectorAll<HTMLInputElement>(".tgsync-pick input"))) c.checked = !all;
+        for (const c of Array.from(this.list.querySelectorAll<HTMLInputElement>(".tgsync-pick input:enabled"))) c.checked = !all;
         this.pickBar();
-      }))
-      .addButton((b) => b.setButtonText("Bring back selected").setCta().setDisabled(!n).onClick(() => busy(b, () => this.bringBack())));
+      }));
+    bar.addButton((b) => b.setButtonText(only ? "Bring back selected" : "Restore selected").setCta().setDisabled(!n).onClick(() => busy(b, () => this.bringBack())));
   }
 
   private async bringBack(): Promise<void> {
-    const rows = [...this.picked.values()], many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
-    if (!(await confirm(this.app, `Bring back ${many(rows.length)}?`, `${few(rows.map((r) => r.path))}. ${EVERYONE}`, "Bring back"))) return;
+    const only = this.what === "deleted", to = (r: Row) => r.now ?? r.path; // renamed since: the note as it is called now
+    // one file ticked twice: its newest ticked version (`shown` is newest first)
+    const ticked = this.shown.filter((r) => this.picked.has(r.rev)), rows = ticked.filter((r, i) => ticked.findIndex((x) => to(x) === to(r)) === i), many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    if (!(await confirm(this.app, `${only ? "Bring back" : "Restore"} ${many(rows.length)}?`, [`${few(rows.map((r) => (r.op === "put" ? `${to(r)} (${new Date(r.ts * 1000).toLocaleString()})` : to(r))))}.`,
+      rows.length < ticked.length && "A file ticked more than once: its newest ticked version.", EVERYONE].filter(Boolean).join(" "), only ? "Bring back" : "Restore"))) return;
     const failed: string[] = [];
     for (const r of rows) try {
-      const { prev } = await this.change(r);
-      if (!prev) throw new Error("never uploaded");
-      await this.plugin.setup.restore(r.path, prev);
-    } catch (e) { failed.push(`${r.path}: ${(e as Error).message || String(e)}`); }
+      const rev = r.op === "put" ? r.rev : (await this.change(r)).prev;
+      if (!rev) throw new Error("never uploaded");
+      await this.plugin.setup.restore(to(r), rev);
+    } catch (e) { failed.push(`${to(r)}: ${(e as Error).message || String(e)}`); }
     const done = rows.length - failed.length;
-    if (done) new Notice(`tgsync: ${many(done)} brought back.`);
-    if (failed.length) new Notice(`tgsync: not brought back: ${few(failed)}`, 15_000);
+    if (done) new Notice(`tgsync: ${many(done)} ${only ? "brought back" : "restored"}.`);
+    if (failed.length) new Notice(`tgsync: not ${only ? "brought back" : "restored"}: ${few(failed)}`, 15_000);
     const gen = this.gen;
     void this.plugin.sync(false).finally(() => { if (gen === this.gen) void this.draw(); }); // the list without them, once shared
   }

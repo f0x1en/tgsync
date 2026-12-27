@@ -587,6 +587,29 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "one\n");
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n");
     await until(() => two.gen > 2);
+
+    // Changes ticked in All changes: each file goes to its ticked version, a file ticked twice to the newer one
+    writeFileSync(join(A, "m1.md"), "m1 old\n");
+    writeFileSync(join(A, "m2.md"), "m2 old\n");
+    await a.sync(false);
+    writeFileSync(join(A, "m1.md"), "m1 mid\n");
+    await a.sync(false);
+    writeFileSync(join(A, "m1.md"), "m1 new\n");
+    writeFileSync(join(A, "m2.md"), "m2 new\n");
+    await a.sync(false);
+    const some: any = new HistoryModal(a.app, a);
+    some.onOpen();
+    const of = (re: RegExp) => (panes(some)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-pick") && re.test(k.kids[1].text)).map((k: any) => k.kids[0]);
+    await until(() => of(/changed m1\.md$/).length === 3 && of(/changed m2\.md$/).length === 2);
+    for (const box of [...of(/changed m1\.md$/).slice(1), of(/changed m2\.md$/)[1]]) { box.checked = true; box.onchange(); }
+    go = button(some.pickEl, "Restore selected").click();
+    assert.equal(modals.at(-1)!.titleEl.text, "Restore 2 files?");
+    assert.match(modals.at(-1)!.contentEl.kids[0].text, /ticked more than once: its newest ticked version/);
+    answer("Restore");
+    await go;
+    assert.equal(readFileSync(join(A, "m1.md"), "utf8"), "m1 mid\n");
+    assert.equal(readFileSync(join(A, "m2.md"), "utf8"), "m2 old\n");
+    await until(() => some.gen > 1);
   });
 });
 
