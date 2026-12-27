@@ -492,7 +492,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     v.onOpen();
     assert.equal(v.titleEl.text, "Version history");
     const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
-    const items = (h: any) => (panes(h)[0]?.kids ?? []).flatMap((k: any) => (k.classes.includes("tgsync-pick") ? k.kids : [k])).filter((k: any) => k.classes.includes("tgsync-versions-item"));
+    const items = (h: any) => (panes(h)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
     await until(() => panes(v)[1]?.kids[1]?.kids.some((k: any) => k.text === "two\n")); // both edits, seconds apart, are one change
     assert.equal(items(v).length, 1);
     assert.equal(panes(v)[1].kids[1].kids[0].text, "First version.", "compared with before the first of them");
@@ -569,18 +569,19 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "back as it was deleted");
     await until(() => del.gen > 1); // the list again, once shared
 
-    // Two deleted files ticked: brought back together
+    // Two deleted files chosen with Ctrl: brought back together
     unlinkSync(join(A, "rec.md"));
     unlinkSync(join(A, "rec2.md"));
     await a.sync(false);
     const two: any = new HistoryModal(a.app, a);
     two.onOpen();
     await two.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1].change("deleted");
-    const boxes = () => (panes(two)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-pick")).filter((k: any) => /deleted rec2?\.md$/.test(k.kids[1].text)).map((k: any) => k.kids[0]);
-    await until(() => boxes().length === 2);
-    for (const box of boxes()) { box.checked = true; box.onchange(); }
-    assert.ok(two.pickEl.kids[0], "the bar with the buttons");
-    go = button(two.pickEl, "Bring back selected").click();
+    const recs = () => items(two).filter((k: any) => /deleted rec2?\.md$/.test(k.text));
+    await until(() => recs().length === 2);
+    recs()[0].clicked({});
+    recs()[1].clicked({ ctrlKey: true });
+    assert.equal(items(two).filter((k: any) => k.classes.includes("is-active")).length, 2);
+    go = button(panes(two)[1], "Bring back").click();
     assert.equal(modals.at(-1)!.titleEl.text, "Bring back 2 files?");
     answer("Bring back");
     await go;
@@ -588,7 +589,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n");
     await until(() => two.gen > 2);
 
-    // Changes ticked in All changes: each file goes to its ticked version, a file ticked twice to the newer one
+    // Changes chosen in All changes: each file goes to its chosen version, a file chosen twice to the newer one
     writeFileSync(join(A, "m1.md"), "m1 old\n");
     writeFileSync(join(A, "m2.md"), "m2 old\n");
     await a.sync(false);
@@ -599,12 +600,21 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await a.sync(false);
     const some: any = new HistoryModal(a.app, a);
     some.onOpen();
-    const of = (re: RegExp) => (panes(some)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-pick") && re.test(k.kids[1].text)).map((k: any) => k.kids[0]);
+    const of = (re: RegExp) => items(some).filter((k: any) => re.test(k.text));
     await until(() => of(/changed m1\.md$/).length === 3 && of(/changed m2\.md$/).length === 2);
-    for (const box of [...of(/changed m1\.md$/).slice(1), of(/changed m2\.md$/)[1]]) { box.checked = true; box.onchange(); }
-    go = button(some.pickEl, "Restore selected").click();
+    const on = () => items(some).filter((k: any) => k.classes.includes("is-active")).length;
+    items(some)[0].clicked({});
+    items(some)[2].clicked({ shiftKey: true });
+    assert.equal(on(), 3, "Shift: all up to it");
+    items(some)[1].clicked({ ctrlKey: true });
+    assert.equal(on(), 2, "Ctrl on a chosen one drops it");
+    of(/changed m1\.md$/)[1].clicked({}); // a plain click: only this one
+    assert.equal(on(), 1);
+    of(/changed m1\.md$/)[2].clicked({ ctrlKey: true });
+    of(/changed m2\.md$/)[1].clicked({ metaKey: true });
+    go = button(panes(some)[1], "Restore").click();
     assert.equal(modals.at(-1)!.titleEl.text, "Restore 2 files?");
-    assert.match(modals.at(-1)!.contentEl.kids[0].text, /ticked more than once: its newest ticked version/);
+    assert.match(modals.at(-1)!.contentEl.kids[0].text, /selected more than once: its newest selected version/);
     answer("Restore");
     await go;
     assert.equal(readFileSync(join(A, "m1.md"), "utf8"), "m1 mid\n");
