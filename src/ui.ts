@@ -123,6 +123,8 @@ const few = (ps: string[]) => ps.slice(0, 10).join(", ") + (ps.length > 10 ? ` a
 async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>, o: {
   key: (r: R) => string; group: (r: R) => string; unit: string; label: (r: R, i: number) => string; empty: string;
   open: (r: R, view: HTMLElement, live: () => boolean) => void;
+  /** A checkbox before each row. */
+  pick?: { has: (r: R) => boolean; set: (r: R, on: boolean) => void };
 }): Promise<void> {
   el.empty();
   el.createEl("p", { text: "Loading…", cls: "tgsync-loading" });
@@ -142,7 +144,13 @@ async function panes<R>(el: HTMLElement, rows: (fresh: boolean) => Promise<R[]>,
         const n = list.filter((x) => o.group(x) === g).length;
         left.createDiv({ cls: "tgsync-versions-group", text: `${g} · ${n} ${o.unit}${n === 1 ? "" : "s"}` });
       }
-      const item = left.createDiv({ cls: "tgsync-versions-item", text: o.label(r, i), attr: { role: "button", tabindex: "0" } });
+      const p = o.pick, line = p ? left.createDiv({ cls: "tgsync-pick" }) : left;
+      if (p) {
+        const box = line.createEl("input", { type: "checkbox", attr: { "aria-label": `Select ${o.label(r, i)}` } });
+        box.checked = p.has(r);
+        box.onchange = () => p.set(r, box.checked);
+      }
+      const item = line.createDiv({ cls: "tgsync-versions-item", text: o.label(r, i), attr: { role: "button", tabindex: "0" } });
       item.onClickEvent(() => {
         active?.removeClass("is-active"); active?.removeAttribute("aria-current");
         item.addClass("is-active"); item.setAttr("aria-current", "true"); active = item; chosen = o.key(r);
@@ -180,6 +188,9 @@ export class HistoryModal extends Modal {
   private people = new Map<string, string>(); // id -> name, of everyone seen in a list
   private who!: DropdownComponent;
   private undoEl!: HTMLElement;
+  private pickEl!: HTMLElement;
+  private shown: Row[] = []; // deleted files listed now
+  private picked = new Map<string, Row>(); // those with their box ticked
   private list!: HTMLElement;
   private gen = 0;
   private undoAsked = 0;
@@ -211,7 +222,9 @@ export class HistoryModal extends Modal {
         d.addOption("all", "All changes").addOption("changes", "Only changes").addOption("deleted", "Deleted files")
           .onChange((v) => { this.what = v; void this.draw(); });
       });
-    this.undoEl = el.createDiv();
+    const bars = el.createDiv();
+    this.undoEl = bars.createDiv();
+    this.pickEl = bars.createDiv();
     this.list = el.createDiv({ cls: "tgsync-panes" });
     void this.draw();
   }
@@ -221,12 +234,14 @@ export class HistoryModal extends Modal {
     const gen = ++this.gen, prefix = this.prefix.trim(), by = this.by, what = this.what, only = what === "deleted";
     this.changes.clear(); // a new list may know more (a version now on this device)
     void this.undoBar(by, prefix);
+    this.shown = []; this.picked.clear(); this.pickBar();
     return panes(this.list, async (fresh) => {
       const rows: Row[] = only // the filters apply before the newest 200 are taken
         ? (await this.plugin.setup.deleted(fresh, prefix, by))
           .map((d) => ({ rev: d.del, ts: d.ts, who: d.who, by: d.by, op: "delete", path: d.path, copy: null }))
         : await this.plugin.setup.history(prefix, fresh, what === "changes" ? ["delete", "rmdir", "mkdir"] : [], by, ONE_CHANGE);
       if (gen !== this.gen) throw STALE;
+      if (only) { this.shown = rows; for (const k of this.picked.keys()) if (!rows.some((r) => r.rev === k)) this.picked.delete(k); this.pickBar(); }
       for (const r of rows.filter((x) => x.op === "put" || x.op === "delete").slice(0, 3)) void this.change(r).catch(() => {}); // read ahead: the first clicks wait for nothing
       this.seen(rows); // shortcut: lists people among the newest 200 changes; a full list needs the core's names
       return rows;
@@ -235,11 +250,43 @@ export class HistoryModal extends Modal {
       label: (r) => `${hour(r.ts)} · ${r.who} ${VERB[r.op] ?? r.op} ${r.path}`,
       empty: only ? "No deleted files here." : by ? `No changes by ${this.people.get(by) ?? "them"} here.` : "No changes here yet.",
       open: (r, view, live) => this.show(r, prefix, view, live),
+      pick: only ? { has: (r) => this.picked.has(r.rev), set: (r, on) => { if (on) this.picked.set(r.rev, r); else this.picked.delete(r.rev); this.pickBar(); } } : undefined,
     }).catch((e) => {
       if (gen !== this.gen) return;
       this.list.empty();
       this.list.createEl("p", { text: `Could not load the history: ${(e as Error).message}` });
     });
+  }
+
+  /** Deleted files: how many are ticked, and one button to bring them all back. */
+  private pickBar(): void {
+    const n = this.picked.size, all = n === this.shown.length;
+    this.pickEl.empty();
+    if (!this.shown.length) return;
+    new Setting(this.pickEl).setName(`${n} selected`)
+      .addButton((b) => b.setButtonText(all ? "Select none" : "Select all").onClick(() => {
+        this.picked.clear();
+        if (!all) for (const r of this.shown) this.picked.set(r.rev, r);
+        for (const c of Array.from(this.list.querySelectorAll<HTMLInputElement>(".tgsync-pick input"))) c.checked = !all;
+        this.pickBar();
+      }))
+      .addButton((b) => b.setButtonText("Bring back selected").setCta().setDisabled(!n).onClick(() => busy(b, () => this.bringBack())));
+  }
+
+  private async bringBack(): Promise<void> {
+    const rows = [...this.picked.values()], many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    if (!(await confirm(this.app, `Bring back ${many(rows.length)}?`, `${few(rows.map((r) => r.path))}. ${EVERYONE}`, "Bring back"))) return;
+    const failed: string[] = [];
+    for (const r of rows) try {
+      const { prev } = await this.change(r);
+      if (!prev) throw new Error("never uploaded");
+      await this.plugin.setup.restore(r.path, prev);
+    } catch (e) { failed.push(`${r.path}: ${(e as Error).message || String(e)}`); }
+    const done = rows.length - failed.length;
+    if (done) new Notice(`tgsync: ${many(done)} brought back.`);
+    if (failed.length) new Notice(`tgsync: not brought back: ${few(failed)}`, 15_000);
+    const gen = this.gen;
+    void this.plugin.sync(false).finally(() => { if (gen === this.gen) void this.draw(); }); // the list without them, once shared
   }
 
   /** Everyone in `rows` into the person menu. */

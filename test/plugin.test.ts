@@ -492,7 +492,7 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     v.onOpen();
     assert.equal(v.titleEl.text, "Version history");
     const panes = (h: any) => h.contentEl.kids[2].kids; // under the filters and the Undo all row
-    const items = (h: any) => (panes(h)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-versions-item"));
+    const items = (h: any) => (panes(h)[0]?.kids ?? []).flatMap((k: any) => (k.classes.includes("tgsync-pick") ? k.kids : [k])).filter((k: any) => k.classes.includes("tgsync-versions-item"));
     await until(() => panes(v)[1]?.kids[1]?.kids.some((k: any) => k.text === "two\n")); // both edits, seconds apart, are one change
     assert.equal(items(v).length, 1);
     assert.equal(panes(v)[1].kids[1].kids[0].text, "First version.", "compared with before the first of them");
@@ -568,6 +568,25 @@ test("recovery: every put-back first says what changes and that it syncs to ever
     await go;
     assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n", "back as it was deleted");
     await until(() => del.gen > 1); // the list again, once shared
+
+    // Two deleted files ticked: brought back together
+    unlinkSync(join(A, "rec.md"));
+    unlinkSync(join(A, "rec2.md"));
+    await a.sync(false);
+    const two: any = new HistoryModal(a.app, a);
+    two.onOpen();
+    await two.contentEl.kids[0].kids.filter((k: any) => k.classes.includes("dropdown"))[1].change("deleted");
+    const boxes = () => (panes(two)[0]?.kids ?? []).filter((k: any) => k.classes.includes("tgsync-pick")).filter((k: any) => /deleted rec2?\.md$/.test(k.kids[1].text)).map((k: any) => k.kids[0]);
+    await until(() => boxes().length === 2);
+    for (const box of boxes()) { box.checked = true; box.onchange(); }
+    assert.ok(two.pickEl.kids[0], "the bar with the buttons");
+    go = button(two.pickEl, "Bring back selected").click();
+    assert.equal(modals.at(-1)!.titleEl.text, "Bring back 2 files?");
+    answer("Bring back");
+    await go;
+    assert.equal(readFileSync(join(A, "rec.md"), "utf8"), "one\n");
+    assert.equal(readFileSync(join(A, "rec2.md"), "utf8"), "bob\n");
+    await until(() => two.gen > 2);
   });
 });
 

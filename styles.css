@@ -36,6 +36,9 @@
 .tgsync-versions-list, .tgsync-versions-view { overflow-y: auto; min-width: 0; }
 .tgsync-versions-group { font-weight: var(--font-semibold); margin-top: var(--size-4-3); }
 .tgsync-versions-item { padding: var(--size-4-1) var(--size-4-3); border-radius: var(--radius-s); cursor: pointer; }
+.tgsync-pick { display: flex; align-items: flex-start; gap: var(--size-4-1); }
+.tgsync-pick input { flex: none; margin-top: var(--size-4-2); }
+.tgsync-pick .tgsync-versions-item { flex: 1; min-width: 0; }
 .tgsync-versions-item:hover { background-color: var(--background-modifier-hover); }
 .tgsync-versions-item.is-active { background-color: var(--interactive-accent); color: var(--text-on-accent); }
 .is-mobile .tgsync-panes { grid-template-columns: 1fr; }
